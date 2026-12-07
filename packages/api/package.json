@@ -5,6 +5,24 @@
   "type": "module",
   "scripts": {
     "gen:types": "mkdir -p supabase && supabase gen types typescript --local > supabase/types.ts",
-    "typecheck": "tsc --noEmit -p ."
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "description": "Typed Supabase client factories, TanStack Query keys and the Edge Function invoke helper for STUCO.",
+  "sideEffects": false,
+  "exports": {
+    ".": "./index.ts",
+    "./supabase": "./supabase/client.ts",
+    "./types": "./supabase/types.ts",
+    "./queries": "./queries/keys.ts",
+    "./edge": "./edge/invoke.ts"
+  },
+  "dependencies": {
+    "@stuco/core": "workspace:*",
+    "@supabase/supabase-js": "^2.120.0"
+  },
+  "devDependencies": {
+    "@stuco/config": "workspace:*"
   }
 }
