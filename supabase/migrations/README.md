@@ -11,29 +11,30 @@ migration and Edge Function are in [`supabase/CLAUDE.md`](../CLAUDE.md). This fi
 
 ## 1. Status and honest caveat
 
-**These migrations have never been executed.** They were written by hand across seven design
-replies and imported into the repo verbatim (apart from the edits listed in §5), then patched in
-place by Stage C (§5a) under the pre-deploy exception. Every file has been parsed with pglast
-(SQL and PL/pgSQL bodies), but parsing is not running: none of it has touched a database.
+**Executed locally (Stage D, 2026-12-07); not yet deployed anywhere.** The migrations were written
+by hand across seven design replies and imported into the repo verbatim (apart from the edits listed
+in §5), then patched in place by Stage C (§5a) and Stage D (§5b) under the pre-deploy exception.
+On the local Supabase stack (Postgres 17, CLI 3.5), `supabase db reset` applies `0001`–`0019`
+cleanly, `supabase test db` passes every pgTAP file, and `supabase db lint` reports no errors in
+`public`, `private` or `tests`.
 
-> **Honest caveat:** this is a large amount of SQL written without being executed. The tests are
-> there to find the mistakes. Plan a few days of "make the migrations and tests run green" before
-> treating the schema as finished.
+> **Honest caveat:** passing tests are only as good as the tests. Most behaviour is covered, but
+> Edge Functions, Realtime delivery and the concurrency script have not been exercised yet.
 
 Before writing any app code:
 
 | ✓ | Step |
 | ----- | ----- |
-| ☐ | Apply **all migrations in order** on a fresh local project: `supabase db reset`. Fix anything that fails before writing app code |
-| ☐ | Run `supabase test db`. All tests must pass. Expect a few small fixes: these files were written by hand and have never been run |
+| ☑ | Apply **all migrations in order** on a fresh local project: `supabase db reset`. Fix anything that fails before writing app code (Stage D, §5b) |
+| ☑ | Run `supabase test db`. All tests must pass (Stage D: 14 files, 204 tests) |
 | ☐ | Run the concurrency script and confirm exactly 50 redemptions |
 | ☐ | Work through every ⚠️ item in §8 (Realtime send, Vault, token hook, pg_net, Bath domains and coordinates) |
 | ☐ | Add the deletion-ledger step to the backup and restore runbook |
 | ☐ | Confirm rule R1 (which methods each offer type accepts) and the 5-character member code with the UI/UX lead |
 | ☐ | Have a lawyer and an accountant review the retention table |
-| ☐ | Check `private.f_unaccent` works in the generated column and index expressions on your Postgres version (it should on 15+) |
+| ☑ | Check `private.f_unaccent` works in the generated column and index expressions on your Postgres version (works on local Postgres 17; `08_discovery` covers accent-insensitive search) |
 | ☐ | Check the migration role is `postgres`, so the default privileges in 0001 apply |
-| ☐ | Run `supabase db lint`, then regenerate types: `pnpm --filter @stuco/api gen:types` (writes `packages/api/supabase/types.ts`), as `supabase/CLAUDE.md` §7 requires |
+| ☑ | Run `supabase db lint`, then regenerate types: `pnpm --filter @stuco/api gen:types` (writes `packages/api/supabase/types.ts`), as `supabase/CLAUDE.md` §7 requires |
 
 ---
 
@@ -66,7 +67,7 @@ moved up by one number. Each file's first comment line records its design-doc na
 | A1 "Small database addition" (Analytics Event Dictionary v1.0) | `0018_analytics_ids.sql` | Random `analytics_id` on `profiles`, `business_users`, `partner_users` | — | Had no migration number; given the next free one |
 | `supabase/seed.sql` ("migration 0015") | `0019_seed_reference.sql` | Reference seed data for all environments. Production-specific values marked ⚠️ | 5a | Runs as a migration so every environment gets the same reference data; numbered after everything it depends on. `supabase/seed/` stays for local and preview data only |
 | `0017_api_support.sql` (planned in API spec §14) | *(not yet written)* | See §10 | — | Must take the next free number: **`0020_api_support.sql`** |
-| `tests/database/*.sql` | `supabase/tests/database/*.sql` | pgTAP tests `00000`–`09`, plus Stage C `10`–`12` | 5b, 6 | `10_policies`, `11_stage_c` and `12_stage_c_privacy` added in Stage C |
+| `tests/database/*.sql` | `supabase/tests/database/*.sql` | pgTAP tests `00000`–`09`, plus Stage C `10`–`12` and Stage D `13` | 5b, 6 | `10_policies`, `11_stage_c` and `12_stage_c_privacy` added in Stage C; `13_auth_hook` in Stage D |
 | `scripts/concurrency_first_n.sh` | `supabase/tests/load/concurrency_first_n.sh` | Load test for limited offers | 5b | Kept with the other tests |
 
 ---
@@ -169,8 +170,8 @@ Sources: decisions D01–D62 + D38a ([product-decisions.md](../../docs/decisions
 PRQ v11, and the import-audit closures OQ-IMP-01 … 07
 ([open-questions.md](../../docs/decisions/open-questions.md#closed)).
 Checks run: `sqlcheck.py` (pglast parse of every migration and test, including PL/pgSQL bodies)
-reports 0 errors, and no `for all` policy remains. **Not run:** `supabase db reset`,
-`supabase test db`, `supabase db lint`, type generation.
+reports 0 errors, and no `for all` policy remains. Stage C did not run `supabase db reset`,
+`supabase test db`, `supabase db lint` or type generation; Stage D ran all four (§5b).
 
 ### Schema (tables, columns, enums, constraints)
 
@@ -278,6 +279,62 @@ OQ-IMP-01 (policies split), 02 (default privileges), 03 (24 h cap), 04 (purge ev
 the SQL was right), 05 (SQL geofence rule kept, tests corrected), 06 (PostHog by `analytics_id`;
 no SQL change), 07 (`extensions.geography`) are closed. OQ-GAP-02 (`last_owner`) and OQ-GAP-03
 (`svc_close_business`) are closed by the functions above.
+
+---
+
+## 5b. Stage D (2026-12-07): local execution and pre-deploy fixes
+
+Stage D ran the migrations and tests on a real database for the first time: a local Supabase stack
+(CLI 3.5.0, `public.ecr.aws/supabase/postgres:17.12.0.006`), configured by `supabase/config.jsonc`
+(CLI 3.5 writes JSONC rather than `config.toml`). Nothing has been deployed, so the fixes below were
+made in place under the same pre-deploy exception as §5a. **From the first deploy onwards
+migrations are immutable.**
+
+### Local configuration (`supabase/config.jsonc`)
+
+| Setting | Value | Why |
+| ----- | ----- | ----- |
+| `db.seed.sql_paths` | `["./seed/local_vault.sql"]` | Dummy Vault secrets on every `db reset` (local and preview only) |
+| `auth.enable_anonymous_sign_ins` | `true` | Staff devices sign in anonymously |
+| `auth.hook.custom_access_token` | `pg-functions://postgres/private/custom_access_token_hook` | Adds the `stuco` claim (routing and UX only; RLS never trusts it) |
+
+Extensions in the local image: PostGIS 3.3.7, pg_trgm 1.6, pgcrypto 1.3, citext 1.6, unaccent 1.1,
+pg_net 0.20.4 (functions in `net`), pg_cron 1.6.4 (in `pg_catalog`). `0015` schedules 25 jobs.
+Each job's command was run once inside a rolled-back transaction on the reset database with no
+errors. That shows the jobs execute, not that they behave correctly on real data.
+
+### Fixes
+
+| File | Problem found by running it | Fix |
+| ----- | ----- | ----- |
+| `0011` | `custom_access_token_hook` built roles with `v_roles \|\| 'student'`. PL/pgSQL resolves `text[] \|\| unknown` as array concatenation and fails with `malformed array literal: "student"`, so **every token issue for a student, business user or staff device would have failed** (found by `db lint`; confirmed in psql) | `array_append(v_roles, …)` for all three roles. New test file `13_auth_hook.test.sql` |
+| `0011` | The hook lived in `public`, while [backend-supabase.md](../../docs/architecture/backend-supabase.md) specifies `private` | Moved to `private.custom_access_token_hook`, still `security definer` with `search_path = ''`; `supabase_auth_admin` gets `usage` on `private` and `execute` on the hook only. Execute revoked from `public`, `anon` and `authenticated` |
+| `0012` | `revoke all on all tables in schema public from anon` also covers views, so it silently undid `0011`'s grant on the seven `v_public_*` views: guests got `permission denied for view v_public_offers` | `0012` re-grants `select` on the seven `v_public_*` views to `anon` right after the revoke |
+| `0013` | `private.offer_valid_at` was declared `immutable` but uses `to_char` and text-to-`time` casts, which are only `stable` (found by `db lint`) | Declared `stable`. Not used in any index or generated column, so nothing else changes |
+| `tests/00000_setup.sql` | Fixture `owner2` had no `business_users` row, so `team_members_user_id_fkey` failed in `make_world()` and every file from `02` onwards ran 0 tests | Inserts the `business_users` row |
+| `tests/07_jobs_retention.test.sql` | The test set `starts_at = now() − 1 min` and later `ends_at = now() − 1 min`. In one transaction `now()` is fixed, so the two were equal and the `ends_after_start` CHECK rejected the update | Offer starts 2 minutes ago. The assertion is unchanged |
+
+### Lint findings accepted (warnings, no errors)
+
+`supabase db lint` (plpgsql_check) reports **no errors** in `public`, `private` or `tests`. The
+remaining warnings are:
+
+- **"target type is different type than source type"** (11): implicit casts such as text to enum in
+  assignments. Harmless.
+- **`map_branches`, `business_stats` "STABLE but expression is VOLATILE"**: the only volatile call
+  is `private.fail()`, which raises. Harmless.
+- **Unused or shadowed `i`** in `apply_stamps` and `correct_stamps`, and **never-read `v_cnt`** in
+  `redeem_offer`: cosmetic only. Tidy them in a later migration if one touches these functions.
+- **`extensions` schema**: 6 errors and about 35 warnings, all inside PostGIS's own functions
+  (`st_findextent`, `populate_geometry_columns`, `postgis_full_version`, …). Not our code and can't
+  be fixed here; gate CI with
+  `supabase db lint --schema public,private,tests --fail-on error`.
+
+### Type generation
+
+`packages/api` now has a minimal `package.json` (`@stuco/api`) and a strict `tsconfig.json`.
+`pnpm --filter @stuco/api gen:types` writes `packages/api/supabase/types.ts`, and
+`pnpm --filter @stuco/api typecheck` (`tsc --noEmit`, TypeScript 7.0.2) passes.
 
 ---
 
@@ -449,7 +506,7 @@ owner has no access.
 
 ⚠️ To verify on your Supabase project:
 
-1. The access-token hook works as `SECURITY DEFINER` when owned by `postgres`, and is enabled in Auth → Hooks.
+1. The access-token hook (`private.custom_access_token_hook`) works as `SECURITY DEFINER` when owned by `postgres`, and is enabled in Auth → Hooks with URI `pg-functions://postgres/private/custom_access_token_hook`. Verified locally (Stage D): an anonymous sign-in through GoTrue returns a token carrying the `stuco` claim.
 2. `postgres` can bypass RLS as the owner of the tables (needed by the `SECURITY DEFINER` helpers and RPCs). This is the Supabase default, but confirm it.
 3. The `alter default privileges for role postgres …` line matches the role your migrations run as.
 4. The security linter's "security definer view" warnings on `v_public_*` are expected. Record them as accepted in an ADR.
@@ -590,6 +647,7 @@ database only.
 | `10_policies.test.sql` | Stage C: no `ALL` policies, RLS on the new tables, default privileges, complaint and appeal visibility |
 | `11_stage_c.test.sql` | Stage C: geofence SC-2-2a/b/c, reward honour window, D38a referral rules, decouple and budget-expiry jobs, partner 18+ gate, `last_owner`, `svc_close_business` |
 | `12_stage_c_privacy.test.sql` | Stage C privacy: redacted complaint audit (D50/D58), guest waitlist consent (F29), protected profile timestamps (D38a/D59), complaints in the SAR export (INF-46) |
+| `13_auth_hook.test.sql` | Stage D: access-token hook location and privileges, `stuco` claim for student, business user, staff device, admin and partner; existing claims kept |
 
 `00000_setup.sql` **commits**, unlike the others, so the helpers exist for every later file.
 Every other file runs inside `begin; … rollback`. `tests.new_user(null)` creates the staff
@@ -655,5 +713,5 @@ recorded in §5a and no longer listed here. The reward grace needs no expiry job
 | Delayed-launch refund, marketing opt-out, appeals, complaints, closure Edge Functions | BP-103, BP-105, ADM-75, INF-46 | Planned in `docs/architecture/backend-supabase.md`; RPCs other than `svc_close_business` not written |
 
 **Local testing prerequisite:** the pgTAP tests need the six Vault secrets to exist. A local-only file,
-[`supabase/seed/local_vault.sql`](../seed/local_vault.sql), creates dummy values; wire it into
-`config.toml` (`[db.seed] sql_paths`) after running `supabase init`.
+[`supabase/seed/local_vault.sql`](../seed/local_vault.sql), creates dummy values; it is wired into
+`supabase/config.jsonc` (`db.seed.sql_paths`), so every `supabase db reset` seeds them.

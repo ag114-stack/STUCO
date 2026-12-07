@@ -101,9 +101,10 @@ A PR touching `supabase/migrations/` with stale generated types will be rejected
 
 - Numbered, forward-only, immutable once merged: `0007_add_stamp_expiry.sql`. Fix a
   mistake with a new migration, never by editing a merged one.
-- **Pre-deploy exception (Stage C only):** `0001`–`0019` were patched in place in Stage C
-  (2026-12-07), before any migration had been applied to any environment. Every in-place
-  edit is listed in `migrations/README.md` §5a. It is not a standing licence: **from the
+- **Pre-deploy exception (Stages C and D only):** `0001`–`0019` were patched in place in
+  Stage C and Stage D (both 2026-12-07), before any migration had been applied to any
+  deployed environment. Every in-place edit is listed in `migrations/README.md` §5a (Stage C)
+  and §5b (Stage D, the first local execution). It is not a standing licence: **from the
   first deploy onwards migrations are immutable**, with no exceptions.
 - One logical change per migration; include the RLS enable + policies for a new table in
   the same file that creates it.

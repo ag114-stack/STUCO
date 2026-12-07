@@ -4,7 +4,7 @@ select plan(13);
 select tests.make_world();
 
 -- Go live / end.
-select tests.make_offer('sched', p_status => 'scheduled', p_starts => now() - interval '1 minute');
+select tests.make_offer('sched', p_status => 'scheduled', p_starts => now() - interval '2 minutes');
 select private.job_offers_go_live();
 select is((select status::text from public.offers where id = tests.id('sched')), 'live', 'Scheduled offer goes live');
 update public.offers set ends_at = now() - interval '1 minute' where id = tests.id('sched');

@@ -134,7 +134,7 @@ $$;
 -- Known limit: the after-midnight part of a range belongs to the PREVIOUS day's key;
 -- P1 checks only today's key. Fine for UK daytime trade; revisit for late-night venues.
 create or replace function private.offer_valid_at(p_slots jsonb, p_hours jsonb, p_closures date[], p_local timestamp)
-returns boolean language plpgsql immutable set search_path = '' as $$
+returns boolean language plpgsql stable set search_path = '' as $$
 declare
   v_day  text := lower(to_char(p_local, 'Dy'));   -- 'mon'..'sun' (English; no TM prefix)
   v_time time := p_local::time;

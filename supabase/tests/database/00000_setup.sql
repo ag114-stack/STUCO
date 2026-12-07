@@ -174,6 +174,7 @@ begin
           'SRID=4326;POINT(-2.3600 51.3800)', 'active') returning id into v;
   perform tests.put('branch_other', v);
   v := tests.put('owner2', tests.new_user('owner2@example.test'));
+  insert into public.business_users (user_id, full_name, email) values (v, 'Otto Owner', 'owner2@example.test');
   insert into public.team_members (business_id, user_id, role, all_branches, accepted_at)
   values (tests.id('biz2'), v, 'owner', true, now());
 
