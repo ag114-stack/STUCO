@@ -16,7 +16,12 @@ Region: **London (eu-west-2)**. Extensions in use: PostGIS, pg_trgm, pg_cron.
   for tables written only through `SECURITY DEFINER` RPCs — leave it that way deliberately
   rather than adding a permissive policy to quieten a tool.
 - Write one policy per operation (`select`, `insert`, `update`, `delete`) with an explicit
-  `to authenticated` / `to anon` role. Avoid `for all` policies.
+  `to authenticated` / `to anon` role. **Never write a `for all` policy** (OQ-IMP-01): the
+  27 that were imported were split in Stage C, and `tests/database/10_policies.test.sql`
+  fails if any policy with `cmd = 'ALL'` appears.
+- Future `public` tables get **no default grants** for `anon` or `authenticated`
+  (OQ-IMP-02, `0012`). A migration that creates one grants exactly what clients need, in
+  the same file.
 
 ## 2. RLS helper functions
 
@@ -73,7 +78,9 @@ rule. Add or extend an RPC instead.
 ## 6. Location data
 
 - **Raw swipe GPS coordinates live only in `private.location_samples`** and are purged
-  after **≤ 24 hours** (pg_cron job).
+  after **≤ 24 hours** (pg_cron job every 5 minutes). The 24 h ceiling is enforced in SQL
+  by a CHECK on `retention.location_hours` and `least(…, 24)` in the job (OQ-IMP-03); never
+  relax either.
 - **Never store coordinates on profiles, redemptions, analytics rows, or reports.** Those
   tables may record a venue reference or a coarse area — never a user's position.
 - Geofence checks happen server-side against the sample at verification time; the result
@@ -94,13 +101,18 @@ A PR touching `supabase/migrations/` with stale generated types will be rejected
 
 - Numbered, forward-only, immutable once merged: `0007_add_stamp_expiry.sql`. Fix a
   mistake with a new migration, never by editing a merged one.
+- **Pre-deploy exception (Stage C only):** `0001`–`0019` were patched in place in Stage C
+  (2026-12-07), before any migration had been applied to any environment. Every in-place
+  edit is listed in `migrations/README.md` §5a. It is not a standing licence: **from the
+  first deploy onwards migrations are immutable**, with no exceptions.
 - One logical change per migration; include the RLS enable + policies for a new table in
   the same file that creates it.
 - pgTAP tests for RLS and RPC behaviour live in `supabase/tests/` and must pass in CI.
-- Reference data every environment needs (settings D01–D55, cities, categories, flags)
-  is a migration (`0019_seed_reference.sql`); change it with a new migration, never by
-  editing `0019`. Files in `supabase/seed/` are for local and preview environments only
-  and must contain no real personal data or real secrets.
+- Reference data every environment needs (settings D01–D62 + D38a, cities, categories,
+  flags) is a migration (`0019_seed_reference.sql`); change it with a new migration, never
+  by editing `0019` (Stage C's in-place seed additions were the pre-deploy exception above).
+  Files in `supabase/seed/` are for local and preview environments only and must contain
+  no real personal data or real secrets.
 - The RLS loop in `0012_rls.sql` only covered tables that existed when it ran. Every
   later migration that creates a `public` table must enable RLS in the same file.
 - `supabase/migrations/README.md` maps design-doc migration names to repo files.

@@ -26,6 +26,11 @@ create table public.profiles (
                            check (member_code ~ '^[0-9A-HJKMNP-TV-Z]{5}$'),
   marketing_opt_in       boolean not null default false,
   marketing_opt_in_at    timestamptz,
+  -- D59 / STU-83: PostHog app analytics are strict opt-in (default Off).
+  analytics_opt_in       boolean not null default false,
+  analytics_opt_in_at    timestamptz,
+  -- D38a: set once when a referral is recorded; a second code can never be added.
+  referral_recorded_at   timestamptz,
   terms_version          text not null,
   quiet_from             time not null default '22:00',   -- notifications (D41), local time
   quiet_to               time not null default '08:00',
@@ -133,11 +138,15 @@ create table private.verification_codes (
 );
 
 -- Append-only consent history (versions of terms, privacy, marketing).
+-- user_id is null only for guest (email-only) waitlist launch-alert opt-ins, which
+-- are tied to their waitlist row instead (waitlist_id, added in 0010 with its checks).
 create table public.consent_records (
   id          uuid primary key default gen_random_uuid(),
-  user_id     uuid not null references auth.users(id) on delete cascade,
+  user_id     uuid references auth.users(id) on delete cascade,
   document    text not null check (document in
-                ('student_terms','business_terms','partner_terms','privacy','cookies','marketing')),
+                ('student_terms','business_terms','partner_terms','privacy','cookies','marketing',
+                 'analytics',   -- D59: app analytics opt-in / withdrawal
+                 'waitlist')),  -- F29: launch-alert email opt-in (PECR / Art. 6(1)(a))
   version     text not null,
   granted     boolean not null default true,   -- false = withdrawal (e.g. marketing opt-out)
   source      text,                            -- 'student_app','web','portal'

@@ -4,7 +4,7 @@
 --        templates, reserved slugs, internal notes
 -- ============================================================
 
--- All adjustable decisions (D01–D55 and operational keys). Read in SQL with
+-- All adjustable decisions (D01–D62 + D38a and operational keys). Read in SQL with
 -- private.setting() / private.setting_num(); apps use get_client_settings().
 create table public.settings (
   key             text primary key,               -- e.g. 'redeem.swipe_radius_default_m'
@@ -13,9 +13,14 @@ create table public.settings (
   client_visible  boolean not null default false, -- C13: returned to apps
   description     text not null,
   updated_by      uuid references auth.users(id),
-  updated_at      timestamptz not null default now()
+  updated_at      timestamptz not null default now(),
+  -- OQ-IMP-03 / D50: raw swipe GPS is hard-capped at 24 hours, whatever an
+  -- admin sets. private.job_purge_ephemeral also clamps the value.
+  constraint location_hours_cap check (
+    key <> 'retention.location_hours'
+    or ((value #>> '{}')::numeric between 1 and 24))
 );
-comment on table public.settings is 'Editable platform settings (Feature Spec D01–D55). Changes are audited.';
+comment on table public.settings is 'Editable platform settings (Feature Spec D01–D62 + D38a). Changes are audited.';
 
 -- Forced update / maintenance mode (INF-32). One row per app.
 create table public.app_config (
@@ -35,8 +40,17 @@ create table public.cities (
   currency                 char(3) not null default 'GBP',
   timezone                 text not null default 'Europe/London',
   status                   public.city_status not null default 'pre_launch',
-  launch_at                timestamptz,
-  student_population       integer check (student_population >= 0),  -- for the 8% guarantee rule
+  launch_at                timestamptz,         -- D28: published launch date; FP Year 1 anchors here
+  -- D28: every published launch date, oldest first, e.g.
+  -- [{"launch_at":"2027-09-20T00:00:00Z","published_at":"..."}]. Used to test
+  -- the >60-day delayed-launch refund against the date shown at payment.
+  published_launch_history jsonb not null default '[]'::jsonb
+                             check (jsonb_typeof(published_launch_history) = 'array'),
+  -- D29: latest published HESA student population, fixed and locked on the
+  -- city launch page before Founding Partner sales open (8% guarantee rule).
+  student_population       integer check (student_population >= 0),
+  student_population_source    text,         -- D29: e.g. 'HESA 2025/26' (citation shown on the launch page)
+  student_population_locked_at timestamptz,  -- D29: locked before FP sales open; enforced by trigger lock_student_population
   founding_partner_places  integer not null default 50 check (founding_partner_places >= 0),
   guarantee_target         integer,            -- null → least(2000, 8% of population)
   guarantee_deadline       timestamptz,        -- normally launch + 6 months (set by admin)
@@ -44,9 +58,32 @@ create table public.cities (
   partner_budget_pct       numeric(5,2) not null default 30.00 check (partner_budget_pct between 0 and 100),
   centre                   extensions.geography(Point,4326),  -- fallback when location is refused
   created_at               timestamptz not null default now(),
-  updated_at               timestamptz not null default now()
+  updated_at               timestamptz not null default now(),
+  -- D29: only a cited figure can be locked.
+  constraint population_lock_needs_figure check (
+    student_population_locked_at is null
+    or (student_population is not null and student_population_source is not null))
 );
 select private.attach_updated_at('public.cities');
+
+-- D29: once locked, the HESA figure and its citation drive the Student Guarantee target
+-- (v_public_cities, job_guarantee_check) and are contractual, so nobody (admins and the
+-- service role included) may change them or clear or move the lock. A genuine correction
+-- needs a reviewed migration that disables this trigger explicitly.
+create or replace function private.tg_lock_student_population()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if old.student_population_locked_at is not null
+     and (new.student_population_locked_at is distinct from old.student_population_locked_at
+          or new.student_population is distinct from old.student_population
+          or new.student_population_source is distinct from old.student_population_source) then
+    raise exception using message = 'population_locked', errcode = 'P0001',
+      hint = 'The student population is locked for Founding Partner sales (D29)';
+  end if;
+  return new;
+end $$;
+create trigger lock_student_population before update on public.cities
+  for each row execute function private.tg_lock_student_population();
 
 -- C12: no "notes" column. Internal notes live in public.internal_notes.
 create table public.universities (

@@ -18,7 +18,7 @@ create table public.events (
   starts_at        timestamptz not null,
   ends_at          timestamptz not null,
   address          text not null,
-  location         geography(Point, 4326) not null,
+  location         extensions.geography(Point, 4326) not null,  -- OQ-IMP-07
   url              text,
   linked_offer_id  uuid references public.offers(id) on delete set null,
   status           public.content_status not null default 'draft',
@@ -124,6 +124,17 @@ create table public.waitlist (
 create unique index waitlist_user_city_uq  on public.waitlist (user_id, lower(city_name)) where user_id is not null;
 create unique index waitlist_email_city_uq on public.waitlist (email, lower(city_name)) where email is not null;
 
+-- F29 / Flow 27: the launch-alert email needs an explicit, unticked opt-in (PECR /
+-- UK GDPR Art. 6(1)(a)). Every opt-in or withdrawal is a consent_records row with
+-- document 'waitlist' tied to the waitlist entry, so guest (email-only) sign-ups
+-- have a lawful-basis record too. Joining the waitlist without opting in records
+-- nothing and sends nothing; senders must gate on private.waitlist_alert_opted_in().
+alter table public.consent_records
+  add column waitlist_id uuid references public.waitlist(id) on delete cascade,
+  add constraint consent_subject check (num_nonnulls(user_id, waitlist_id) >= 1),
+  add constraint consent_waitlist_link check ((document = 'waitlist') = (waitlist_id is not null));
+create index on public.consent_records (waitlist_id, created_at desc) where waitlist_id is not null;
+
 create table public.leads (
   id               uuid primary key default gen_random_uuid(),
   business_name    text not null,
@@ -208,7 +219,8 @@ revoke all on public.mv_offer_popularity_7d from anon, authenticated;  -- read o
 select private.attach_updated_at(t) from unnest(array[
   'public.punch_card_templates', 'public.punch_cards', 'public.cases', 'public.partners',
   'public.subscriptions', 'public.brand_deals', 'public.notification_types',
-  'public.events', 'public.affiliate_offers', 'public.leads', 'public.feature_flags'
+  'public.events', 'public.affiliate_offers', 'public.leads', 'public.feature_flags',
+  'public.privacy_complaints', 'public.appeals'
 ]::regclass[]) as t;
 
 -- Version bumps for remaining content tables (ignore workflow columns, C10)
@@ -238,3 +250,12 @@ select private.attach_audit(t) from unnest(array[
   'public.notification_types', 'public.brand_deals', 'public.universities',
   'public.university_domains', 'public.launch_schedule'
 ]::regclass[]) as t;
+
+-- Privacy complaints (ADM-73) and appeals (ADM-74) are audited for ids, status and
+-- timestamps only. Contact details and free text are redacted: audit_log is readable
+-- by finance (wider than either register's RLS) and outlives the complaint's own
+-- 24-month retention (D50 / D58), so it must hold no copy of them.
+select private.attach_audit('public.privacy_complaints',
+                            array['user_id', 'email', 'subject', 'body', 'outcome']);
+select private.attach_audit('public.appeals',
+                            array['body', 'outcome', 'written_reply']);

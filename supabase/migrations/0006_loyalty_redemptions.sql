@@ -51,6 +51,10 @@ create table public.punch_cards (
   reward_redeemed_branch_id  uuid references public.branches(id) on delete set null,
   reward_redeemed_device_id  uuid references public.staff_devices(id) on delete set null,
   frozen_at                  timestamptz,
+  -- D31 / BA-13: when Loyalty is switched off, a frozen card that was
+  -- reward_ready stays redeemable until this time (now() + 30 days). Null
+  -- otherwise; cleared on unfreeze, redemption or business closure.
+  reward_grace_until         timestamptz,
   created_at                 timestamptz not null default now(),
   updated_at                 timestamptz not null default now()
 );

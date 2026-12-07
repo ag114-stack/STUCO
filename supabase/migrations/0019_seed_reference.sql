@@ -110,7 +110,7 @@ insert into public.quick_create_templates (key, name, title_pattern, terms_patte
    '{"frequency":"daily","audience":"students_only"}', 80)
 on conflict (key) do nothing;
 
--- ---------- Settings (D01–D55 + operational keys) ----------
+-- ---------- Settings (D01–D62 + D38a + operational keys) ----------
 -- client_visible = true → returned by get_client_settings() to the apps.
 insert into public.settings (key, value, decision_ref, client_visible, description) values
   -- Students and accounts
@@ -123,6 +123,7 @@ insert into public.settings (key, value, decision_ref, client_visible, descripti
   ('account.deletion_final_days',           '30',    'D05', false, 'Days by which all data is deleted'),
   ('devices.new_accounts_per_install',      '2',     'D06', false, 'New student accounts per phone'),
   ('devices.new_accounts_window_days',      '30',    'D06', false, 'Window for the per-phone limit'),
+  ('device.install_hash_retention_days',    '31',    'D06', false, 'Salted sign-up installation hash purged after'),
   ('devices.verified_max',                  '2',     'D07', true,  'Active devices for a verified account'),
   ('devices.member_max',                    '5',     'D07', false, 'Soft device cap for members'),
   ('auth.student_methods',                  '["apple","google","email_otp"]', 'D08', true, 'Student login methods'),
@@ -166,6 +167,7 @@ insert into public.settings (key, value, decision_ref, client_visible, descripti
   ('plan.fp_first_location_minor',          '9900',  'D28', false, 'Founding Partner first location (pence)'),
   ('plan.fp_extra_location_minor',          '4900',  'D28', false, 'Founding Partner extra location (pence)'),
   ('city.fp_places_default',                '50',    'D28', false, 'Founding Partner places per city'),
+  ('fp.launch_delay_refund_days',           '60',    'D28', false, 'Launch delay past the date published at payment that entitles a full pre-launch refund'),
   ('guarantee.students',                    '2000',  'D29', false, 'Student Guarantee target'),
   ('guarantee.pct',                         '8',     'D29', false, 'Or this % of city students, if lower'),
   ('guarantee.months',                      '6',     'D29', false, 'Months after launch'),
@@ -176,6 +178,7 @@ insert into public.settings (key, value, decision_ref, client_visible, descripti
   ('plan.fp_lifetime_discount_pct',         '30',    'D30', false, 'Founding Partner lifetime discount'),
   ('billing.renewal_reminder_days',         '[30,7]', 'D30', false, 'Renewal reminder days'),
   ('loyalty.freeze_restore_months',         '12',    'D31', false, 'Frozen stamps restorable for'),
+  ('loyalty.reward_honour_days',            '30',    'D31', true,  'Days a "Reward ready" card stays redeemable after Loyalty is switched off'),
   ('plan.downgrade_pause_not_delete',       'true',  'D32', false, 'Content over limits is paused'),
   ('billing.retry_days',                    '14',    'D33', false, 'Failed payment retries'),
   ('billing.dunning_email_days',            '[0,3,7,14]', 'D33', false, 'Failed payment emails'),
@@ -184,12 +187,15 @@ insert into public.settings (key, value, decision_ref, client_visible, descripti
   ('team.owner_approval_default',           'false', 'D35', false, 'Owner approval of manager content'),
   -- Partners
   ('partner.rate_minor',                    '10',    'D36', false, 'Per verified student, total (pence)'),
+  ('partner.min_age',                       '18',    'D36', false, 'Minimum age for all Partner accounts (cash and non-cash)'),
   ('partner.bonus_100_minor',               '500',   'D37', false, 'Bonus at 100 verified'),
   ('partner.bonus_500_minor',               '2000',  'D37', false, 'Bonus at 500 verified'),
   ('partner.hold_days',                     '14',    'D38', false, 'Hold before release'),
   ('partner.payout_min_minor',              '1000',  'D38', false, 'Minimum payout'),
+  ('partner.decouple_max_months',           '12',    'D38a', false, 'Referral user link cleared at the latest this many months after sign-up; no second 5p after it'),
   ('partner.budget_pct',                    '30',    'D39', false, 'Share of city revenue for partners'),
   ('partner.founder_topup_minor',           '0',     'D39', false, 'Founder top-up per city'),
+  ('partner.budget_queue_max_months',       '12',    'D39', false, 'Budget-queued cash earnings expire to non-cash eligibility this many months after hold_until'),
   -- Notifications (built, off)
   ('notifications.kill_switch',             'false', 'D40', false, 'Stops everything except essential'),
   ('notifications.push_enabled',            'false', 'D40', false, 'Push (P2)'),
@@ -206,6 +212,8 @@ insert into public.settings (key, value, decision_ref, client_visible, descripti
   ('strikes.review_window_days',            '90',    'D47', false, 'Auto-pause counting window'),
   ('strikes.review_threshold',              '2',     'D47', false, 'Auto-pauses that trigger review'),
   ('strikes.expiry_days',                   '90',    'D47', false, 'Strike lifetime'),
+  ('appeals.window_days',                   '14',    'D47', true,  'Days to appeal an upheld report, strike, auto-pause, held/rejected earning or suspension (D38, D47)'),
+  ('appeals.reply_working_days',            '10',    'D47', false, 'Working days for a reasoned written reply to an appeal (D38, D47)'),
   ('moderation.review_hours',               '24',    'D48', false, 'Content review target'),
   ('cases.high_priority_hours',             '4',     'D48', false, '"Store refused" reply target'),
   ('cases.normal_reply_hours',              '48',    'D48', false, 'Other reports reply target'),
@@ -219,13 +227,19 @@ insert into public.settings (key, value, decision_ref, client_visible, descripti
   ('retention.inactive_months',             '24',    'D50', false, 'Inactive account threshold'),
   ('retention.inactive_grace_days',         '30',    'D50', false, 'Warning before deletion'),
   ('retention.audit_months',                '24',    'D50', false, 'Audit and message logs kept (proposed)'),
-  ('retention.inbox_months',                '12',    null,  false, 'In-app inbox kept (J4, proposed)'),
+  ('retention.inbox_months',                '12',    'D50', false, 'In-app inbox kept'),
+  ('retention.privacy_complaints_months',   '24',    'D50', false, 'Privacy complaints kept after closure'),
   ('waitlist.min_offers',                   '5',     'D51', true,  'Show waitlist below this many offers'),
   ('waitlist.radius_km',                    '10',    'D51', true,  'Waitlist check radius'),
   ('holidays.uk',                           '[{"from":"12-15","to":"01-07"},{"easter_days":10},{"from":"06-15","to":"09-15"}]', 'D52', false, 'UK holiday periods (P2 hometown offers)'),
   ('i18n.languages',                        '{"GB":["en"],"IN":["en","hi"],"CH":["en","de","fr"]}', 'D53', false, 'Languages per market'),
   ('quality.targets',                       '{"feed_ms":2000,"scan_ms":1000,"wcag":"2.2 AA"}', 'D54', false, 'Quality targets'),
   ('ops.recovery',                          '{"rpo_hours":24,"rto_hours":4}', 'D55', false, 'Recovery targets'),
+  ('legal.notice_days',                     '30',    'D56', false, 'Advance notice for material or adverse terms changes'),
+  ('cookies.reprompt_months',               '12',    'D57', true,  'Cookie consent re-prompt interval'),
+  ('privacy_complaints.ack_days',           '30',    'D58', false, 'Days to acknowledge a privacy complaint'),
+  ('privacy_complaints.alert_day',          '21',    'D58', false, 'Day on which an unacknowledged complaint alerts admins'),
+  ('acting_owner.reminder_days',            '60',    'D62', false, 'Owner-invite reminder for acting owners'),
   -- Operational keys used by RPCs and jobs
   ('scan.session_minutes',                  '2',     null,  false, 'Scan session lifetime'),
   ('scan.max_actions',                      '10',    null,  false, 'Actions per scan session'),
@@ -257,6 +271,11 @@ values
   ('billing.payment_failed',     'transactional', true,  null, '{inbox,email}', true, false, 2, 'contract', false, 'Payment failed'),
   ('billing.guarantee_extended', 'transactional', true,  null, '{inbox,email}', true, false, 2, 'contract', false, 'Student Guarantee free months'),
   ('partner.statement',          'transactional', true,  null, '{email}',       true, false, 2, 'contract', false, 'Monthly partner statement'),
+  ('appeal.received',            'transactional', true,  null, '{inbox,email}', true, false, 2, 'contract', false, 'Appeal received (D38, D47)'),
+  ('appeal.decided',             'transactional', true,  null, '{inbox,email}', true, false, 2, 'contract', false, 'Appeal outcome with written reply (D38, D47)'),
+  ('privacy_complaint.acknowledged','essential',  true,  null, '{email}',       true, false, 1, 'legitimate_interest', false, 'Privacy complaint acknowledged (D58)'),
+  ('privacy_complaint.outcome',  'essential',     true,  null, '{email}',       true, false, 1, 'legitimate_interest', false, 'Privacy complaint written outcome (D58)'),
+  ('legal.terms_change',         'essential',     true,  null, '{inbox,email}', true, false, 1, 'contract', false, 'Terms change notice, 30 days ahead (D56)'),
   ('marketing.stuco_announcement','marketing',    false, 'ntf_marketing', '{inbox,push,email}', false, true, 4, 'consent', true, 'STUCO news (P2)'),
   ('business.offer_message',     'business',      false, 'ntf_business',  '{push,inbox}', true, true, 5, 'consent', true, 'Business messages (P2)'),
   ('followed.new_offer',         'marketing',     false, 'ntf_followed',  '{push,inbox}', true, true, 3, 'consent', true, 'Followed business posts (P2)'),

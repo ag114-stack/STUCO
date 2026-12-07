@@ -122,7 +122,8 @@ end $$;
 create or replace function private.job_purge_ephemeral()
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  v_loc_h int := private.setting_num('retention.location_hours', 24)::int;
+  -- OQ-IMP-03: hard-capped at 24 h here as well as by the settings CHECK (0002).
+  v_loc_h int := least(private.setting_num('retention.location_hours', 24)::int, 24);
   v jsonb := '{}'::jsonb; n int;
 begin
   delete from private.used_qr_tokens where used_at < now() - interval '5 minutes';
@@ -136,7 +137,9 @@ begin
   delete from private.rate_limits where window_start < now() - interval '1 day';
   delete from private.view_dedupe where hour_bucket < now() - interval '2 hours';
   delete from private.fp_reservations where consumed_at is null and expires_at < now() - interval '1 day';
-  delete from private.installation_signups where created_at < now() - interval '31 days';   -- D06 window + 1 day
+  -- D06/D50: sign-up device hash kept for the 30-day window + 1 day.
+  delete from private.installation_signups
+   where created_at < now() - make_interval(days => private.setting_num('device.install_hash_retention_days', 31)::int);
   -- D50: raw swipe coordinates kept for 24 h at most.
   delete from private.location_samples where created_at < now() - make_interval(hours => v_loc_h);
   get diagnostics n = row_count; v := v || jsonb_build_object('location_samples', n);
@@ -542,6 +545,70 @@ begin
   return jsonb_build_object('earnings_grouped', n);
 end $$;
 
+-- Daily 04:15 (D38a, INF-47): decouple referred students from partners once the
+-- link is no longer needed — both 5p milestones settled past the 14-day hold
+-- (and no fraud flag), or 12 months after sign-up, whichever comes first.
+-- Aggregate counts, bonuses and the 6-year payout records stay intact.
+create or replace function private.job_partner_referral_decouple()
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  m_max int := private.setting_num('partner.decouple_max_months', 12)::int;
+  v_ids uuid[]; v_profiles int; v_refs int;
+begin
+  perform set_config('stuco.actor_type', 'system', true);
+
+  select coalesce(array_agg(x.id), '{}') into v_ids from (
+    select r.id from public.referrals r
+    where r.user_id is not null
+      and (r.signed_up_at < now() - make_interval(months => m_max)
+           or (r.fraud_flag = false
+               and exists (select 1 from public.partner_earnings e
+                           where e.referral_id = r.id and e.kind = 'verification'
+                             and e.status in ('available', 'paid', 'rejected', 'expired_converted'))
+               and exists (select 1 from public.partner_earnings e
+                           where e.referral_id = r.id and e.kind = 'first_redemption'
+                             and e.status in ('available', 'paid', 'rejected', 'expired_converted'))))
+    for update of r skip locked) x;
+
+  update public.profiles p set partner_id = null
+    from public.referrals r
+   where r.id = any(v_ids) and p.id = r.user_id and p.partner_id is not null;
+  get diagnostics v_profiles = row_count;
+
+  update public.referrals set user_id = null, decoupled_at = now()
+   where id = any(v_ids);
+  get diagnostics v_refs = row_count;
+
+  return jsonb_build_object('referrals_decoupled', v_refs, 'profiles_cleared', v_profiles);
+end $$;
+
+-- Daily 04:30 (D39, INF-48): earnings queued for an exhausted budget stay queued
+-- for up to 12 months after hold_until. After that cash eligibility expires
+-- ('expired_converted') and the partner gets priority non-cash reward eligibility.
+create or replace function private.job_partner_budget_expiry()
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  m_max int := private.setting_num('partner.budget_queue_max_months', 12)::int;
+  v_partners uuid[]; v_earn int; v_part int;
+begin
+  perform set_config('stuco.actor_type', 'system', true);
+
+  with x as (
+    update public.partner_earnings
+       set status = 'expired_converted', converted_at = now()
+     where status = 'held' and held_reason = 'budget'
+       and hold_until < now() - make_interval(months => m_max)
+    returning partner_id)
+  select count(*)::int, coalesce(array_agg(distinct x.partner_id), '{}')
+    into v_earn, v_partners from x;
+
+  update public.partners set priority_noncash_reward = true
+   where id = any(v_partners) and priority_noncash_reward = false;
+  get diagnostics v_part = row_count;
+
+  return jsonb_build_object('earnings_converted', v_earn, 'partners_flagged', v_part);
+end $$;
+
 -- ============================================================
 -- Retention and accounts (D05, D50). Detailed notes in Part 5b.
 -- ============================================================
@@ -555,6 +622,7 @@ declare
   m_case  int := private.setting_num('retention.closed_cases_months', 24)::int;
   m_audit int := private.setting_num('retention.audit_months', 24)::int;
   m_inbox int := private.setting_num('retention.inbox_months', 12)::int;
+  m_pc    int := private.setting_num('retention.privacy_complaints_months', 24)::int;
   v jsonb := '{}'::jsonb; n int;
 begin
   -- Redemptions: keep the business counts, remove the link to the person.
@@ -573,6 +641,12 @@ begin
      and coalesce(c.closed_at, c.resolved_at) < now() - make_interval(months => m_case)
      and not exists (select 1 from public.reports r where r.case_id = c.id and r.photo_path is not null);
   get diagnostics n = row_count; v := v || jsonb_build_object('cases_deleted', n);
+
+  -- D50/D58: privacy complaints kept for 24 months after closure.
+  delete from public.privacy_complaints pc
+   where pc.status = 'closed'
+     and coalesce(pc.resolved_at, pc.updated_at) < now() - make_interval(months => m_pc);
+  get diagnostics n = row_count; v := v || jsonb_build_object('privacy_complaints_deleted', n);
 
   delete from public.notifications where created_at < now() - make_interval(months => m_inbox);   -- J4
   delete from private.message_log where sent_at < now() - make_interval(months => m_audit);
@@ -599,20 +673,60 @@ end $$;
 
 -- Daily: accounts in pending_deletion for 7+ days → hard delete via the Auth
 -- admin API in the Edge Function (cascades to profile and own rows).
+-- The last owner of a live business is skipped, never deleted: ownership must be
+-- transferred or the business closed first (private.is_last_owner, 0016; plpgsql
+-- so the helper resolves at call time).
 create or replace function private.job_account_deletion_finalise()
 returns jsonb language plpgsql security definer set search_path = '' as $$
-declare v_ids uuid[];
+declare
+  d_grace int := private.setting_num('account.deletion_grace_days', 7)::int;
+  v_ids uuid[]; v_skip int;
 begin
   select coalesce(array_agg(id), '{}') into v_ids from (
     select p.id from public.profiles p
     where p.status = 'pending_deletion'
-      and p.deletion_requested_at <= now() - make_interval(days => private.setting_num('account.deletion_grace_days', 7)::int)
+      and p.deletion_requested_at <= now() - make_interval(days => d_grace)
+      and not private.is_last_owner(p.id)
     order by p.deletion_requested_at
     limit 200) x;
+
+  select count(*)::int into v_skip from public.profiles p
+   where p.status = 'pending_deletion'
+     and p.deletion_requested_at <= now() - make_interval(days => d_grace)
+     and private.is_last_owner(p.id);
+
   if cardinality(v_ids) > 0 then
     perform private.call_edge('cron-dispatch', jsonb_build_object('job', 'account_delete_finalise', 'user_ids', to_jsonb(v_ids)));
   end if;
-  return jsonb_build_object('queued', cardinality(v_ids));
+  return jsonb_build_object('queued', cardinality(v_ids), 'skipped_last_owner', v_skip);
+end $$;
+
+-- Daily 08:00 (D58, ADM-73, INF-46): flag privacy complaints still not
+-- acknowledged on day 21 of the 30-day acknowledgement window. Follows the
+-- admin-alert pattern of job_case_deadlines: one audit_log row per complaint
+-- (dedupe) plus a Broadcast to the admin queue. Ids and dates only — no PII.
+create or replace function private.job_privacy_complaint_alerts()
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  d_alert int := private.setting_num('privacy_complaints.alert_day', 21)::int;
+  r record; v_n int := 0;
+begin
+  for r in
+    select pc.id, pc.ack_due_at from public.privacy_complaints pc
+    where pc.acknowledged_at is null
+      and pc.status not in ('resolved', 'closed')
+      and pc.submitted_at <= now() - make_interval(days => d_alert)
+      and not exists (select 1 from public.audit_log a
+                      where a.action = 'privacy_complaint.ack_alert' and a.entity_id = pc.id::text)
+  loop
+    v_n := v_n + 1;
+    insert into public.audit_log (actor_type, action, entity, entity_id, after)
+    values ('system', 'privacy_complaint.ack_alert', 'public.privacy_complaints', r.id::text,
+            jsonb_build_object('ack_due_at', r.ack_due_at));
+    perform private.broadcast('admin:queue', 'privacy_complaint_ack_due',
+      jsonb_build_object('complaint_id', r.id, 'ack_due_at', r.ack_due_at));
+  end loop;
+  return jsonb_build_object('alerted', v_n);
 end $$;
 
 -- Weekly: 24 months inactive → warning; still inactive 30 days later → deletion.
@@ -678,11 +792,14 @@ begin
       ('retention',                 '30 3 * * *'),
       ('account_deletion_finalise', '45 3 * * *'),
       ('partner_hold_release',      '0 4 * * *'),
+      ('partner_referral_decouple', '15 4 * * *'),
+      ('partner_budget_expiry',     '30 4 * * *'),
       ('frozen_cards_expiry',       '30 4 * * *'),
       ('partner_payout_prepare',    '0 5 1 * *'),
       ('inactive_accounts',         '0 5 * * 1'),
       ('renewal_reminders',         '0 7 * * *'),
-      ('verification_reminders',    '5 7 * * *')
+      ('verification_reminders',    '5 7 * * *'),
+      ('privacy_complaint_alerts',  '0 8 * * *')
     ) as t(name, sched)
   loop
     if exists (select 1 from cron.job where jobname = 'stuco_' || j.name) then

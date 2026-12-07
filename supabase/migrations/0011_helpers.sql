@@ -239,6 +239,16 @@ returns uuid language sql stable security definer set search_path = '' as $$
   select tm.business_id from public.team_members tm where tm.id = p_tm
 $$;
 
+-- F29 / Flow 27: may this waitlist entry be sent the launch-alert email? True only
+-- when its latest 'waitlist' consent record is a grant (explicit opt-in, not withdrawn).
+-- Server-side only (launch-alert sender); not granted to clients.
+create or replace function private.waitlist_alert_opted_in(p_waitlist uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((select cr.granted from public.consent_records cr
+                   where cr.waitlist_id = p_waitlist and cr.document = 'waitlist'
+                   order by cr.created_at desc limit 1), false)
+$$;
+
 -- Helpers are called from policies running as anon/authenticated.
 grant execute on function
   private.jwt_aal(), private.is_admin(public.admin_role[]), private.is_student(),
@@ -317,10 +327,27 @@ begin
   return new;
 end $$;
 
+-- referral_recorded_at (D38a) is stamped once by svc_profile_bootstrap and never cleared;
+-- analytics_opt_in_at (D59) is stamped by the trigger below, so clients cannot set either.
 create trigger protect_columns before update on public.profiles for each row
   execute function private.tg_protect_columns(
     'id', 'tier', 'status', 'university_id', 'partner_id', 'login_email', 'member_code',
-    'deletion_requested_at', 'terms_version', 'created_at');
+    'deletion_requested_at', 'terms_version', 'created_at',
+    'referral_recorded_at', 'analytics_opt_in_at');
+
+-- D59 / STU-83: analytics_opt_in is the student's own toggle; its timestamp is set by
+-- the server (now() on opt-in, null on withdrawal). Fires after protect_columns
+-- (triggers run in name order), so the client-supplied value has already been checked.
+create or replace function private.tg_stamp_analytics_opt_in()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if new.analytics_opt_in is distinct from old.analytics_opt_in then
+    new.analytics_opt_in_at := case when new.analytics_opt_in then now() end;
+  end if;
+  return new;
+end $$;
+create trigger stamp_analytics_opt_in before update of analytics_opt_in on public.profiles
+  for each row execute function private.tg_stamp_analytics_opt_in();
 
 create trigger protect_columns before update on public.businesses for each row
   execute function private.tg_protect_columns(

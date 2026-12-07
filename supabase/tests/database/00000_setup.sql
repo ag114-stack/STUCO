@@ -182,14 +182,14 @@ begin
   perform tests.make_student('member', false);
 
   -- Partner with the verified student referred.
-  insert into public.partners (name, type, city_id, code, status, contact_email)
-  values ('Ski Society', 'society', tests.id('city'), 'BATHSKI', 'active', 'ski@example.test') returning id into v;
+  insert into public.partners (name, type, city_id, code, status, contact_email, age_18_confirmed)
+  values ('Ski Society', 'society', tests.id('city'), 'BATHSKI', 'active', 'ski@example.test', true) returning id into v;
   perform tests.put('partner', v);
   insert into public.referrals (partner_id, user_id, city_id, verified_at) values (v, tests.id('student'), tests.id('city'), now());
   v := tests.put('partner_user', tests.new_user('ski@example.test'));
   insert into public.partner_users (partner_id, user_id) values (tests.id('partner'), v);
-  insert into public.partners (name, type, city_id, code, status, contact_email)
-  values ('Other Society', 'society', tests.id('city'), 'OTHERSOC', 'active', 'o@example.test') returning id into v;
+  insert into public.partners (name, type, city_id, code, status, contact_email, age_18_confirmed)
+  values ('Other Society', 'society', tests.id('city'), 'OTHERSOC', 'active', 'o@example.test', true) returning id into v;
   perform tests.put('partner2', v);
 
   -- Admins.

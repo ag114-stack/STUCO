@@ -93,12 +93,18 @@ returns void language sql volatile security definer set search_path = '' as $$
 $$;
 
 -- Freeze / restore punch cards when Loyalty goes off / on (D31).
+-- Incomplete cards freeze for 12 months. Full ("Reward ready") cards must still be
+-- honoured for loyalty.reward_honour_days (30): reward_grace_until is set from the
+-- PRE-update status (SET expressions read the old row), and redeem_reward allows them.
 create or replace function private.freeze_cards(p_business uuid)
 returns int language plpgsql volatile security definer set search_path = '' as $$
 declare n int;
 begin
   update public.punch_cards
-     set status_before_freeze = status, status = 'frozen', frozen_at = now()
+     set status_before_freeze = status, status = 'frozen', frozen_at = now(),
+         reward_grace_until = case when status = 'reward_ready'
+                                   then now() + make_interval(days => private.setting_num('loyalty.reward_honour_days', 30)::int)
+                              end
    where business_id = p_business and status in ('active', 'reward_ready');
   get diagnostics n = row_count;
   return n;
@@ -109,9 +115,23 @@ returns int language plpgsql volatile security definer set search_path = '' as $
 declare n int;
 begin
   update public.punch_cards
-     set status = coalesce(status_before_freeze, 'active'), status_before_freeze = null, frozen_at = null
+     set status = coalesce(status_before_freeze, 'active'), status_before_freeze = null, frozen_at = null,
+         reward_grace_until = null
    where business_id = p_business and status = 'frozen'
      and frozen_at > now() - make_interval(months => private.setting_num('loyalty.freeze_restore_months', 12)::int);
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Account closure (D31): every stamp and unclaimed reward expires immediately,
+-- including frozen cards still inside their honour window. Completed cards are history.
+create or replace function private.expire_business_cards(p_business uuid)
+returns int language plpgsql volatile security definer set search_path = '' as $$
+declare n int;
+begin
+  update public.punch_cards
+     set status = 'expired', reward_grace_until = null, status_before_freeze = null
+   where business_id = p_business and status in ('active', 'reward_ready', 'frozen');
   get diagnostics n = row_count;
   return n;
 end $$;
@@ -216,10 +236,18 @@ begin
     (p_user, 'privacy',       p_terms_version, true, p_source),
     (p_user, 'marketing',     p_terms_version, coalesce(p_marketing, false), p_source);
 
-  if v_partner.id is not null then
+  -- D38a: one referral per student, recorded once. referral_recorded_at is stamped when the
+  -- referral row is created and is never cleared, so a second code can never be added
+  -- (even after the D38a job has cleared referrals.user_id).
+  if v_partner.id is not null
+     and (select p.referral_recorded_at from public.profiles p where p.id = p_user) is null then
     insert into public.referrals (partner_id, user_id, city_id)
     values (v_partner.id, p_user, coalesce(v_partner.city_id, p_home_city))
     on conflict (user_id) do nothing;
+    if found then
+      update public.profiles set referral_recorded_at = now()
+       where id = p_user and referral_recorded_at is null;
+    end if;
   end if;
 
   if p_installation_hash is not null then
@@ -283,6 +311,7 @@ end $$;
 create or replace function public.svc_request_account_deletion(p_user uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 begin
+  perform private.assert_not_last_owner(p_user);            -- 'last_owner' (0016)
   perform set_config('stuco.actor_type', 'student', true);
   update public.profiles set status = 'pending_deletion', deletion_requested_at = now()
    where id = p_user and status in ('active', 'suspended');
@@ -619,6 +648,75 @@ begin
   return jsonb_build_object('auth_user_id', d.auth_user_id);
 end $$;
 
+-- account-close (D30, D31, BP-23): the owner (or support/super admin) closes the business.
+-- Ends running content, revokes staff devices, expires every stamp and unclaimed reward,
+-- ends the lifetime discount permanently and soft-deletes the business. Idempotent: a
+-- second call returns replayed = true. The Edge Function deletes the returned device
+-- auth users (kills refresh tokens) and cancels the returned Stripe subscriptions.
+create or replace function public.svc_close_business(p_actor uuid, p_business uuid)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  b           public.businesses;
+  v_owner     boolean := private.actor_is_owner(p_actor, p_business);
+  v_offers    int;
+  v_events    int;
+  v_templates int;
+  v_cards     int;
+  v_devices   uuid[] := '{}';
+  v_subs      text[];
+  d           record;
+begin
+  if not (v_owner or private.actor_is_admin(p_actor, '{super_admin,support}')) then
+    perform private.fail('not_allowed');
+  end if;
+  select * into b from public.businesses where id = p_business for update;
+  if not found then perform private.fail('not_found'); end if;
+  if b.deleted_at is not null then
+    return jsonb_build_object('replayed', true, 'business_id', p_business,
+                              'device_auth_user_ids', '[]'::jsonb, 'stripe_subscription_ids', '[]'::jsonb);
+  end if;
+  perform set_config('stuco.actor_type', case when v_owner then 'business_user' else 'admin' end, true);
+
+  update public.offers set status = 'ended'
+   where business_id = p_business and deleted_at is null and status in ('scheduled', 'live', 'sold_out', 'paused');
+  get diagnostics v_offers = row_count;
+  update public.events set status = 'ended'
+   where business_id = p_business and deleted_at is null and status in ('scheduled', 'live', 'sold_out', 'paused');
+  get diagnostics v_events = row_count;
+  update public.punch_card_templates set status = 'ended'
+   where business_id = p_business and deleted_at is null and status in ('scheduled', 'live', 'sold_out', 'paused');
+  get diagnostics v_templates = row_count;
+
+  for d in
+    update public.staff_devices set revoked_at = now(), revoked_by = p_actor
+     where business_id = p_business and revoked_at is null
+    returning id, auth_user_id
+  loop
+    v_devices := v_devices || d.auth_user_id;
+    perform private.broadcast('device:' || d.id, 'revoked', jsonb_build_object('reason', 'business_closed'));
+  end loop;
+
+  v_cards := private.expire_business_cards(p_business);
+
+  -- D30: closure ends "30% off for life" permanently.
+  select coalesce(array_agg(s.stripe_subscription_id) filter (where s.stripe_subscription_id is not null), '{}')
+    into v_subs
+  from public.subscriptions s where s.business_id = p_business and s.status in ('active', 'past_due');
+  update public.subscriptions set discount_pct = 0 where business_id = p_business and discount_pct <> 0;
+  update public.businesses set deleted_at = now(), founding_partner_discount_pct = 0 where id = p_business;
+
+  insert into public.audit_log (actor_id, actor_type, action, entity, entity_id, after)
+  values (p_actor, case when v_owner then 'business_user' else 'admin' end, 'business.close',
+          'public.businesses', p_business::text,
+          jsonb_build_object('offers_ended', v_offers, 'events_ended', v_events, 'templates_ended', v_templates,
+                             'devices_revoked', cardinality(v_devices), 'cards_expired', v_cards));
+
+  return jsonb_build_object('replayed', false, 'business_id', p_business,
+                            'offers_ended', v_offers, 'cards_expired', v_cards,
+                            'device_auth_user_ids', to_jsonb(v_devices),
+                            'stripe_subscription_ids', to_jsonb(v_subs));
+end $$;
+
 -- media-sign: may this person upload an image for this entity?
 create or replace function public.svc_can_edit_media(p_actor uuid, p_entity text, p_id uuid)
 returns boolean language plpgsql stable security definer set search_path = '' as $$
@@ -950,18 +1048,24 @@ end $$;
 -- 6. Partners (F14)
 -- ============================================================
 
+-- D36 / PTR-14: every Partner account (cash and non-cash) is 18+. The applicant must
+-- confirm it; the server refuses the application otherwise.
 create or replace function public.svc_partner_apply(
   p_user uuid, p_name text, p_type public.partner_type, p_university uuid, p_city uuid,
   p_code text, p_email text, p_social jsonb default '{}'::jsonb, p_reach text default null,
-  p_terms_version text default null)
+  p_terms_version text default null, p_age_18_confirmed boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare v_id uuid;
 begin
+  if not coalesce(p_age_18_confirmed, false) then
+    perform private.fail('age_confirmation_required',
+      jsonb_build_object('min_age', private.setting_num('partner.min_age', 18)::int));
+  end if;
   begin
     insert into public.partners (name, type, university_id, city_id, code, status, contact_email,
-                                 social_links, expected_reach, terms_version)
+                                 social_links, expected_reach, terms_version, age_18_confirmed)
     values (trim(p_name), p_type, p_university, p_city, upper(trim(p_code)), 'applied', lower(p_email),
-            coalesce(p_social, '{}'::jsonb), p_reach, p_terms_version)
+            coalesce(p_social, '{}'::jsonb), p_reach, p_terms_version, true)
     returning id into v_id;
   exception when unique_violation then
     perform private.fail('code_taken');
@@ -1248,6 +1352,36 @@ end $$;
 revoke execute on function private.insert_branch(uuid, jsonb, public.branch_status),
                            private.ensure_business_user(uuid, text, text, text),
                            private.freeze_cards(uuid), private.unfreeze_cards(uuid),
+                           private.expire_business_cards(uuid),
                            private.downgrade_to_free(uuid), private.random_token(int),
                            private.actor_is_admin(uuid, public.admin_role[])
 from public, anon, authenticated;
+
+-- ============================================================
+-- 12. Private SECURITY DEFINER functions: no client EXECUTE (C7, defence in depth)
+-- `alter default privileges in schema private revoke execute ... from public` (0001)
+-- cannot remove the global default, which grants EXECUTE on every new function to
+-- PUBLIC, so without this sweep every private job and helper would be executable by
+-- anon and authenticated (both have USAGE on private). PostgREST does not expose
+-- private, so this is a second line of defence. Revoke from PUBLIC, anon and
+-- authenticated on every SECURITY DEFINER function in private that was not granted
+-- to a client role explicitly; the RLS helpers granted in 0011 keep their grants.
+-- Runs last because 0017 is the last migration that creates private functions; any
+-- later migration adding one must revoke it explicitly (01_structure.test.sql checks).
+-- Triggers are unaffected: EXECUTE on a trigger function is checked only at CREATE TRIGGER.
+-- ============================================================
+do $$
+declare
+  f regprocedure;
+begin
+  for f in
+    select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'private' and p.prosecdef
+      and not exists (
+        select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+         where a.privilege_type = 'EXECUTE'
+           and a.grantee in (to_regrole('anon')::oid, to_regrole('authenticated')::oid))
+  loop
+    execute format('revoke execute on function %s from public, anon, authenticated', f);
+  end loop;
+end $$;
