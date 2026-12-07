@@ -1,0 +1,83 @@
+ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
+STU-01,F01,Sign-up,Short sign-up flow,App+Web,Must,P1,Not Started,• Under 60 s without verifying • Resumes where the student left off
+STU-02,F01,Sign-up,Email login with a one-time code,App+Web,Must,P1,Not Started,• Any email address • New accounts start as Member
+STU-03,"F01, F31",Sign-up,Code security,App+Web,Must,P1,Not Started,• Expires after 10 min • 5 wrong attempts lock for 15 min • Resend every 60 s
+STU-04,F01,Sign-up,Name and date of birth,App+Web,Must,P1,Not Started,• Minimum age 16 • Filled in from Apple or Google where possible
+STU-05,"F01, F14",Sign-up,Referral code,App+Web,Must,P1,Not Started,• Filled in from the partner link • Can't be changed later
+STU-06,F01,Sign-up,Location permission screen,App,Must,P1,Not Started,"• Explains why first • ""Choose my city"" option"
+STU-07,"F01, F30",Sign-up,Terms and marketing opt-in,App+Web,Must,P1,Not Started,• Version accepted is saved • Marketing box unticked by default
+STU-08,F21,Sign-up,Choose interests,App,Should,P1b,Not Started,• Up to 5 • Can skip
+STU-09,F01,Sign-up,"Stay logged in, log out",App+Web,Must,P1,Not Started,• Log out of all devices
+STU-10,F02,Status,Tiers,App+Web,Must,P1,Not Started,"• Member, Verified Student, Alumni • Changes logged"
+STU-11,F02,Status,Verify with a university email,App+Web,Must,P1,Not Started,• Confirmed with a code • University detected from the domain • Valid 12 months • One account per university email
+STU-12,F02,Status,Request an unknown university domain,App+Web,Should,P1,Not Started,• Goes to an admin • Student told when approved
+STU-13,"F02, F33",Status,Verify with a student ID photo,App+Web,Must,P2 UK / P3 India,Not Started,• Photo or upload • Checked by an admin
+STU-14,F02,Status,Photo quality check,App,Could,P2,Not Started,• Blurry photos rejected
+STU-15,F02,Status,Verification expiry,App+Backend,Must,P1,Not Started,• Shown on the digital ID
+STU-16,"F02, F30",Status,ID photo kept on the account,Backend,Must,P2,Not Started,• Student can't delete it • Removed only when the account is deleted
+STU-17,F02,Status,Yearly re-check,App+Backend,Must,P1b,Not Started,"• Reminders 30, 7 and 1 day before • One-tap code"
+STU-18,F02,Status,Graduation flow,App+Backend,Must,P1b,Not Started,• Re-verify or become Alumni • Wallet kept
+STU-19,F02,Status,Backup personal email,App,Must,P1,Not Started,• Asked for if the login email is a university email
+STU-20,"F02, F29",Status,Hometown question,App,Must,P1b,Not Started,• Asked at natural moments
+STU-21,F21,Status,Change login email,App+Web,Should,P1b,Not Started,• Code sent to the new email • Notice sent to the old one
+STU-22,"F21, F30",Status,Delete account,App+Web,Must,P1,Not Started,• As in D05
+STU-23,F03,Discovery,Location fallback,App+Web,Must,P1,Not Started,• Choose a city or campus • IP location on web
+STU-24,F03,Discovery,Browse as a guest,Web+App,Must,P1,Not Started,• IP address used but not stored • Sign up to redeem
+STU-25,F03,Discovery,Browse nearby,App+Web,Must,P1,Not Started,"• 1, 5, 10 or 25 km (default 5)"
+STU-26,F03,Discovery,Search,App+Web,Must,P1,Not Started,• Tolerates typos • Recent searches
+STU-27,F03,Discovery,Map,App,Must,P1,Not Started,"• Pins are branches • Grouped pins • ""Search this area"" • List panel"
+STU-28,F03,Discovery,Filters,App+Web,Must,P1,Not Started,"• Category, Open now, Limited, First visit, Students only"
+STU-29,F03,Discovery,Open now,App+Web,Must,P1,Not Started,"• ""Available from…"" label"
+STU-30,"F02, F03",Discovery,Offers shown by tier,App+Web,Must,P1,Not Started,"• Locked offers show ""Verify to unlock"" • Hidden for non-students (toggle in Settings)"
+STU-31,F03,Discovery,Ranking,App+Web,Should,P1,Not Started,• Weightings as in F03
+STU-32,F03,Discovery,Discover rows,App,Must,P1,Not Started,• Order as in F03 • Empty rows hidden
+STU-33,F27,Discovery,Sponsored offers in the feed,App+Web,Must,P2,Not Started,• As in D44
+STU-34,F03,Discovery,18+ offers,App+Web,Must,P1,Not Started,• Hidden from under-18s
+STU-35,F29,Discovery,Hometown offers,App+Web,Should,P2,Not Started,• Row shown during holidays
+STU-36,F29,Discovery,Waitlist,App+Web,Should,P1,Not Started,• As in D51
+STU-37,F29,Discovery,Suggest a business,App+Web,Should,P1,Not Started,• Goes to the leads list
+STU-38,F16,Discovery,Brands & Online,App+Web,Must,P1,Not Started,• Tracked links • Not shown on the map
+STU-39,F04,Deals,Deal page,App+Web,Must,P1,Not Started,• Layout and button states as in F04
+STU-40,F35,Deals,"Brand page, or combined page for one location",App+Web,Must,P1,Not Started,• Lists all locations
+STU-41,F20,Deals,Favourites,App+Web,Should,P1,Not Started,• Saving doesn't reserve the offer
+STU-42,F20,Deals,Follow,App,Should,P1,Not Started,• Follows the branch by default
+STU-43,F04,Deals,"""Online"" badge",App+Web,Should,P1,Not Started,• Not shown on the map
+STU-44,F20,Deals,Share,App+Web,Should,P1,Not Started,• Link with a preview
+STU-45,F06,Offers,First-visit offers,App,Must,P1,Not Started,"• Once per person per business • ""First visits"" row • ""Used ✓"" afterwards"
+STU-46,F06,Offers,Limited quantity (first N to redeem),App,Must,P1,Not Started,"• Live ""X left"" per branch • ""Running low"" at ≤20% • No claiming"
+STU-47,F05,Wallet,Digital ID (ID QR),App,Must,P1,Not Started,• Changes every 30 s • Backup code • Works offline
+STU-48,F05,Wallet,ID works offline,App,Should,P1,Not Started,• QR still works without internet
+STU-49,F05,Wallet,In-store redemption,App,Must,P1,Not Started,• Uses the business's method (A/B/C) • Checked on the server
+STU-50,"F05, F28",Wallet,Till codes and barcodes,App+Web,Must,P1 / P2,Not Started,• Till code in P1 (can be limited to the branch) • Unique codes and barcodes in P2
+STU-51,F05,Wallet,Confirmation screen,App,Must,P1,Not Started,• Live clock • 4-digit code • Amber label if location not confirmed
+STU-52,F07,Wallet,Punch card wallet,App,Must,P1,Not Started,• Stamps added by staff only • Updates straight away
+STU-53,F07,Wallet,Claim a punch card reward,App,Must,P1,Not Started,• Staff scan only • A new card starts
+STU-54,—,—,Claimed offers in the wallet,—,—,—,Cancelled,No claiming (D20)
+STU-55,F21,Wallet,History,App,Should,P1,Not Started,"• ""Report a problem"" on each entry"
+STU-56,F21,Wallet,Quick feedback,App,Should,P1b,Not Started,• 👍/👎
+STU-57,F28,Wallet,Apple and Google Wallet passes,App,Could,P3,Not Started,• ID and brand codes
+STU-58,F08,Reports,Report an issue,App+Web,Must,P1,Not Started,• Reasons • Details attached automatically
+STU-59,F08,Reports,"""Store wouldn't accept this""",App,Must,P1,Not Started,• 2 taps • High priority
+STU-60,F08,Reports,My reports,App,Must,P1,Not Started,• Status and outcome
+STU-61,F22,Support,Help centre,App+Web,Should,P1,Not Started,• Searchable FAQ
+STU-62,F22,Support,Contact support,App+Web,Should,P1,Not Started,• Goes to the shared inbox
+STU-63,F19,Events,Events tab,App,Must,P1b,Not Started,"• Shows ""Coming soon"" in P1"
+STU-64,F19,Events,Event page,App+Web,Must,P1b,Not Started,"• ""Interested"" • Add to calendar"
+STU-65,F03,Navigation,Bottom menu,App,Must,P1,Not Started,"• Discover, Browse, ID & Wallet, Events"
+STU-66,F21,Navigation,Settings,App+Web,Must,P1,Not Started,• Sections as in F21
+STU-67,F22,Navigation,About page,Web,Could,P1,Not Started,• Public
+STU-68,F09,Navigation,Link to business sign-up,Web+App,Should,P1,Not Started,• Tracked link (UTM)
+STU-69,F21,Growth,App store rating prompt,App,Could,P1b,Not Started,• After 3rd redemption • At most every 90 days
+STU-70,F01,Onboarding,First-run tips,App,Could,P1b,Not Started,• 3 tips • Can skip
+STU-71,F35,Deals,Branch page,App+Web,Must,P1,Not Started,• Own web address and QR code
+STU-72,F05,Wallet,"""You're here"" card",App,Must,P1,Not Started,• Appears inside the branch area • Swipe from the card
+STU-73,F20,Deals,Follow one branch or all,App,Should,P1,Not Started,• Branch is the default
+STU-74,—,—,Swipe to collect a stamp,—,—,—,Cancelled,Stamps added by staff only (D14)
+STU-75,F05,Wallet,Home screen widget,App,Could,P2,Not Started,• iOS and Android
+STU-76,F06,Offers,Scheduled offer countdown,App,Must,P1,Not Started,"• ""Starts at 12:00"" • Saving doesn't reserve • Goes live automatically"
+STU-77,F01,Sign-up,Sign in with Apple and Google,App+Web,Must,P1,Not Started,"• Accounts with the same email merged • Apple ""Hide my email"" supported"
+STU-78,F01,Sign-up,"""Are you a student?"" step",App+Web,Must,P1,Not Started,• Non-students are never asked to verify • Student-only offers hidden by default
+STU-79,F02,Status,"""I've started studying""",App+Web,Must,P1,Not Started,• Found in Settings • Starts verification
+STU-80,F05,Wallet,Offer QR,App,Must,P1,Not Started,"• Personal to the student, the offer and the time • Changes every 30 s"
+STU-81,F05,Wallet,ID as proof of student status,App,Should,P1,Not Started,• Live screen or ID QR scan
+STU-82,"F21, F31",Security,Max 2 devices per verified account,App+Backend,Must,P1,Not Started,• Oldest device logged out • Device list in Settings

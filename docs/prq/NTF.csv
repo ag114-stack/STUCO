@@ -1,0 +1,42 @@
+ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
+NTF-01,F15,Framework,List of notification types,Backend+Admin,Must,P1,Not Started,• Marketing types switched off
+NTF-02,F15,Framework,Channels,All,Must,P1,Not Started,• Email and in-app inbox at launch • Push built but off
+NTF-03,F15,Framework,Central notification service,Backend,Must,P1,Not Started,• Nothing bypasses it
+NTF-04,F15,Framework,Push device registration,Backend,Should,P1,Not Started,• Built • Only starts once push is switched on
+NTF-05,F25,Controls,Push permission prompt,App,Must,P2,Not Started,• Shown after a meaningful moment
+NTF-06,F15,Controls,Preferences,App+Web,Must,P1,Not Started,• Account emails and marketing opt-in now • Settings per type in P2
+NTF-07,F15,Controls,Quiet hours,Backend,Must,P1,Not Started,"• Built, switched off"
+NTF-08,F15,Controls,In-app inbox,App,Must,P1,Not Started,• Essential messages
+NTF-09,F25,Controls,"""Why am I seeing this?""",App,Should,P2,Not Started,• Reason shown
+NTF-10,F25,Controls,In-app banners,App+Web,Could,P2,Not Started,• Scheduled with dates
+NTF-11,F15,Limits,Overall limits,Backend,Must,P1,Not Started,"• As in D41 • Built, switched off"
+NTF-12,F15,Limits,Limits per type,Backend,Must,P1,Not Started,"• Built, switched off"
+NTF-13,F25,Limits,Limit per business,Backend,Must,P2,Not Started,• 1 a week
+NTF-14,F25,Limits,Merge duplicates,Backend,Should,P2,Not Started,• Combined into one
+NTF-15,F25,Limits,Relevance check,Backend,Must,P2,Not Started,"• Distance, follows"
+NTF-16,F25,Limits,Priority order,Backend,Must,P2,Not Started,• Order as in F25
+NTF-17,F25,Limits,Inactive students,Backend,Should,P2,Not Started,• Fewer messages
+NTF-18,F25,Limits,Automatic slow-down,Backend,Should,P2,Not Started,• As in D43
+NTF-19,F15,Limits,Emergency off switch,Admin,Must,P1,Not Started,• Takes effect instantly
+NTF-20,F25,Business,Who can send,Backend+Admin,Must,P2,Not Started,• As in D42
+NTF-21,F25,Business,Notifications page,Portal,Must,P2,Not Started,• Reasons shown
+NTF-22,F25,Business,Request form,Portal,Must,P2,Not Started,• Linked to live content • Template
+NTF-23,F25,Business,Audiences,Backend,Must,P2,Not Started,• 50 people minimum
+NTF-24,F25,Business,Monthly allowance,Backend,Must,P2,Not Started,• Pro 2 • Pro + Loyalty 4
+NTF-25,F25,Business,Approval,Admin,Must,P2,Not Started,• First 3 checked by hand
+NTF-26,F25,Business,Results,Portal,Should,P2,Not Started,• Includes opt-outs
+NTF-27,F15,Automated,Essential messages,Backend,Must,P1,Not Started,"• Codes, verification, report updates, reward ready, receipts, renewal reminders"
+NTF-28,F25,Automated,Admin message composer,Admin,Must,P2,Not Started,• STUCO announcements
+NTF-29,F27,Automated,Sponsored notifications,Backend,Could,P2,Not Started,"• 1 a week, sent last"
+NTF-30,F25,Automated,Nearby alerts,App,Could,P3,Not Started,• Off by default
+NTF-31,F25,Automated,A/B tests,Backend,Could,P2,Not Started,• Compare two versions
+NTF-32,F26,Email,Weekly email,Backend,Should,P2,Not Started,• As in D45
+NTF-33,F26,Email,Choosing deals,Backend,Should,P2,Not Started,• Score 60+
+NTF-34,F26,Email,Sponsored slots,Admin+Portal,Could,P2,Not Started,• Bookings
+NTF-35,"F26, F30",Email,Consent,Backend,Must,P2,Not Started,• Opt-in only • One-click unsubscribe
+NTF-36,F26,Email,Preview,Admin,Should,P2,Not Started,• Per city
+NTF-37,F26,Email,Automatic pause,Backend,Should,P2,Not Started,• Thresholds in F26
+NTF-38,F26,Templates,Email templates,Admin,Could,P2,Not Started,• Editable without a developer
+NTF-39,F15,Logs,Message log,Backend,Must,P1,Not Started,• Includes messages held back
+NTF-40,"F15, F17",Logs,Limit settings,Admin,Must,P1,Not Started,• Part of ADM-67
+NTF-41,F15,Framework,Feature switch per notification type,Admin,Must,P1,Not Started,"• Marketing, business and sponsored types off at launch"

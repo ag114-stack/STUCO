@@ -96,7 +96,7 @@ insert into public.quick_create_templates (key, name, title_pattern, terms_patte
    '{"frequency":"first_visit","audience":"students_only"}', 50),
   ('limited', 'Limited quantity', '{reward}: first {quantity} only',
    'Limited to the first {quantity} redemptions in store. No reservations.',
-   '[{"key":"reward","type":"text","label":"What's the offer?","placeholder":"Free bubble tea","max":40},
+   '[{"key":"reward","type":"text","label":"What''s the offer?","placeholder":"Free bubble tea","max":40},
      {"key":"quantity","type":"int","label":"How many?","min":1,"max":10000}]',
    '{"frequency":"first_visit","audience":"students_only","quantity_mode":"shared"}', 60),
   ('punch_card', 'Punch card', 'Buy {stamps}, get the next free',

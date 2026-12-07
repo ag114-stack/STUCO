@@ -1,0 +1,14 @@
+ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
+PTR-01,F14,Joining,Application,Web,Must,P1,Not Started,• Approved by an admin
+PTR-02,"F14, F30",Joining,Terms and payout details,Web,Must,P1,Not Started,"• Bank, PayPal or Students' Union account"
+PTR-03,F14,Codes,"Code, link and QR",Web+Backend,Must,P1,Not Started,• Can be paused
+PTR-04,F14,Earnings,Earning rules,Backend,Must,P1,Not Started,• 5p + 5p • Paid from city revenue
+PTR-05,F14,Dashboard,Partner dashboard,Web,Must,P1b,Not Started,• Sign-ups and earnings
+PTR-06,F14,Dashboard,Payout history,Web,Must,P1b,Not Started,• Statements
+PTR-07,F14,Dashboard,Campaigns,Web,Should,P1b,Not Started,• Current rates
+PTR-08,F14,Resources,Promotion kit,Web,Should,P1,Not Started,• Templates with the partner's code
+PTR-09,F14,Comms,Partner emails,Backend,Should,P1b,Not Started,• Milestones
+PTR-10,F14,Referrals,Bonus for referring businesses,Web+Backend,Should,P2,Not Started,• Paid after the business's first redemption
+PTR-11,F19,Societies,Society events,Web,Could,P2,Not Started,• Reviewed before publishing
+PTR-12,F14,Rewards,Non-cash rewards,Admin,Must,P1,Not Started,"• Event promotion, member offers, badge"
+PTR-13,F14,Comms,Monthly statement,Backend,Must,P1,Not Started,• Spreadsheet or email

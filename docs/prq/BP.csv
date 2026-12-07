@@ -1,0 +1,103 @@
+ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
+BP-01,F09,Landing,Business landing page,Web,Must,P1,Not Started,"• Plans, Founding Partner, Student Guarantee, FAQ"
+BP-02,F28,Landing,Brand enquiry form,Web,Should,P1,Not Started,• Asks which till system they use
+BP-03,F22,Landing,Guidelines,Web,Must,P1,Not Started,• Content rules • Check methods explained
+BP-04,F30,Landing,Business terms,Portal,Must,P1,Not Started,• Version saved • STUCO may edit content
+BP-05,F09,Sign-up,Sign-up wizard,Portal,Must,P1,Not Started,• Under 5 min • Progress saved
+BP-06,F09,Sign-up,Find on Google Maps,Portal,Must,P1,Not Started,• Details filled in automatically
+BP-07,F09,Sign-up,Enter details by hand,Portal,Must,P1,Not Started,• Address located on the map • Flagged for admin
+BP-08,F09,Sign-up,Account details,Portal,Must,P1,Not Started,• Duplicate check • CAPTCHA
+BP-09,F09,Sign-up,Confirm email,Portal,Must,P1,Not Started,• Link valid 24 h
+BP-10,F09,Sign-up,Business type,Portal,Should,P1,Not Started,• Independent or chain
+BP-11,"F09, F36",Sign-up,First offer with Quick Create,Portal,Must,P1,Not Started,• First-visit offer suggested • Can skip
+BP-12,F09,Sign-up,Duplicate detection,Portal,Must,P1,Not Started,"• ""Request access"""
+BP-13,F09,Sign-up,Claim a profile STUCO created,Portal,Must,P1,Not Started,• Invite valid 14 days
+BP-14,F09,Sign-up,Go-live checklist,Portal+App,Must,P1,Not Started,• Shown as % complete
+BP-15,"F09, F31",Account,Log in and reset password,Portal,Must,P1,Not Started,• Reset link valid 1 h
+BP-16,F31,Account,Each business sees only its own data,Backend,Must,P1,Not Started,• Checked on every request
+BP-17,F09,Account,Profile filled in from Google,Portal,Must,P1,Not Started,• Copied automatically
+BP-18,F35,Account,Brand profile editor,Portal,Must,P1,Not Started,• Owner only • Image cropper
+BP-19,F09,Account,Business details,Portal,Must,P1,Not Started,"• Category, links"
+BP-20,F09,Account,Preview and edit in place,Portal,Could,P1b,Not Started,• Looks like the student view
+BP-21,F35,Account,Manage branches,Portal,Must,P1,Not Started,"• Owner adds, edits, deactivates"
+BP-22,F15,Account,Business email preferences,Portal,Could,P1b,Not Started,• Legal emails always on
+BP-23,F30,Account,Close the account,Portal,Must,P1,Not Started,• Data deleted within 30 days
+BP-24,F18,Team,Roles and which tool each uses,Portal+App,Must,P1,Not Started,• As in F18 • Checked on the server
+BP-25,F18,Team,Invite managers,Portal,Must,P1,Not Started,• Assign branches • Invite valid 7 days
+BP-26,F10,Create,Content types,Portal+App,Must,P1,Not Started,• One Offer type • Punch card • Event (P1b)
+BP-27,"F05, F10",Create,How staff check it,Portal,Must,P1,Not Started,• A/B/C or online • Business default pre-selected
+BP-28,F10,Create,Audience,Portal,Must,P1,Not Started,• Students only / Everyone • 18+
+BP-29,F10,Create,Dates,Portal,Must,P1,Not Started,• No end date allowed
+BP-30,F10,Create,Valid days and times,Portal,Must,P1,Not Started,• Several time slots allowed
+BP-31,F10,Create,How often per person,Portal,Must,P1,Not Started,• First visit / day / week / unlimited (cooldown ≥5 min)
+BP-32,F10,Create,Overall and per-branch limits,Portal,Must,P1,Not Started,"• Total and per day • ""All gone"" only at that branch"
+BP-33,F19,Create,Event form,Portal,Must,P1b,Not Started,• Type badge required
+BP-34,F07,Create,Punch card builder,Portal,Must,P1,Not Started,• Business defaults can be overridden
+BP-35,F06,Create,"""First visit only"" setting",Portal,Must,P1,Not Started,• Once per person per business
+BP-36,F06,Create,Scheduled start,Portal,Must,P1,Not Started,• Countdown shown to students • Goes live automatically
+BP-37,F10,Create,"Drafts, copying, scheduling",Portal,Should,P1b,Not Started,"• Save, copy, schedule"
+BP-38,F10,Create,Statuses,Portal+App,Must,P1,Not Started,"• Includes Scheduled, Sold out, Awaiting owner"
+BP-39,F10,Create,Editing a live offer,Portal+App,Must,P1,Not Started,• Text and image changes reviewed • Current version stays live
+BP-40,"F10, F12",Create,Notice when STUCO edits,Portal+App,Must,P1,Not Started,• Before and after • Daily summary
+BP-41,F28,Create,Till code (barcode in P2),Portal,Must,P1 / P2,Not Started,• Code entry • Option to show only at the branch
+BP-42,F28,Create,Unique code lists,Portal,Should,P2,Not Started,• Stock alerts • Pauses when empty
+BP-43,F10,Create,Fix and resubmit,Portal+App,Must,P1,Not Started,• Feedback shown next to the field
+BP-44,F08,Issues,Issues inbox,Portal+App,Must,P1,Not Started,• Managers see their own branches only
+BP-45,F08,Issues,48-hour reply deadline,Backend,Must,P1,Not Started,• Reminders • Escalates to admin
+BP-46,F08,Issues,Quality standing,Portal,Should,P1b,Not Started,• Reasons shown
+BP-47,F27,Promotion,Boost,Portal+App,Should,P2,Not Started,• As in D46
+BP-48,F27,Promotion,Boost results,Portal+App,Should,P2,Not Started,• Cost per redemption
+BP-49,F23,Analytics,Dashboard,Portal,Must,P1,Not Started,• Measures as in F23
+BP-50,F23,Analytics,Punch card analytics,Portal,Must,P1,Not Started,• Repeat visits
+BP-51,F23,Analytics,Limited and first-visit analytics,Portal,Should,P1,Not Started,• Per branch • Time until sold out
+BP-52,F23,Analytics,Feedback,Portal,Should,P1b,Not Started,• % thumbs up
+BP-53,F23,Analytics,Audience breakdown,Portal,Should,P2,Not Started,• Groups under 10 hidden
+BP-54,F23,Analytics,CSV export,Portal,Could,P2,Not Started,• Any date range
+BP-55,F13,Billing,Free and Founding Partner plans,Portal+Backend,Must,P1,Not Started,• Limits as in D27–28
+BP-56,F13,Billing,City launch page,Web,Must,P1,Not Started,• Places left • Student Guarantee
+BP-57,F13,Billing,Founding Partner checkout,Portal,Must,P1,Not Started,• £99 + £49 per extra location • Card saved
+BP-58,F13,Billing,Student Guarantee tracker,Portal,Should,P1,Not Started,• Progress shown
+BP-59,F24,Billing,Free trial,Portal+Backend,Should,P2,Not Started,• No card needed
+BP-60,F24,Billing,Card and digital wallet payments,Portal,Must,P1,Not Started,• Stripe Checkout
+BP-61,F24,Billing,Monthly billing,Portal,Should,P2,Not Started,• Monthly or annual
+BP-62,F24,Billing,Self-service upgrade and downgrade,Portal,Should,P2,Not Started,• Charged pro rata
+BP-63,F24,Billing,Subscription status,Portal,Must,P1b,Not Started,• Renewal date and price
+BP-64,F24,Billing,Manage and cancel,Portal,Must,P1b,Not Started,• Stripe customer portal
+BP-65,F13,Billing,Content over the plan limit,Backend,Must,P1,Not Started,"• Paused, never deleted"
+BP-66,F24,Billing,Invoices,Portal,Must,P1,Not Started,• Correct VAT • PDF
+BP-67,F24,Billing,Failed payments,Backend,Must,P1b,Not Started,• As in D33
+BP-68,F27,Billing,Pay for Boost,Portal+App,Should,P2,Not Started,• Prepaid or card
+BP-69,F13,Billing,Founding Partner badge and lifetime discount,Portal+App,Must,P1,Not Started,• 30% off at renewal
+BP-70,F24,Billing,Promo codes,Portal,Should,P2,Not Started,• Percentage or fixed amount
+BP-71,F28,Brands,Brand console,Portal,Should,P2,Not Started,• Publish to many branches
+BP-72,F22,Help,Help centre,Web,Must,P1,Not Started,• Includes troubleshooting
+BP-73,F22,Help,Video guides,Web,Should,P1b,Not Started,• Top 5 tasks
+BP-74,F22,Help,Help links in the app and portal,Portal+App,Should,P1b,Not Started,"• ""?"" icons"
+BP-75,F22,Help,Support form,Portal+App,Must,P1,Not Started,• Context attached automatically
+BP-76,F22,Help,WhatsApp,Portal+App,Should,P1,Not Started,• Hours as in D49
+BP-77,F22,Help,Marketing kit,Portal,Must,P1,Not Started,• QR code for each branch
+BP-78,F18,Team,Managers create content for their branches,Portal+App,Must,P1,Not Started,• Branch list limited to theirs
+BP-79,F18,Team,Manager permission switches,Portal,Should,P1b,Not Started,• Set per manager
+BP-80,F18,Team,Owner approval of manager content,Portal,Should,P1b,Not Started,• Off by default
+BP-81,F18,Team,Created by and edited by,Portal,Must,P1,Not Started,"• ""Created by me"" filter"
+BP-82,F18,Team,Manager's branch view,Portal,Should,P1b,Not Started,• Their branches only
+BP-83,"F18, F37",Team,Transfer ownership,Portal,Should,P1b,Not Started,• Both confirm • Admin checks
+BP-84,F28,Brands,Head-office content lock,Portal,Could,P2,Not Started,• Branches can't edit
+BP-85,F28,Brands,Franchise links,Portal,Could,P2,Not Started,• Combined reports
+BP-86,F23,Analytics,Weekly performance email,Backend,Should,P1b,Not Started,• Can opt out
+BP-87,F35,Structure,Business and branch structure,Backend+Portal,Must,P1,Not Started,• One-location businesses never see branch screens
+BP-88,F35,Structure,Branch profile fields,Portal+App,Must,P1,Not Started,• Uses the brand's details when empty
+BP-89,F36,Create,Quick Create,Portal+App,Must,P1,Not Started,• Under 60 s • Asks the audience • Title and terms written automatically
+BP-90,F36,Create,"Defaults and ""More options""",Portal+App,Must,P1,Not Started,• Defaults as in F36
+BP-91,F36,Create,Reuse and copy to other branches,Portal+App,Should,P1,Not Started,• Within the person's permissions
+BP-92,F06,Create,Limited quantity (first N to redeem),Portal+App,Must,P1,Not Started,• Any number from 1 • Shared or per branch • Sold out automatically • No claiming
+BP-93,—,—,Per-branch quantity,—,—,—,Cancelled,Merged into BP-92
+BP-94,F07,Settings,Punch card defaults,Portal+App,Must,P1,Not Started,• Set at sign-up (0 min default) • Owner can change
+BP-95,F07,Settings,Manual stamp corrections,Portal+App,Should,P1,Not Started,• Reason required • Logged
+BP-96,F37,Sign-up,Acting-owner sign-up,Portal,Must,P1,Not Started,"• Marked ""Owner not confirmed"""
+BP-97,F37,Sign-up,Request to join a brand,Portal,Must,P1,Not Started,• Owner approves
+BP-98,F37,Sign-up,Invite the owner and hand over,Portal,Must,P1,Not Started,• Acting owner becomes the manager
+BP-99,"F05, F09",Settings,Default check method and sharing warning,Portal,Must,P1,Not Started,• Chosen at sign-up • A recommended • Warning shown for method C with Students-only offers • Setting to allow unconfirmed-location swipes
+BP-100,"F13, F24",Billing,Loyalty switch,Portal,Must,P1,Not Started,• Off freezes stamps for 12 months • Price change applied pro rata at renewal
+BP-101,F24,Billing,Founding Partner renewal and conversion,Backend+Portal,Must,P1b,Not Started,• Reminders 30 and 7 days before • Moves to Pro (+ Loyalty) at 30% off • Can choose Free
+BP-102,F09,Account,Google and Apple login for businesses,Portal+App,Must,P1,Not Started,• Accounts linked by email

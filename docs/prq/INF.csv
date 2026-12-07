@@ -1,0 +1,46 @@
+ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
+INF-01,F31,Security,Sessions,Backend,Must,P1,Not Started,• Short-lived • HTTPS
+INF-02,F05,Security,QR code service,Backend,Must,P1,Not Started,• ID and offer QR codes (30 s) • Staff link code (60 s) • Signed
+INF-03,F31,Security,CAPTCHA and rate limits,Backend,Must,P1,Not Started,• Public forms
+INF-04,F31,Security,Security test,All,Must,P1,Not Started,• OWASP Top 10
+INF-05,F32,Security,Separate environments and secrets,Backend,Must,P1,Not Started,• Secrets manager
+INF-06,F31,Security,Device checks,App+Backend,Should,P1,Not Started,• As in D06–07
+INF-07,F05,Data,Redemption records,Backend,Must,P1,Not Started,• Counted once • Location-confirmed flag
+INF-08,F23,Data,View counts,Backend,Must,P1,Not Started,• Once per hour
+INF-09,F19,Data,Event interest,Backend,Should,P1b,Not Started,• One per person
+INF-10,F16,Data,Affiliate tracking,Backend,Must,P1,Not Started,• Click IDs
+INF-11,F32,Data,Results loaded in pages,Backend,Must,P1,Not Started,• 30 at a time
+INF-12,F32,Data,Product analytics,All,Must,P1,Not Started,• No personal data
+INF-13,F12,Data,Content version storage,Backend,Must,P1,Not Started,• Every change saved
+INF-14,F34,Data,Reporting database,Backend,Should,P2,Not Started,• Separate copy for reporting
+INF-15,F32,Jobs,Scheduled jobs,Backend,Must,P1,Not Started,• Scheduled offers go live • Expiries • Renewals • Alerts on failure
+INF-16,F20,Jobs,Deep links,Backend,Must,P1,Not Started,• Work even if the app is installed after tapping the link
+INF-17,F30,Privacy,Cookie banner,Web,Must,P1,Not Started,"• Accept, reject, customise"
+INF-18,F30,Privacy,Consent,All,Must,P1,Not Started,• Policies always reachable
+INF-19,F30,Privacy,Location kept only briefly,Backend,Must,P1,Not Started,• 24 h maximum
+INF-20,F30,Privacy,Deletion and export,Backend,Must,P1,Not Started,• As in D05
+INF-21,"F30, F33",Privacy,Data protection laws,All,Must,P1 / P3,Not Started,"• UK GDPR, India DPDP, Swiss nFADP"
+INF-22,F30,Privacy,ID photo storage,Backend,Must,P2,Not Started,• Encrypted
+INF-23,F30,Privacy,Retention rules,Backend,Should,P1b,Not Started,• As in D50
+INF-24,F32,Media,Images,Backend,Must,P1,Not Started,• Served from a CDN
+INF-25,F33,Markets,"Languages, currencies, time zones",All,Must,P3,Not Started,• As in D53
+INF-26,F33,Markets,Payment providers,Backend,Must,P1 / P3,Not Started,• Stripe in P1
+INF-27,F24,Markets,Keep in sync with Stripe,Backend,Must,P1,Not Started,• Each Stripe event processed once • Renewals
+INF-28,F32,Operations,Monitoring and backups,All,Must,P1,Not Started,• As in D55
+INF-29,F27,Operations,Sponsored placement system,Backend,Should,P2,Not Started,• Budget spread evenly
+INF-30,F32,Operations,Map costs,Backend,Should,P1,Not Started,• Caching
+INF-31,F32,Operations,Feature switches,All,Must,P1,Not Started,• Per city and per notification type
+INF-32,F32,Operations,Forced update,App,Must,P1,Not Started,• Maintenance mode
+INF-33,F32,Operations,Release process,All,Must,P1,Not Started,• Beta testing
+INF-34,F14,Growth,Linking sign-ups to partners,Backend,Must,P1,Not Started,• Permanent • Paid in two halves
+INF-35,F14,Growth,Partner fraud checks,Backend,Must,P1,Not Started,• Earnings held when flagged
+INF-36,F32,Quality,Accessibility,All,Must,P1,Not Started,• WCAG 2.2 AA
+INF-37,F32,Quality,Performance,All,Should,P1,Not Started,• As in D54
+INF-38,F32,Quality,Search engine,Backend,Must,P1,Not Started,• Tolerates typos
+INF-39,F22,Support,Shared support inbox,Backend,Should,P1,Not Started,• All channels in one place
+INF-40,F24,Finance,VAT,Backend,Should,P1,Not Started,• Correct VAT on invoices
+INF-41,F30,Privacy,Inactive accounts,Backend,Should,P1b,Not Started,"• Warning, then deletion"
+INF-42,F32,Data,List of analytics events,All,Must,P1,Not Started,"• Every ""Track"" event"
+INF-43,F05,Location,Location check service,Backend,Must,P1,Not Started,• Radius and accuracy check • Unconfirmed-location flag
+INF-44,"F07, F31",Security,Stamp and redemption fraud flags,Backend,Should,P1b,Not Started,• As in F07 and F31
+INF-45,"F01, F31",Accounts,Login identities and linking,Backend,Must,P1,Not Started,"• Apple, Google, email • Same email merged • Unlink in Settings"
