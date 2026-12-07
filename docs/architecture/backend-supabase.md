@@ -141,10 +141,19 @@ create policy offers_update_draft on public.offers for update using (
 );
 
 -- Admin tables require MFA (aal2) inside is_admin().
-create policy settings_admin on public.settings for all
+-- No `for all` policies (OQ-IMP-01): one policy per command, same expressions.
+create policy settings_admin_select on public.settings for select
+  using (private.is_admin(array['super_admin']::public.admin_role[]));
+create policy settings_admin_insert on public.settings for insert
+  with check (private.is_admin(array['super_admin']::public.admin_role[]));
+create policy settings_admin_update on public.settings for update
   using (private.is_admin(array['super_admin']::public.admin_role[]))
   with check (private.is_admin(array['super_admin']::public.admin_role[]));
+create policy settings_admin_delete on public.settings for delete
+  using (private.is_admin(array['super_admin']::public.admin_role[]));
 ```
+
+**Policy guardrail:** there are **no `for all` policies** anywhere. Every former `for all` policy is split into `_select`, `_insert`, `_update` and `_delete` policies with the original expressions and roles, and a pgTAP test asserts `pg_policies` has no `cmd = 'ALL'` rows (OQ-IMP-01). Default table privileges for future tables are revoked from `anon` **and** `authenticated` (OQ-IMP-02).
 
 **Public views** (`security_invoker = false`, owned by a role with narrow grants). These return only safe columns for **approved** businesses, **active** branches and **scheduled, live or sold-out** offers. Anon users and students read these rather than the base tables. Tier filtering (hiding student-only offers from people who said they're not students) happens in the `compute_feed` and `search_offers` RPCs, which know who is asking.
 
@@ -165,7 +174,7 @@ All functions share `_shared/` code for: resolving the auth context, a zod valid
 
 | Function | Called by | Responsibility | Key checks |
 | ----- | ----- | ----- | ----- |
-| `profile-bootstrap` | Student app after first sign-in | Creates the profile, records consents, attaches the partner (referral), stores student intent | Age ≥16, partner code valid, not already set up |
+| `profile-bootstrap` | Student app after first sign-in | Creates the profile, records consents (terms, marketing, `analytics` opt-in), attaches the partner (referral) **once only** and sets `referral_recorded_at`, stores student intent | Age ≥16, partner code valid, not already set up, no earlier referral (D38a) |
 | `device-register` | Student app at login | Registers the installation and issues the per-device QR secret (once). Enforces the 2-device limit for verified accounts | Revokes the oldest device and notifies it over Realtime |
 | `verify-uni-start` / `verify-uni-confirm` | Student app | Own email code for the university address. Matches the domain. Upgrades the tier. Triggers the first partner earning | Rate limits, one account per university email, max 5 attempts |
 | `redeem-swipe` | Student app (method A) | Geofence check → `redeem_offer` → one-time 4-digit code and server time | Device active, location rules, idempotency |
@@ -183,17 +192,22 @@ All functions share `_shared/` code for: resolving the auth context, a zod valid
 | `admin-moderate` / `admin-edit` / `admin-restore` | Admin | The 6 moderation actions, edits with optimistic locking, restoring a version | aal2, role, audit |
 | `admin-branch-move` | Admin | Moves or merges a branch with everything attached (transaction). Can be reversed for 30 days | super_admin or sales |
 | `media-sign` | All apps | Signs Cloudinary uploads with a fixed folder, preset and aspect ratio | Caller can edit the target entity |
-| `stripe-checkout` | Portal | Founding Partner checkout with a place reservation (§7.8) | Owner, city places left |
+| `stripe-checkout` | Portal | Founding Partner checkout with a place reservation (§7.8). One-off Year 1 payment (`mode: 'payment'`, card saved off-session) | Owner, city places left |
 | `stripe-portal` | Portal | Customer portal session link | Owner |
-| `stripe-webhook` | Stripe | Syncs plans, subscriptions and invoices, and handles failed payments | Signature check, event ID stored once |
-| `billing-sync` | Internal (toggle, location change, renewal job) | Updates the Stripe subscription schedule for phase 2 (Pro + Loyalty) | — |
+| `stripe-webhook` | Stripe | Activates Founding Partner, creates the renewal Subscription Schedule (starts `launch_at + 12 months`), syncs plans, subscriptions and invoices, and handles failed payments | Signature check, event ID stored once |
+| `billing-sync` | Internal (toggle, location change, renewal job, launch date change) | Updates the renewal schedule (Pro + extra locations + Loyalty, 30% coupon) and its start date. Additions are invoiced pro rata at once (`always_invoice`); removals use `proration_behavior: 'none'` (D31) | — |
 | `report-create` / `case-message` | Student app, portal, Business app, admin | Creates cases (grouping duplicates) and threaded messages | Rate limit, scope |
-| `partner-apply` / `partner-payout-export` | Web, admin | Partner applications. Monthly payout CSV | aal2 finance |
+| `partner-apply` / `partner-payout-export` | Web, admin | Partner applications (18+ confirmation, `age_confirmation_required`). Monthly payout CSV | 18+ (D36, PTR-14); aal2 finance |
 | `affiliate-import` | Admin | Imports commission CSVs and matches them to click IDs | finance |
 | `notify` | Internal only | **Central notification service** (§9, in Part 3) | Type registry, preferences, limits, feature flags |
 | `account-delete` / `data-export` | Student app, portal | Deletion as in D05, and data export | Re-authentication |
 | `cron-dispatch` | pg_cron via pg_net | Runs HTTP-based jobs (renewals, emails, guarantee checks) | Shared secret header |
 | `revalidate-web` | Internal | Calls the Next.js on-demand revalidation endpoint after edits | Shared secret |
+| `appeal-submit` (planned) | Portal, Business app, partner web | Business appeal of an upheld case, strike or auto-pause (BP-104); partner appeal of a held/rejected earning or suspension (PTR-15). Inserts `appeals` with `decision_at` and `reply_due_at` computed on the server | Owner (business) or partner lead; within `appeals.window_days` (14) of the decision |
+| `appeal-decide` (planned) | Admin | Records the outcome and reasoned written reply; can reverse strikes, pauses or holds (ADM-74) | aal2; a different admin from the original decision where possible |
+| `privacy-complaint-submit` (planned) | Web `/legal/privacy-complaint`, app | Records an s. 164A complaint in `privacy_complaints` with a 30-day acknowledgement deadline (INF-46) | CAPTCHA, rate limit; works signed out |
+| `admin-refund-delayed-launch` (planned) | Admin | Full Year 1 refund and schedule cancellation when the launch is > 60 days past the date published at payment (ADM-75, BP-105) | aal2 finance or super_admin; eligibility computed on the server |
+| `business-close` (planned) | Portal | Closes the business via `svc_close_business`: ends offers, revokes staff devices, expires stamps and unclaimed rewards, ends the 30% discount (D30, D31) | Owner, re-authentication |
 
 ### 6.5 pg_cron jobs
 
@@ -206,21 +220,24 @@ All times are **UTC**. UK local time is UTC+1 in summer, so jobs aimed at a loca
 | `expire_scan_sessions`, `purge_used_qr_tokens` | every 5 min | Delete rows older than 5 min |
 | `purge_device_link_tokens` | every 10 min | Delete tokens that have expired or been used and are older than 1 h |
 | `purge_idempotency_keys` | hourly | Delete keys older than 48 h |
-| `purge_location_samples` | hourly | **Delete raw coordinates older than 24 h** (D50) |
+| `purge_ephemeral` (location samples) | every 5 min | **Delete raw swipe coordinates older than `retention.location_hours`** (default 24 h, **hard-capped at 24 h** in SQL and by a CHECK on `settings`; OQ-IMP-03, OQ-IMP-04, D50). Also purges sign-up device hashes after 31 days (`device.install_hash_retention_days`, D06) |
 | `refresh_offer_popularity` | every 15 min | `refresh materialized view concurrently mv_offer_popularity_7d` |
 | `fraud_flags` | hourly | Stamp and redemption anomaly rules (INF-44), partner spikes (INF-35) |
 | `case_deadline_reminders` | every 15 min | Business reminders at 24 h and 44 h. Escalate at 48 h. High-priority cases at 4 working hours |
 | `verification_reminders` | daily 08:00 | Emails and inbox messages at 30, 7 and 1 day before expiry (P1b flow) |
 | `verification_expiry` | daily 01:00 | `verified` → `expired`. Tier → graduation prompt state |
 | `renewal_reminders` | daily 08:00 | Founding Partner and Pro renewals at 30 and 7 days (through `cron-dispatch` → `notify`) |
-| `billing_phase_sync` | daily 02:00 | For subscriptions renewing within 8 days, make sure phase 2 matches the Loyalty toggle and location count |
-| `guarantee_check` | daily 03:00 | For cities past their guarantee deadline, compare verified students to the target and apply +6 months (ADM-47) |
+| `billing_phase_sync` | daily 02:00 | For subscriptions and FP renewal schedules renewing within 8 days, make sure the renewal items match the Loyalty toggle, location count and discount, and the start date matches `launch_at + 12 months` |
+| `guarantee_check` | daily 03:10 | For cities past their Guarantee Date, compare verified students to the locked HESA-based target and push the renewal schedule back 6 months for FPs that are active, paid-up and in Good Standing (D29, ADM-47) |
 | `partner_hold_release` | daily 04:00 | Earnings older than 14 days, not flagged, and within the city budget → `available`. Otherwise `held` |
+| `partner_referral_decouple` | daily 04:15 | Clears `profiles.partner_id` and `referrals.user_id` (sets `decoupled_at`) once both 5p milestones have settled past the hold with no fraud flag, or 12 months after sign-up, whichever comes first (D38a, INF-47) |
+| `partner_budget_expiry` | daily 04:30 | Budget-held earnings still unpaid 12 months after `hold_until` → `expired_converted`; the partner gets `priority_noncash_reward` (D39, INF-48) |
 | `partner_payout_prepare` | 1st of month 05:00 | Total `available` per partner ≥ £10 → `partner_payouts (due)` |
-| `retention_jobs` | daily 03:30 | Anonymise redemptions older than 36 months, delete closed cases older than 24 months, delete rejected ID images older than 30 days (D50) |
-| `account_deletion_finalise` | daily 03:45 | Accounts in `pending_deletion` for more than 7 days → hard delete through the admin API (D05) |
+| `retention` | daily 03:30 | Anonymise redemptions and affiliate clicks older than 36 months, delete closed cases older than 24 months, inbox messages older than 12 months, audit log entries older than 24 months, and closed privacy complaints 24 months after closure (D50). Rejected ID images older than 30 days go through `retention_storage`. Invoices, payouts and partner earnings are **not** auto-deleted (6-year retention is a documented policy) |
+| `account_deletion_finalise` | daily 03:45 | Accounts in `pending_deletion` for more than 7 days → hard delete through the admin API (D05). Skips anyone who is still the last owner of a live business (`private.is_last_owner`) |
 | `inactive_accounts` | weekly Mon 06:00 | 24 months inactive → warning. 30 days later → delete |
 | `daily_counter_cleanup` | daily | Drop `offer_daily_counters` older than 3 days |
+| `privacy_complaint_alerts` | daily 08:00 | Alerts admins once per complaint still unacknowledged on day 21 (`privacy_complaints.alert_day`; 30-day deadline, D58, ADM-73) |
 | `weekly_business_summary` | Mon 07:00 (P1b, behind a flag) | Weekly performance email to owners and managers |
 
 ### 6.6 Realtime channels
@@ -292,13 +309,15 @@ from (select extensions.st_snaptogrid(location::extensions.geometry, $cell_deg) 
 group by cell;
 ```
 
-**Geofence check for method A** (`private.geofence_result`). All thresholds are settings:
+**Geofence check for method A** (`public.svc_geofence_result`, service role only). All thresholds are settings (`redeem.accuracy_max_m` 50, `redeem.allowance_cap_m` 20, `redeem.unconfirmed_cap_m` 200). The rule is exactly the SQL one (OQ-IMP-05), checked in this order:
 
 | Result | Rule | What happens |
 | ----- | ----- | ----- |
-| `confirmed` | accuracy ≤ 50 m **and** distance ≤ branch radius + min(accuracy, 20 m) | Normal confirmation screen |
-| `unconfirmed` | accuracy \> 50 m, **or** the location is mocked (flagged for fraud review), **and** distance ≤ radius + min(accuracy, 200 m) | Allowed only if the business allows it (D13). Amber "Location not confirmed" label |
+| `confirmed` | accuracy ≤ 50 m **and** not mocked **and** distance ≤ branch radius + min(accuracy, 20 m) | Normal confirmation screen |
+| `unconfirmed` | Otherwise, if distance ≤ radius + min(accuracy, 200 m). A missing (null) accuracy counts as 200 m. Covers poor accuracy, mocked locations (flagged for fraud review) and good fixes just outside the confirmed allowance | Allowed only if the business allows it (D13). Amber "Location not confirmed" label |
 | `too_far` | Anything else | Refused: "You need to be at [branch]" |
+
+**Worked example:** radius 15 m, student 36 m away at 25 m accuracy → confirmed limit is 15 + min(25, 20) = 35 m, so not confirmed; unconfirmed limit is 15 + min(25, 200) = 40 m, so the result is **`unconfirmed`**.
 
 ### 6.9 Full-text search
 
@@ -323,3 +342,24 @@ as $$ select extensions.unaccent('extensions.unaccent'::regdictionary, $1) $$;
 * **Score** = 0.40·distance (1 at 0 m, falling to 0 at the chosen radius) + 0.20·interest match (offer category is in the student's interests) + 0.20·popularity + 0.10·freshness (newer offers score higher, halving every 7 days) + 0.10·(featured weight ÷ 10).
 * **Rows** (Going fast, Starting soon, First visits, and so on) are filtered views of the same candidate set. The RPC returns them in one round trip as JSON with a `row` key, which keeps the feed under 2 s.
 * Locked offers (wrong tier) are given a score penalty of −0.3 rather than hidden, except for non-students who have chosen to hide student offers.
+
+### 6.11 Appeals and privacy complaints
+
+Both tables are created in migration 0009 with RLS enabled, audited and given `updated_at` triggers (0010). Clients never insert directly: rows are written by Edge Functions / service RPCs that compute the deadlines on the server.
+
+| Table | Purpose | Key rules | Access |
+| ----- | ----- | ----- | ----- |
+| `public.appeals` | Business appeals of upheld cases, strikes and auto-pauses (D47, BP-104); partner appeals of held/rejected earnings and suspensions (D38, PTR-15) | `submitted_at` must be within 14 days of `decision_at` (CHECK constraint as a backstop; `appeals.window_days` enforced by the RPC). `reply_due_at` = 10 working days (`appeals.reply_working_days`). Statuses `submitted` → `in_review` → `upheld` / `overturned` (or `withdrawn`). Reviewed by a different admin where possible (ADM-74) | Admins (`super_admin`, `moderator`, `support`, `sales`; separate select/insert/update/delete policies). Business owners and managers with the reply-to-issues permission, and partner members, read their own appeals |
+| `public.privacy_complaints` | s. 164A DPA 2018 complaints from `/legal/privacy-complaint` or email (D58, INF-46) | `ack_due_at` = submission + 30 days; `privacy_complaint_alerts` fires once at day 21 if unacknowledged. Statuses `received` → `acknowledged` → `investigating` → `resolved` → `closed`, with a written `outcome`. Deleted 24 months after closure by `retention` (D50) | Admins (`super_admin`, `support`) only (ADM-73) |
+
+Notification types `appeal.received`, `appeal.decided`, `privacy_complaint.acknowledged` and `privacy_complaint.outcome` are seeded in 0019 and sent only through `notify`.
+
+### 6.12 Punch card reward grace and business closure (D31)
+
+| Situation | What the SQL does |
+| ----- | ----- |
+| **Loyalty switched off, business stays** | `private.freeze_cards` freezes active cards for 12 months (restored if Loyalty comes back). Cards that were `reward_ready` also get `reward_grace_until = now() + 30 days` (`loyalty.reward_honour_days`). No new stamps can be added |
+| **Redeeming during grace** | `redeem_reward` accepts a `reward_ready` card, **or** a frozen card whose `status_before_freeze = 'reward_ready'` and `reward_grace_until >= now()`, even though Loyalty is off, as long as the business is approved and not deleted (BA-13). Success sets the card to `completed` and clears the grace |
+| **Loyalty switched back on** | `private.unfreeze_cards` restores the cards and clears `reward_grace_until` |
+| **Business closed** | `svc_close_business` → `private.expire_business_cards`: every non-completed card is `expired` at once, grace cleared. Unclaimed rewards cannot be redeemed after closure. Offers end, staff devices are revoked and the 30% discount is set to 0 |
+| **Last owner** | `private.is_last_owner` / `private.assert_not_last_owner` stop an account deletion that would leave a live business with no owner (`last_owner`: transfer ownership or close the business first) |

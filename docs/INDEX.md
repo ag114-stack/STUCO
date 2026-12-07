@@ -7,6 +7,9 @@ responsibility.
 Entries marked **[Missing]** were not in the Stage B import. They are tracked in
 [decisions/open-questions.md](decisions/open-questions.md#missing-source-documents).
 
+What changed in each stage (A scaffold, B documentation import, C legal and product update) is
+in [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 ## `docs/product/` — what we are building and why
@@ -22,8 +25,8 @@ Entries marked **[Missing]** were not in the Stage B import. They are tracked in
 
 | File | Owns |
 | --- | --- |
-| [product-decisions.md](decisions/product-decisions.md) | Decisions register D01–D55 (all editable in ADM-67) |
-| [open-questions.md](decisions/open-questions.md) | Unresolved questions, items to verify, missing source documents |
+| [product-decisions.md](decisions/product-decisions.md) | Decisions register D01–D62 + D38a (all editable in ADM-67) |
+| [open-questions.md](decisions/open-questions.md) | Unresolved questions, items to verify, missing source documents, and the Closed register |
 | [adr/TEMPLATE.md](decisions/adr/TEMPLATE.md) | Template for new architecture decision records |
 | `adr/ADR-001-*.md` … `adr/ADR-015-*.md` | Architecture decision records |
 
@@ -85,8 +88,9 @@ edge cases, tracking. Verbatim from Feature Specification v3.0.
 
 | File | Owns |
 | --- | --- |
-| [README.md](prq/README.md) | PRQ v10: columns, status rule, phases, expected row totals |
-| `STU.csv`, `BP.csv`, `BA.csv`, `ADM.csv`, `INF.csv`, `PTR.csv`, `NTF.csv`, `INT.csv` | **[Missing]** — 406 rows expected |
+| [README.md](prq/README.md) | PRQ v11: columns, status rule, phases, row totals, import log |
+| `STU.csv`, `BP.csv`, `BA.csv`, `ADM.csv`, `INF.csv`, `PTR.csv`, `NTF.csv`, `INT.csv` | The requirements: 420 rows (STU 84 · BP 106 · BA 31 · ADM 75 · INF 48 · PTR 15 · NTF 41 · INT 20) |
+| [CHANGES-v11.md](prq/CHANGES-v11.md) | What PRQ v11 changed against v10: 14 rows appended, 76 rows updated |
 
 **Never renumber an existing ID.** Update `Status` in the PR that implements the
 requirement.
@@ -105,18 +109,19 @@ requirement.
 | Path | Owns |
 | --- | --- |
 | `CLAUDE.md` | **Backend guardrails — read before touching anything here** |
-| [migrations/README.md](../supabase/migrations/README.md) | File map (design-doc names → repo files), apply order, corrections log, error codes, settings keys, notes to verify |
-| `migrations/0001`–`0019` | Numbered, forward-only SQL. The authoritative schema. Never executed yet |
+| [migrations/README.md](../supabase/migrations/README.md) | File map (design-doc names → repo files), apply order, corrections log, Stage C in-place edits (§5a), error codes, settings keys, notes to verify, items for `0020` |
+| `migrations/0001`–`0019` | Numbered, forward-only SQL. The authoritative schema. Never executed yet; patched in place once, in Stage C, before any deploy |
 | `functions/_shared/` | Shared Edge Function helpers: auth, idempotency, validation |
 | `functions/notify/` | The **only** place Resend and Expo Push are called |
 | `seed/` | Local and preview-only fixtures (reference data for every environment is migration `0019`) |
-| `tests/database/` | pgTAP tests `00000_setup` and `01`–`09` |
+| `tests/database/` | pgTAP tests `00000_setup` and `01`–`11` (`10_policies`, `11_stage_c` added in Stage C) |
 | `tests/load/` | `concurrency_first_n.sh` — run against local Supabase only |
 
 ## `apps/web/content/legal/` — published legal copy (drafts)
 
 Student Terms, Partner Terms, Privacy Notice, Cookie Policy. All marked
-`publishable: false` until solicitor sign-off. Business Terms (Document 2): **[Missing]**.
+`publishable: false` until solicitor sign-off; patched for Stage C (D56–D61). Business Terms
+(Document 2): **[Missing]**; `business-terms.md` will be added after solicitor review (OQ-MISS-03).
 
 ## Code
 
@@ -136,6 +141,7 @@ Student Terms, Partner Terms, Privacy Notice, Cookie Policy. All marked
 | File | Owns |
 | --- | --- |
 | `CLAUDE.md` | Project summary, stack, non-negotiable rules, commit format |
+| [docs/CHANGELOG.md](CHANGELOG.md) | Stage-by-stage change history (Keep a Changelog style) |
 | `turbo.json`, `pnpm-workspace.yaml` | Workspace and task configuration |
 | `.github/CODEOWNERS` | Paths requiring owner review |
 | `.claude/commands/apply-decision.md` | Propagate a decision across every affected file |

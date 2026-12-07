@@ -12,7 +12,7 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 
 | # | Gap | Affects | Suggested fix |
 | ----- | ----- | ----- | ----- |
-| G1 | No function for **closing a business account** (BP-23). The 30-day clean-up job exists (`job_business_user_cleanup`), but nothing sets `businesses.deleted_at`, ends live offers or revokes staff devices | TC-BP-23-\* | Add `svc_close_business(p_actor, p_business)`: owner only, ends live offers, revokes devices, cancels the Stripe subscription at period end, sets `deleted_at`, writes to the audit log |
+| G1 | No function for **closing a business account** (BP-23). The 30-day clean-up job exists (`job_business_user_cleanup`), but nothing sets `businesses.deleted_at`, ends live offers or revokes staff devices | TC-BP-23-\* | Add `svc_close_business(p_actor, p_business)`: owner only, ends live offers, revokes devices, cancels the Stripe subscription at period end, sets `deleted_at`, writes to the audit log. **Stage C:** added to 0017 (service role only). It also expires every punch card and unclaimed reward immediately (D31) and sets the subscription discount to 0 (D30). Covered by TC-BP-23-\* |
 | G2 | **Ownership-check status** for claimed or acting-owner businesses isn't stored as a field. Some tests need it | TC-BP-96-\* | Use `owner_confirmed` for P1 (already there). Fine as is, just noting it |
 | G3 | The **Free plan's 1 upcoming event** limit has no check, because events are P1b | — | Leave until P1b |
 | G4 | **Brand profile vs branch profile edit rights** (F35) rely on a trigger in 0011 for name, address and location. Banner and phone use RLS. Check both paths are tested | TC-BP-88-\* | Covered below |
@@ -75,7 +75,7 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 | TC-BP-18-3 | Mo (manager) opens the brand profile | Read only. Edit buttons not shown, and a direct update to the business name is refused | W + DB | T0 |
 | TC-BP-18-4 | Olive tries to change `plan` or `quality_standing` through the API | Refused: "Column can only be changed by STUCO" | DB✓ | T0 |
 | TC-BP-19-1 | Edit category, description (19 characters, then 20), website and Instagram | 19 characters rejected, 20 accepted. Links format-checked | W | T2 |
-| TC-BP-21-1 | Olive adds a third branch to Test Gym (Founding Partner) | Branch created. Message that billing will update for the extra location | I + W | T1 |
+| TC-BP-21-1 | Olive adds a third branch to Test Gym (Founding Partner) | Branch created. Message that the extra location is invoiced now, pro rata (D31, see TC-BP-106-\*) | I + W | T1 |
 | TC-BP-21-2 | Owner of Test Barber (Free) adds a second branch | Refused: `plan_limit_locations` | I | T0 |
 | TC-BP-21-3 | Olive deactivates Branch B | Branch disappears from map and feed. Its offers no longer redeemable there | W + DB | T1 |
 | TC-BP-87-1 | Log in as Test Barber's owner (1 branch) and browse every screen | **The word "branch" never appears** and there's no branch picker | X | T1 |
@@ -84,8 +84,11 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 | TC-BP-88-2 | Mo tries to edit Branch A's name or address | Refused: "Only the owner can change branch name, address or location" | DB | T0 |
 | TC-BP-88-3 | Mo tries to edit Branch B (not his) | Refused | DB✓ | T0 |
 | TC-BP-88-4 | Leave Branch A's banner empty | Branch page shows the brand banner instead | W | T2 |
-| TC-BP-23-1 | Olive closes Test Gym (needs G1) | Confirmation step. Live offers end immediately. Staff devices revoked. Stripe subscription set to cancel at period end. Business disappears from public pages | I + W | T0 |
+| TC-BP-23-1 | Olive closes Test Gym (`svc_close_business`, G1) | Confirmation step. Live offers end immediately. Staff devices revoked. Stripe subscription set to cancel at period end. Business disappears from public pages | I + W | T0 |
 | TC-BP-23-2 | 31 days later, run the business-user clean-up job (Olive has no other business) | Olive's business-user record queued for deletion. Redemption history at the business kept without personal data | DB | T0 |
+| TC-BP-23-3 | Sam has an active card (3/5), a frozen card and a "Reward ready" card at Test Gym. Olive closes Test Gym | Every card set to `expired` **immediately**, `reward_grace_until` cleared. Sam's wallet shows them as ended. Staff can't redeem the reward (TC-BA-13-5). Subscription `discount_pct` set to 0. `audit_log` row `business.close` (D31, D30) | DB | T0 |
+| TC-BP-23-4 | Mo (manager) or a staff device calls `svc_close_business` for Test Gym, or Olive calls it directly from the client | Refused: only an owner (or admin) via the Edge Function can close the business. Function isn't callable with a client token | DB + I | T0 |
+| TC-BP-23-5 | Olive is the only owner of Test Café and tries to delete her **personal** account (not close the business) | Refused with `last_owner`: "Transfer ownership or close the business first". See SC-14-11 to SC-14-15 | DB + W | T0 |
 
 ### 8.4 Team and roles (F18)
 
@@ -165,6 +168,10 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 | TC-BP-100-1 | Olive switches Loyalty off | Students' cards become "frozen" and hidden. Stamps not added. Message that the price changes at renewal | DB + M | T0 |
 | TC-BP-100-2 | Switch Loyalty back on within 12 months | Cards and stamps restored exactly | DB | T0 |
 | TC-BP-100-3 | Founding Partner with Loyalty off tries to stamp | Refused (C22: Loyalty switch applies to Founding Partners too) | DB | T0 |
+| TC-BP-100-4 | Sam has a "Reward ready" card when Olive switches Loyalty off (business stays on STUCO) | Card frozen with `reward_grace_until` = now + 30 days (`loyalty.reward_honour_days`). Sam still sees "Reward ready — redeem by {date}". Incomplete cards frozen for 12 months with no grace date (D31, see TC-BA-13-3) | DB + M | T0 |
+| TC-BP-100-5 | Olive switches Loyalty back on during the grace period | Cards restored to their earlier status. `reward_grace_until` cleared | DB | T1 |
+| TC-BP-100-6 | Test Café on Pro switches Loyalty **on** mid-term | Stripe invoices the pro-rata Loyalty amount **immediately** (`proration_behavior: 'always_invoice'`). Price worked out by the server, not taken from the request (D31) | I | T0 |
+| TC-BP-100-7 | Test Café on Pro switches Loyalty **off** mid-term | No refund or credit note (`proration_behavior: 'none'`). Next renewal invoice excludes Loyalty | I | T0 |
 
 ### 8.8 Issues inbox (F08, business side)
 
@@ -175,6 +182,13 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 | TC-BP-44-3 | Mo replies "Staff retrained" and marks fixed | Saved. Admin sees it. **Student doesn't see the business thread** | DB✓ | T0 |
 | TC-BP-44-4 | Check the report data the business can see | No email, phone, photo or student ID | DB | T0 |
 | TC-BP-45-1 | Leave a report unanswered and move time on 24 h, 44 h, 48 h | Reminders at 24 h and 44 h. Escalated to admin at 48 h (D48) | DB | T1 |
+| TC-BP-104-1 | Admin upholds a case against Test Café with a strike. On day 3, Olive opens the decision in the Issues inbox → "Appeal" → writes her reasons → submit | `appeals` row: `appellant_type = business`, `subject_type = strike`, status `submitted`, `reply_due_at` 10 working days later. Olive gets an inbox confirmation with the reply date. Admin appeals queue shows it (D47) | I + W + DB | T0 |
+| TC-BP-104-2 | Appeal an auto-paused offer, and separately an upheld report with no strike | Both accepted with `subject_type` `auto_pause` and `case` | I + DB | T0 |
+| TC-BP-104-3 | Try to appeal on day 15 after the decision (move time, or call the function directly) | Refused: appeal window closed. The database also rejects any row submitted more than 14 days after `decision_at` (`within_window`) | DB + I | T0 |
+| TC-BP-104-4 | Insert into `appeals` directly with an owner's token through the REST API | Refused (no client insert policy; appeals only via the Edge Function) | DB | T0 |
+| TC-BP-104-5 | Olive and Mo read appeals; owner of Test Barber reads appeals | Olive and Mo see Test Café's appeals and their outcome. Test Barber sees none of them | DB | T0 |
+| TC-BP-104-6 | Admin decides the appeal (TC-ADM-74-\*) | Olive receives the reasoned written reply in the inbox and by email. Appeal status shown in the portal and the Business app | W + M | T1 |
+| TC-BP-104-7 | Appeal a decision that STUCO hasn't upheld (open case) | Not offered. Direct call refused | I | T1 |
 
 ### 8.9 Analytics (F23)
 
@@ -198,12 +212,25 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 | TC-BP-57-3 | Start checkout, abandon it, wait 30 minutes | Place released | DB | T0 |
 | TC-BP-57-4 | Webhook arrives after the reservation expired but payment succeeded | Payment honoured, plan applied | I | T0 |
 | TC-BP-57-5 | Business that's already a Founding Partner starts checkout | Refused: already a Founding Partner | I | T0 |
+| TC-BP-57-6 | After TC-BP-57-1, inspect Stripe and the database | Year 1 is a **one-off payment** (Checkout `mode: 'payment'`, card saved with `setup_future_usage: 'off_session'`), not a subscription. `subscriptions.year1_start_at` = the city's `launch_at`, `year1_end_at` 12 months later, `published_launch_at_purchase` recorded. A Subscription Schedule starts at `launch_at + 12 months` (Pro + extra locations + Loyalty, 30% coupon) (D28) | I | T0 |
+| TC-BP-57-7 | Admin moves Test City's launch date 30 days later | Year 1, the Guarantee Date and the Subscription Schedule start all move by 30 days. `published_launch_history` keeps the earlier date. No refund offered (delay ≤ 60 days) | DB + I | T0 |
 | TC-BP-60-1 | Pay with Apple Pay (Safari) and Google Pay (Chrome) in test mode | Both work | X | T1 |
 | TC-BP-60-2 | Pay with a declining test card | Clear error. No plan change | W | T0 |
 | TC-BP-65-1 | Downgrade a business with 3 live offers to Free | Newest live offer kept, other 2 **paused, not deleted**. Cards frozen | DB✓ | T0 |
 | TC-BP-65-2 | Owner swaps which offer is live | Pause one, resume another, works within the limit | DB | T1 |
 | TC-BP-66-1 | After payment, open Billing | Invoice listed with PDF, VAT number shown if entered, VAT calculated by Stripe Tax | W | T0 |
 | TC-BP-69-1 | Founding Partner badge | Shown on the business page and portal | W + M | T2 |
+| TC-BP-105-1 | Founding Partner paid when the published launch date was 1 Sep. Admin moves the launch to 1 Nov (61 days later) | Billing shows "Request a refund" with the reason. Request creates a refund case for admin (ADM-75). Owner told the reply time | W + I | T0 |
+| TC-BP-105-2 | Launch moved exactly 60 days later | No refund option. Request through the API refused (eligibility is more than 60 days, `fp.launch_delay_refund_days`) | DB + I | T0 |
+| TC-BP-105-3 | Two delays: +40 days, then a further +25 days | Eligible: compared with the date published **at payment** (`published_launch_at_purchase`), not the previous delay | DB | T0 |
+| TC-BP-105-4 | Manager (Mo) or a business that isn't a Founding Partner tries to request | Option not shown. API refused | I | T0 |
+| TC-BP-105-5 | Submit the request twice (same or new idempotency key) | One request only | I | T0 |
+| TC-BP-106-1 | Test Café on Pro adds a third location mid-term | Pro-rata invoice raised and charged **immediately** (`proration_behavior: 'always_invoice'`). Amount from the server's prices, not the client (D31) | I | T0 |
+| TC-BP-106-2 | Test Gym (Founding Partner, Year 1) adds a location | £49 charged pro rata for the rest of Year 1, immediately | I | T0 |
+| TC-BP-106-3 | Test Café removes a location mid-term | No refund or credit note (`proration_behavior: 'none'`). Billing shows the lower price from the next renewal | I + W | T0 |
+| TC-BP-106-4 | After TC-BP-106-3, add a different location before the renewal date | Uses the freed slot: **no new charge** until renewal | I | T0 |
+| TC-BP-106-5 | After the renewal, add a location | Charged pro rata again (slot no longer reserved) | I | T1 |
+| TC-BP-106-6 | Send a tampered location count or price in the request | Ignored. Server counts active branches and reads prices itself | I | T0 |
 | TC-BP-99-1 | Change the default check method in Settings | New offers use it. Existing offers unchanged | DB | T1 |
 | TC-BP-99-2 | Untick "Allow unconfirmed location" | Poor-accuracy swipes now refused (links to TC-STU-49-4) | DB✓ | T0 |
 
@@ -275,6 +302,10 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 | TC-BA-31-3 | One scan session, do 10 actions, try an 11th | 11th refused: "Scan again". Session also expires after 2 minutes | I | T1 |
 | TC-BA-13-1 | Card full → "Redeem reward" | Reward redeemed, new card starts | DB✓ | T0 |
 | TC-BA-13-2 | Tap "Redeem reward" twice | Second is a no-op, not a second reward | DB | T0 |
+| TC-BA-13-3 | Loyalty switched off at Test Café while Sam's card is "Reward ready" (TC-BP-100-4). On day 29 staff scan Sam's ID QR → "Redeem reward" | Reward still offered and redeemed. Card becomes `completed`, grace date cleared. No new card starts and no stamps can be added (D31) | DB + M | T0 |
+| TC-BA-13-4 | Same, but on day 31 (after `reward_grace_until`) | Refused: reward no longer available | DB | T0 |
+| TC-BA-13-5 | Test Café closes its account during the grace period, then staff try to redeem | Refused: card expired on closure (D31, TC-BP-23-3) | DB | T0 |
+| TC-BA-13-6 | Frozen card that was **not** reward ready when Loyalty went off | No reward offered. Stamping refused (`loyalty_off`) | DB | T0 |
 | TC-BA-14-1 | Add 2 stamps, undo within 2 minutes | Stamps removed. Card back to previous count | DB✓ + M | T0 |
 | TC-BA-14-2 | Undo after 3 minutes | Refused: undo window passed | DB✓ | T0 |
 | TC-BA-14-3 | Owner sets undo window to 0, staff try to undo | Refused for staff. Owner or manager can still correct manually | DB | T0 |

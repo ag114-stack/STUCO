@@ -2,14 +2,14 @@
 
 > Source: STUCO P1 Test Plan and QA Pack v1.0, Part 1 of 4.
 
-**Based on:** Feature Specification v3.0, PRQ v10 and the plan report, the Technical Architecture document, and the database design with its pgTAP tests.
+**Based on:** Feature Specification v3.0, PRQ v11 and the plan report, the Technical Architecture document, and the database design with its pgTAP tests.
 **Who it's for:** the developer (automated tests), the UI/UX lead (manual QA and the beta) and the founder (go/no-go decision).
 
 ---
 
 ## 1. Scope
 
-**One gap:** the formal Bath Lite scope agreement hasn't been written yet (OQ-SCOPE-01). So this pack tests **every PRQ v10 row marked P1 and Must**, which is about 250 rows across the eight sheets. Each test case is labelled with its PRQ ID. If a row moves to P1b in the scope agreement, drop its test case (see the scope column note in §6).
+**One gap:** the formal Bath Lite scope agreement hasn't been written yet (OQ-SCOPE-01). So this pack tests **every PRQ v11 row marked P1 and Must**, which is 229 of the 420 rows across the eight sheets. Each test case is labelled with its PRQ ID. If a row moves to P1b in the scope agreement, drop its test case (see the scope column note in §6).
 
 **Included:** P1 Must rows. P1 Should rows only when they sit on the redemption or payment path.
 **Not included:** P1b, P2 and later features. These are behind feature flags, so the only check is that **each flag is off** in production (Part 3, INF-31).
@@ -31,7 +31,7 @@
 | Layer | Code | Tool | What it covers | Where it runs | Who writes it |
 | ----- | ----- | ----- | ----- | ----- | ----- |
 | Unit | **U** | Vitest | `packages/core`: QR encoding and HMAC, eligibility previews, countdowns, zod schemas, distance bands, analytics catalogue | CI on every PR | Developer |
-| Database | **DB** | pgTAP (`supabase test db`) | RLS for each role, RPCs (`redeem_offer`, `add_stamps`, `undo_action`…), cron jobs, retention. **Files 00000–09 already exist** | CI on PRs that touch `supabase/` | Developer |
+| Database | **DB** | pgTAP (`supabase test db`) | RLS for each role, RPCs (`redeem_offer`, `add_stamps`, `undo_action`…), cron jobs, retention. **Files 00000–09 already exist**; Stage C adds `11_stage_c.test.sql` (geofence boundaries, reward grace, last-owner block, referral decoupling, budget expiry) | CI on PRs that touch `supabase/` | Developer |
 | Integration | **I** | Vitest + local Supabase + Stripe CLI | Edge Functions called over HTTP: validation, idempotency, rate limits, error codes, webhooks | CI (Stripe parts nightly) | Developer |
 | Web end-to-end | **W** | Playwright | Portal, admin, public pages, Stripe Checkout (test mode) | PR to `main` and nightly, against the preview build and the staging database | Developer |
 | Mobile end-to-end | **M** | Maestro | Student and Business app journeys on emulators, including mocked location | Nightly, plus before each release | Developer, with UI/UX lead help |
@@ -56,7 +56,7 @@ A PRQ row is **done** when:
 1. Its test case(s) in this pack pass in the layer shown.
 2. Automated tests run in CI and are green.
 3. Manual cases are ticked on **one iPhone and one low-end Android phone** (§4).
-4. Any analytics event the feature should send appears correctly in the **staging** PostHog project, as defined in the Analytics Event Dictionary.
+4. Any analytics event the feature should send appears correctly in the **staging** PostHog project, as defined in the Analytics Event Dictionary, **after** the tester has opted in to analytics. With analytics left at its default (Off), the same journey sends nothing (D59).
 
 ### 2.4 The 12 golden paths (end to end, must pass before every release)
 
@@ -90,7 +90,7 @@ A PRQ row is **done** when:
 
 ### 3.2 Test data (staging seed)
 
-Built on top of the normal seed (`0019_seed_reference.sql`; "0015" in the design docs), in a separate `seed_staging.sql`. **Never load it into production.**
+Built on top of the normal seed (`0019_seed_reference.sql`; "0015" in the design docs), in a separate `seed_staging.sql`. **Never load it into production.** The normal seed holds the settings for decisions D01–D62 + D38a, including the Stage C keys (appeal window and reply time, terms notice period, cookie re-prompt, privacy-complaint acknowledgement and alert days, delayed-launch refund threshold, reward honour days, partner minimum age, referral decoupling and budget-queue limits, install-hash retention, privacy-complaint retention). Tests read those values from `public.settings` rather than hard-coding them.
 
 **Places**
 
@@ -243,7 +243,7 @@ Frequency: always / sometimes (x of y) / once
 | ----- | ----- |
 | **TC** | Test case ID, e.g. `TC-STU-49-2` (PRQ ID + number) |
 | **Steps** | What to do (personas and data from §3.2) |
-| **Expected** | What must happen. Decision numbers (D01–D55) refer to the Feature Spec decisions register |
+| **Expected** | What must happen. Decision numbers (D01–D62 + D38a) refer to the Feature Spec decisions register |
 | **Layer** | U, DB, I, W, M, X, L (§2.1). `DB✓` = already covered by an existing pgTAP file |
 | **Tier** | T0, T1, T2 (§1) |
 
@@ -257,7 +257,7 @@ Frequency: always / sometimes (x of y) / once
 
 | TC | Steps | Expected | Layer | Tier |
 | ----- | ----- | ----- | ----- | ----- |
-| TC-STU-01-1 | New user: Welcome → email → code → About you → "Yes, student" → allow location → "Verify later" | Discover opens. Whole flow takes under 60 s without verifying. `signup_completed` event sent | M | T1 |
+| TC-STU-01-1 | New user: Welcome → email → code → About you → "Yes, student" → allow location → "Verify later" | Discover opens. Whole flow takes under 60 s without verifying. `signup_completed` event sent **only if** the App analytics box was ticked at sign-up; with it left unticked (the default), no PostHog request is made (D59) | M | T1 |
 | TC-STU-01-2 | Close the app at the "About you" step, then reopen | Resumes at "About you", not at the start | M | T1 |
 | TC-STU-02-1 | Sign up with a non-university email (e.g. gmail.com) | Accepted. Account starts as **Member** | M | T1 |
 | TC-STU-02-2 | Returning user enters their email and code | Logged straight in. No profile screens | M | T1 |
@@ -271,6 +271,9 @@ Frequency: always / sometimes (x of y) / once
 | TC-STU-05-2 | Same on iPhone → "Paste referral code" | Code pasted after the iOS paste prompt | X | T1 |
 | TC-STU-05-3 | Type an invalid code | Error shown. Sign-up can continue without a code | M | T1 |
 | TC-STU-05-4 | After sign-up, try to change the code in Settings | Not possible. Code fixed at sign-up | M + DB✓ | T0 |
+| TC-STU-05-5 | Open `stuco.app/r/BATHSKI` in a desktop browser and sign up on the web | Sign-up form arrives with `?ref=BATHSKI` and the code filled in. Attribution notice shown at sign-up. **No referral cookie or local-storage entry** is set (check browser storage before and after) (D57) | W | T0 |
+| TC-STU-05-6 | iPhone without the paste prompt (paste declined) | Manual "Enter referral code" field works as the fallback. No web cookie fallback exists | M | T1 |
+| TC-STU-05-7 | Student who already has a referral tries to attach a second code by calling the sign-up or profile functions directly, before and after the link is decoupled (INF-47) | Refused both times. `profiles.referral_recorded_at` is set once and never cleared (D38a) | DB | T0 |
 | TC-STU-06-1 | Location screen → "Allow" | System prompt appears only **after** the explanation screen | M | T1 |
 | TC-STU-06-2 | Location screen → "Choose my city instead" | City list shown. Feed uses the chosen city | M | T1 |
 | TC-STU-07-1 | Try to continue without ticking "Accept terms" | Can't continue | M | T1 |
@@ -398,4 +401,27 @@ Frequency: always / sometimes (x of y) / once
 | ----- | ----- | ----- | ----- | ----- |
 | TC-STU-65-1 | Check the bottom menu | Discover, Browse, ID & Wallet, Events ("Coming soon" in P1, flag `events_tab` off) | M | T2 |
 | TC-STU-66-1 | Open each Settings section | All sections from F21 open and work. Show-student-offers toggle changes the feed | M | T2 |
-| TC-STU-66-2 | Settings → analytics opt-out | No further PostHog events from this device (check the staging project) | X | T0 |
+| TC-STU-66-2 | Settings → Privacy → App analytics | Toggle present and **Off by default**. Full opt-in cases in §7.9 (TC-STU-83-\*) | M | T0 |
+
+### 7.9 Privacy, consent and upfront disclosures (F04, F06, F16, F21, F29, F30)
+
+| TC | Steps | Expected | Layer | Tier |
+| ----- | ----- | ----- | ----- | ----- |
+| TC-STU-83-1 | Fresh install, complete sign-up without touching the analytics box, then use the app for 10 minutes with a network proxy running | Analytics box at sign-up was **unticked by default**. PostHog SDK **never initialised**: no request to the PostHog EU host at all, including before and during sign-up (D59) | M + X | T0 |
+| TC-STU-83-2 | Settings → Privacy → App analytics | Toggle shown and Off. Explains what's collected and that it's optional | M | T1 |
+| TC-STU-83-3 | Switch App analytics on | PostHog initialises only now. Events reach the staging project. `profiles.analytics_opt_in = true`, `analytics_opt_in_at` set, and a `consent_records` row with document `analytics`, `granted = true` and a version | M + DB | T0 |
+| TC-STU-83-4 | Switch it off again, then keep using the app | Capture stops **immediately**: no further PostHog requests from this device. New `consent_records` row with `granted = false` | M + X | T0 |
+| TC-STU-83-5 | With analytics on, inspect events in the staging project | Person identified only by the random `analytics_id`. **Never** the Supabase user ID, email or name. No coordinates or free text in properties | X | T0 |
+| TC-STU-83-6 | Tick the analytics box at sign-up | Same result as TC-STU-83-3 from the first screen after sign-up. Consent row written once | M + DB | T1 |
+| TC-STU-83-7 | Opt in on phone 1, log in on phone 2 | Phone 2 follows the server value (`analytics_opt_in`), not a local default | X | T1 |
+| TC-STU-83-8 | Try to set `analytics_opt_in` for another student through the API | Refused | DB | T0 |
+| TC-STU-84-1 | Open "Limited 3" on its deal page and as a feed card, map summary card and Brands & Online card where it appears | "Live count — not reserved; first N to redeem in store" shown **next to** every count and countdown, without a tap, on every surface (D61) | M + W | T0 |
+| TC-STU-84-2 | Redeem one unit, compare the count shown with the database | Count comes from real server data (`redeemed_count` and quantities), never a hard-coded or client-calculated figure | DB + M | T0 |
+| TC-STU-84-3 | Open "Scheduled" with a limited quantity | The D61 live-count label is shown next to the countdown before go-live too | M | T1 |
+| TC-STU-84-4 | Open Brands & Online, then an online offer | "Ad · Affiliate link — STUCO may earn a commission at no extra cost to you" in the Brands & Online header **and** directly above every "Go to site" or code button. The "Online" badge is still shown | M + W | T0 |
+| TC-STU-84-5 | Same checks on the web deal and Brands & Online pages | Same labels, visible without interaction, in the page source as text | W | T0 |
+| TC-STU-84-6 | Offer with no quantity limit | No live-count label (only shown where there is a limited count or countdown) | M | T2 |
+| TC-STU-36-1 | Open a city that isn't live yet → "Join the waitlist" | Launch-alert email box **unticked by default**. Joining without ticking it records the city interest but no launch-alert consent | M + W | T0 |
+| TC-STU-36-2 | Tick the launch-alert box and join | `consent_records` row with document `waitlist`, `granted = true` and a version (PECR, Art. 6(1)(a)) | DB + W | T0 |
+| TC-STU-36-3 | Admin marks the city live (ADM-33) | Launch alert sent only to people with a `waitlist` consent row that is still granted. Others get nothing | I + DB | T0 |
+| TC-STU-36-4 | Withdraw the launch-alert consent from the email's unsubscribe link before launch | New `consent_records` row with `granted = false`. No launch alert sent | I + DB | T1 |

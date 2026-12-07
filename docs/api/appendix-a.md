@@ -10,10 +10,12 @@ The API spec is already complete across **Parts 1–3**, so there's no numbered 
 | A2 | `health` and `revalidate-web` (internal) |
 | A3 | Business: `branch-set-status`, `team-remove` |
 | A4 | Student: `student-device-revoke`, `account-delete-cancel` |
-| A5 | Billing: `billing-choose-free`, `billing-resume` |
+| A5 | Billing: `billing-choose-free`, `billing-resume`, `admin-refund-delayed-launch` (planned), `business-close` (planned) |
 | A6 | Admin: `admin-set-plan`, `admin-user-signout`, `admin-business-create`, `admin-business-import`, `admin-branch-move`, `admin-edit`, `admin-restore` |
 | A7 | Partner: `partner-statement` |
 | A8 | Inbound: `resend-webhook` |
+| A9 | Appeals: `appeal-submit` (planned), `appeal-decide` (planned) |
+| A10 | Privacy complaints: `privacy-complaint-submit` (planned) |
 
 ---
 
@@ -42,14 +44,14 @@ export const CronDispatchRes = z.object({ job: z.string(), processed: z.number()
 
 | Job | What it does | Notes |
 | ----- | ----- | ----- |
-| `billing_phase_sync` | Rebuilds phase 2 of each subscription renewing within 8 days, only if it differs | §10.3 |
+| `billing_phase_sync` | Rebuilds the renewal items (and checks the start date) of each subscription or FP schedule renewing within 8 days, only if it differs | §10.3 |
 | `billing_reconcile` | Compares Stripe with `businesses.plan`, Loyalty and location count. Differences go to the admin queue, **never auto-fixed** | §10.3 |
-| `guarantee_extend` | Pushes phase 1 end back 6 months for each Founding Partner subscription in the city, once per subscription | §10.7, B3 |
+| `guarantee_extend` | Pushes the renewal schedule's start back 6 months for each **eligible** Founding Partner in the city (active, paid-up, in Good Standing on the Guarantee Date), once per subscription. Never a cash refund | §10.7, B3, D29 |
 | `retention_storage` | Deletes rejected ID photos after 30 days and report photos with closed cases. Clears `photo_path` and `id_image_path` afterwards | D50 |
-| `account_delete_finalise` | Calls `svc_prepare_account_deletion`, deletes storage paths, deletes the person in PostHog and Sentry, then deletes the auth user | D05 |
+| `account_delete_finalise` | Calls `svc_prepare_account_deletion` (refuses with `last_owner` if the user is still the last owner of a live business), deletes storage paths, deletes the person in PostHog by `analytics_id` and in Sentry, then deletes the auth user | D05 |
 | `business_user_delete` | Same as above for owners and managers whose business closed 30+ days ago | Migration 0016, C20 |
 | `partner_statements` | Sends monthly summary emails and CSVs | §12.4 |
-| `acting_owner_reminders` | Reminder after 60 days for acting-owner accounts, plus an admin list update | ADM-72 |
+| `acting_owner_reminders` | Owner-invite reminder after 60 days for acting-owner accounts, plus an admin list update. If ownership stays unconfirmed, admin may restrict features or suspend after review (manual, never automatic) | ADM-72, D62 |
 
 **Errors:** `unauthenticated` (bad secret), `validation_failed`. Partial failures are returned in `failed` and written to `job_heartbeats`, so one bad user never stops the job.
 
@@ -183,13 +185,13 @@ export const AccountDeleteCancelRes = z.object({ status: z.literal("active") });
 
 ---
 
-## A5. Billing: Free and resume
+## A5. Billing: Free, resume, delayed-launch refund and closure
 
 ### `billing-choose-free`
 
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Founding Partner or Pro chooses Free at the end of the paid period (D30) |
+| **Purpose** | Founding Partner or Pro chooses Free at the end of the paid period (D30). The 30% discount ends permanently when Free starts |
 | **Caller / auth** | Owner only |
 
 ```ts
@@ -204,7 +206,7 @@ export const BillingChooseFreeRes = z.object({
 
 |  |  |
 | ----- | ----- |
-| **Rules** | Releases the Subscription Schedule and sets `cancel_at_period_end = true`. The business keeps all features until `ends_at`. Punch cards freeze then, not now |
+| **Rules** | FP Year 1: cancels the not-yet-started renewal Subscription Schedule (`ends_at` = `year1_end_at`). Pro: sets `cancel_at_period_end = true`. The business keeps all features until `ends_at`. Punch cards freeze then, not now (Reward ready cards honoured for 30 days after, D31). At `ends_at` the server sets `discount_pct = 0` permanently |
 | **Errors** | `subscription_not_found`, `forbidden`, `fp_already` is not relevant here |
 | **Side effects** | Reminder email `billing.plan_ending` (essential). Audit `billing.choose_free` |
 | **Idempotency** | Required |
@@ -216,8 +218,64 @@ export const BillingChooseFreeRes = z.object({
 | **Purpose** | Undo a Free choice before the period ends |
 | **Caller / auth** | Owner only |
 | **Request / response** | `{ business_id }` → `{ plan, renews_at }` |
-| **Rules** | Only allowed while `cancel_at_period_end = true` and `ends_at` is in the future. Re-creates phase 2 of the schedule from current state (same logic as `billing_phase_sync`) |
+| **Rules** | Only allowed while the Free choice is pending and `ends_at` is in the future. Re-creates the renewal schedule from current state (same logic as `billing_phase_sync`), keeping the 30% discount because the business never left a paid plan |
 | **Errors** | `subscription_not_found`, `not_allowed` (period already ended: *"Your plan has ended. Start a new plan from the billing page."*) |
+| **Idempotency** | Required |
+
+### `admin-refund-delayed-launch` (planned)
+
+| Field | Value |
+| ----- | ----- |
+| **Purpose** | Full pre-launch refund of Founding Partner Year 1 when the city's launch is more than 60 days past the date published at payment (D28, ADM-75). Handles the business's request (BP-105) |
+| **Roles** | `super_admin`, `finance` (aal2) |
+
+```ts
+export const AdminRefundDelayedLaunchReq = z.object({
+  business_id: Uuid,
+  reason: z.string().trim().min(5).max(300),
+});
+export const AdminRefundDelayedLaunchRes = z.object({
+  refunded: Money,                      // the full Year 1 payment, VAT included
+  schedule_cancelled: z.literal(true),
+  plan: z.literal("free"),
+  delay_days: z.number().int(),         // launch_at − published_launch_at_purchase
+});
+```
+
+|  |  |
+| ----- | ----- |
+| **Eligibility** | Computed on the server, never sent by the client: `cities.launch_at − subscriptions.published_launch_at_purchase > fp.launch_delay_refund_days` (60) |
+| **Rules** | Refunds the Year 1 payment in full (Stripe refund on the original PaymentIntent), **cancels the renewal Subscription Schedule**, sets `discount_pct = 0`, moves the business to Free (content over the limit paused, never deleted). Stripe and DB changes use the same idempotency key |
+| **Errors** | `refund_not_eligible` (new), `already_refunded` (new), `subscription_not_found`, `stripe_error`, `forbidden` |
+| **Side effects** | Email + inbox to the owner, audit `billing.delayed_launch_refund`. `charge.refunded` webhook confirms the state |
+| **Idempotency** | Required |
+
+### `business-close` (planned)
+
+| Field | Value |
+| ----- | ----- |
+| **Purpose** | Owner closes the business account (D30, D31) |
+| **Caller / auth** | Owner only, with re-authentication. Calls `public.svc_close_business(p_actor, p_business)` |
+
+```ts
+export const BusinessCloseReq = z.object({
+  business_id: Uuid,
+  confirm_name: z.string(),             // must match the business display name
+});
+export const BusinessCloseRes = z.object({
+  closed_at: z.string().datetime(),
+  offers_ended: z.number().int(),
+  devices_revoked: z.number().int(),
+  cards_expired: z.number().int(),      // stamps and unclaimed rewards expired immediately (D31)
+  billing_cancelled: z.boolean(),
+});
+```
+
+|  |  |
+| ----- | ----- |
+| **Rules** | One transaction: ends live and scheduled offers, revokes staff devices, sets `businesses.deleted_at`, expires every non-completed punch card (`private.expire_business_cards`: stamps and unclaimed rewards, no 30-day grace), sets `discount_pct = 0` permanently. Then cancels the Stripe subscription or schedule with no refund (⚠️ confirm the closure wording in the Business Terms). Owner and manager data is removed 30 days later (`business_user_delete`, C20). Closing is also how a last owner unblocks their own account deletion (`last_owner`) |
+| **Errors** | `forbidden`, `not_found`, `confirmation_mismatch` (new), `already_closed` (new) |
+| **Side effects** | Email to owners and managers, `biz:{id}` broadcast, audit `business.close`, `revalidate-web` for the brand and branches |
 | **Idempotency** | Required |
 
 ---
@@ -431,6 +489,101 @@ export const PartnerStatementRes = z.object({
 
 ---
 
+## A9. Appeals (planned)
+
+Businesses can appeal an upheld report (case), a strike or an auto-pause (D47, BP-104). Partners can appeal held or rejected earnings, or a suspension (D38, PTR-15). Both get human review and a reasoned written reply within 10 working days (ADM-74). Rows live in `public.appeals`; clients never insert directly.
+
+### `appeal-submit` (planned)
+
+| Field | Value |
+| ----- | ----- |
+| **Caller / auth** | Business: owner, or manager with the reply-to-issues permission, for their business. Partner: lead of the partner |
+
+```ts
+export const AppealSubmitReq = z.object({
+  appellant_type: z.enum(["business", "partner"]),
+  appellant_id: Uuid,                    // businesses.id or partners.id
+  subject_type: z.enum(["case", "strike", "auto_pause", "earning", "partner_suspension"]),
+  subject_id: Uuid,
+  body: z.string().trim().min(1).max(10000),
+});
+export const AppealSubmitRes = z.object({
+  appeal_id: Uuid,
+  status: z.literal("submitted"),
+  reply_due_at: z.string().datetime(),   // 10 working days, computed on the server
+});
+```
+
+|  |  |
+| ----- | ----- |
+| **Rules** | `decision_at` is **read from the subject row on the server** (case outcome, strike, auto-pause, earning hold/rejection, suspension), never sent by the client. Refused after `appeals.window_days` (14). Business subjects only for business appellants, partner subjects only for partners (CHECK in SQL). `reply_due_at` = 10 working days (`appeals.reply_working_days`) |
+| **Errors** | `appeal_window_closed` (new), `forbidden`, `not_found`, `validation_failed` |
+| **Side effects** | `appeal.received` (inbox + email), admin queue broadcast, audit `appeal.submit` |
+| **Idempotency** | Required |
+| **Rate limit** | ⚠️ To set |
+
+### `appeal-decide` (planned)
+
+| Field | Value |
+| ----- | ----- |
+| **Roles** | `super_admin`, `moderator`, `support`, `sales` (aal2). A **different admin** from the one who made the original decision where possible |
+
+```ts
+export const AppealDecideReq = z.object({
+  appeal_id: Uuid,
+  outcome: z.enum(["upheld", "overturned"]),
+  written_reply: z.string().trim().min(20).max(5000),   // reasoned reply sent to the appellant
+});
+export const AppealDecideRes = z.object({
+  status: z.enum(["upheld", "overturned"]),
+  decided_at: z.string().datetime(),
+  reversed: z.array(z.string()),        // e.g. ["strike"], ["auto_pause"], ["earning_hold"]
+  within_sla: z.boolean(),
+});
+```
+
+|  |  |
+| ----- | ----- |
+| **Rules** | `overturned` reverses the subject: strike revoked (`admin_revoke_strike`), auto-pause lifted, case outcome changed, earning hold or rejection re-evaluated, suspension lifted. `upheld` keeps it. The written reply is stored in `appeals.written_reply`. If the same admin made the original decision, the response flags it in the audit entry |
+| **Errors** | `not_found`, `not_allowed` (already decided), `forbidden`, `mfa_required` |
+| **Side effects** | `appeal.decided` (inbox + email with the written reply), audit `appeal.decide` |
+| **Idempotency** | Required |
+
+---
+
+## A10. Privacy complaints (planned)
+
+### `privacy-complaint-submit` (planned)
+
+| Field | Value |
+| ----- | ----- |
+| **Purpose** | s. 164A DPA 2018 complaint from `/legal/privacy-complaint` or the app (D58, INF-46). Email complaints are entered by support in the register (ADM-73) |
+| **Caller / auth** | Anyone: signed in (user linked) or signed out (reply email required, CAPTCHA) |
+
+```ts
+export const PrivacyComplaintSubmitReq = z.object({
+  subject: z.string().trim().min(3).max(200),
+  body: z.string().trim().min(1).max(10000),
+  email: z.string().email().optional(),          // required when signed out
+  captcha_token: z.string().optional(),          // required when signed out on web
+});
+export const PrivacyComplaintSubmitRes = z.object({
+  complaint_id: Uuid,
+  status: z.literal("received"),
+  ack_due_at: z.string().datetime(),             // 30 days, computed on the server
+});
+```
+
+|  |  |
+| ----- | ----- |
+| **Rules** | Inserts `public.privacy_complaints` (`ack_due_at` = now + `privacy_complaints.ack_days`). The body is free text: it is **never logged, never sent to Sentry or PostHog**. The confirmation screen uses plain wording suitable for readers aged 16+. `privacy_complaint_alerts` alerts admins on day 21 if it hasn't been acknowledged |
+| **Errors** | `validation_failed` (e.g. `email` missing when signed out, or the CAPTCHA check failed), `rate_limited` |
+| **Side effects** | Admin queue broadcast, audit `privacy_complaint.submit` (id only). Acknowledgement (`privacy_complaint.acknowledged`) and the written outcome (`privacy_complaint.outcome`) are sent by admins from the register |
+| **Idempotency** | Required |
+| **Rate limit** | ⚠️ To set, generous enough never to block a genuine complaint |
+
+---
+
 ## Checklist additions
 
 | ✓ | Item |
@@ -440,3 +593,6 @@ export const PartnerStatementRes = z.object({
 | ☐ | Store `CRON_SHARED_SECRET` and `REVALIDATE_SECRET` in Vault and in each function's environment, never in code |
 | ☐ | Confirm which admin functions are allowed through the admin host only (middleware) **and** by role inside the function |
 | ☐ | Ask a solicitor to check the account deletion wording in A4 and the Free-plan transition in A5 against consumer and subscription rules before launch |
+| ☐ | Add error codes `refund_not_eligible`, `already_refunded`, `confirmation_mismatch`, `already_closed`, `appeal_window_closed`, `age_confirmation_required` and `last_owner` to the §2 error catalogue |
+| ☐ | Add audit actions `billing.delayed_launch_refund`, `billing.refunded`, `business.close`, `appeal.submit`, `appeal.decide`, `privacy_complaint.submit` |
+| ☐ | Build the five planned Stage C functions (A5, A9, A10) with the RPCs they need in `0020_api_support.sql` |

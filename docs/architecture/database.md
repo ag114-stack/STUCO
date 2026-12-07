@@ -12,12 +12,12 @@
 | Keys | `uuid` with `gen_random_uuid()`. Short readable codes where people type them (member code, partner code) |
 | Money | Integer **minor units** (pence, rappen, paise) plus `currency char(3)` |
 | Time | `timestamptz` (UTC) everywhere. Each branch has a `timezone` that valid times and daily limits are worked out in |
-| Location | `geography(Point, 4326)` on branches, campuses and events, with a GIST index, plus a geometry GIST index on branches for the map (C4). **Student coordinates are never stored on profiles or redemptions.** Raw swipe coordinates go to a fraud table that is deleted after 24 h |
+| Location | `geography(Point, 4326)` on branches, campuses and events, with a GIST index, plus a geometry GIST index on branches for the map (C4). **Student coordinates are never stored on profiles or redemptions.** Raw swipe coordinates go to a fraud table that is purged every 5 minutes and never kept longer than 24 h (hard cap) |
 | Search | `search_tsv` and trigram indexes on unaccented, lower-cased text (C5) |
 | Soft delete | `deleted_at` on user-facing content. Hard deletion is done by retention jobs |
 | Versioning | `version int`, raised **only when content changes** (C10). Full snapshots go to `content_versions` (0009). Workflow and billing changes go to `audit_log` |
 | Audit | Append-only `audit_log`, written by triggers on sensitive tables and directly by RPCs |
-| Adjustable values | `settings` (D01–D55 plus operational keys). `client_visible` marks the ones the apps can read (C13) |
+| Adjustable values | `settings` (D01–D62 + D38a plus operational keys). `client_visible` marks the ones the apps can read (C13) |
 | Writes | Redemptions, stamps, cards, earnings, billing and cases are **written only by `SECURITY DEFINER` RPCs** called from Edge Functions. Clients have no write grants on them |
 | Permissions | RLS helpers check tables, not token claims, so removing someone takes effect immediately (ADR-006) |
 
@@ -33,6 +33,8 @@ erDiagram
   AUTH_USERS ||--o{ CONSENT_RECORDS : gives
   AUTH_USERS ||--o{ NOTIFICATIONS : receives
   AUTH_USERS ||--o{ NOTIFICATION_PREFERENCES : sets
+  AUTH_USERS ||--o{ PRIVACY_COMPLAINTS : "submits (nullable)"
+  AUTH_USERS ||--o{ APPEALS : "reviews (admin)"
 
   PROFILES ||--o{ STUDENT_DEVICES : uses
   STUDENT_DEVICES ||--o| DEVICE_SECRETS : "private"
@@ -95,6 +97,8 @@ erDiagram
   PARTNERS ||--o{ PARTNER_CAMPAIGNS : runs
   PARTNERS ||--o{ PARTNER_PAYOUTS : paid
   PARTNER_PAYOUTS ||--o{ PARTNER_EARNINGS : settles
+  PARTNERS ||--o{ APPEALS : "appeals (polymorphic, no FK)"
+  BUSINESSES ||--o{ APPEALS : "appeals (polymorphic, no FK)"
 
   BUSINESSES ||--o{ SUBSCRIPTIONS : pays
   SUBSCRIPTIONS ||--o{ INVOICES : bills
@@ -136,6 +140,81 @@ erDiagram
   PROFILES ||--o{ PUSH_TOKENS : "dormant P2"
 ```
 
+## ERD additions (Stage C: new tables and columns)
+
+Columns added in place to migrations 0001–0009 for D28–D31, D36, D38a, D39, D47, D58 and D59. Only the new columns are shown.
+
+```mermaid
+erDiagram
+  AUTH_USERS ||--o{ PRIVACY_COMPLAINTS : "submits (nullable)"
+  BUSINESSES ||--o{ APPEALS : "appeals (polymorphic)"
+  PARTNERS ||--o{ APPEALS : "appeals (polymorphic)"
+  CITIES ||--o{ SUBSCRIPTIONS : "Year 1 anchored to launch_at"
+  PROFILES }o--o| REFERRALS : "one code, ever"
+
+  PRIVACY_COMPLAINTS {
+    uuid id PK
+    uuid user_id FK "null for email or signed-out complaints"
+    citext email
+    text subject
+    text body
+    timestamptz submitted_at
+    timestamptz ack_due_at "submitted plus 30 days (D58)"
+    timestamptz acknowledged_at
+    text status "received to closed"
+    text outcome
+    timestamptz resolved_at
+    uuid handled_by FK
+  }
+  APPEALS {
+    uuid id PK
+    text appellant_type "business or partner"
+    uuid appellant_id
+    text subject_type "case, strike, auto_pause, earning, partner_suspension"
+    uuid subject_id
+    timestamptz decision_at
+    timestamptz submitted_at "within 14 days of decision_at"
+    text body
+    uuid reviewer_id FK
+    text status "submitted to upheld or overturned"
+    text written_reply
+    timestamptz decided_at
+    timestamptz reply_due_at "10 working days"
+  }
+  CITIES {
+    text student_population_source "HESA citation (D29)"
+    timestamptz student_population_locked_at
+    jsonb published_launch_history "launch date moves (D28)"
+  }
+  PROFILES {
+    boolean analytics_opt_in "default false (D59)"
+    timestamptz analytics_opt_in_at
+    timestamptz referral_recorded_at "D38a"
+  }
+  BUSINESSES {
+    boolean marketing_opt_out "BP-103"
+    timestamptz marketing_opt_out_at
+  }
+  PUNCH_CARDS {
+    timestamptz reward_grace_until "D31, 30 days"
+  }
+  PARTNERS {
+    boolean age_18_confirmed "must be true (D36)"
+    boolean priority_noncash_reward "D39"
+  }
+  REFERRALS {
+    timestamptz decoupled_at "D38a"
+  }
+  PARTNER_EARNINGS {
+    timestamptz converted_at "expired_converted (D39)"
+  }
+  SUBSCRIPTIONS {
+    timestamptz year1_start_at
+    timestamptz year1_end_at
+    timestamptz published_launch_at_purchase "D28 refund test"
+  }
+```
+
 ## How access works (summary)
 
 | Rule | Detail |
@@ -171,6 +250,8 @@ erDiagram
 | `notifications` (inbox) | — | S (mark read) | S | S | — | — | — |
 | `audit_log` | — | — | — | — | — | super/finance R, others own actions | — |
 | `content_versions` | — | — | R | R | — | R | — |
+| `appeals` | — | — | R (own business) | R (with issues permission) | — | ✅ (super, moderator, support, sales) | R (own) |
+| `privacy_complaints` | — | RPC (submit only) | — | — | — | ✅ (super, support) | — |
 | `service_role` | Bypasses RLS (Edge Functions, cron) |  |  |  |  |  |  |
 
 ## Keeping and anonymising data (D50)
@@ -179,10 +260,11 @@ erDiagram
 
 | Data | Where | How long | How it's removed | Notes |
 | ----- | ----- | ----- | ----- | ----- |
-| Raw swipe coordinates | `private.location_samples` | **24 h** | `purge_ephemeral` (every 5 min) | Fraud review only. Never stored on profiles or redemptions |
+| Raw swipe coordinates | `private.location_samples` | **≤ 24 h, hard-capped** | `purge_ephemeral` (every 5 min) | Fraud review only. Never stored on profiles or redemptions. `retention.location_hours` can only be set between 1 and 24 (CHECK on `settings`), and the job also caps it at 24 (OQ-IMP-03, OQ-IMP-04) |
+| Sign-up device hash | `private.installation_signups` | **31 days** | `purge_ephemeral` (`device.install_hash_retention_days`) | Salted installation hash for the 2-accounts-per-phone limit (D06) |
 | Distance and GPS accuracy at swipe | `redemptions` | 36 months | Cleared by anonymisation | A number, not a location |
 | Redemptions | `redemptions` | **Anonymised at 36 months** | `job_retention`: `user_id`, idempotency key, code, distance and scanner set to null | Business counts stay correct. On account deletion `user_id` becomes null straight away |
-| Punch cards and stamps | `punch_cards`, `stamps` | While the business exists | Account deletion sets `user_id` to null (C19) | No personal data once unlinked |
+| Punch cards and stamps | `punch_cards`, `stamps` | While the business exists | Account deletion sets `user_id` to null (C19) | No personal data once unlinked. Closing the business expires stamps and unclaimed rewards immediately (D31, `svc_close_business`) |
 | Closed cases, reports, messages | `cases` and children | **24 months after closing** | `job_retention`, after photos are removed | Account deletion blanks the student's comments and messages immediately |
 | Report photos | Storage `case-attachments` | With the case | `retention_storage` (cron-dispatch) | Deleted before the case row |
 | Rejected ID photos (P2) | Storage `id-photos` | **30 days** | `retention_storage` | Approved photos are kept until the account is deleted (STU-16) |
@@ -192,11 +274,14 @@ erDiagram
 | Device link tokens | `private.device_link_tokens` | 1 h | `purge_ephemeral` |  |
 | Idempotency keys / rate limits | `private.*` | 48 h / 1 day | `purge_ephemeral` |  |
 | View counting | `private.view_dedupe` | 2 h | `purge_ephemeral` | Hashed with a daily salt, so views can't be linked across days |
-| In-app inbox | `notifications` | 12 months (J4) | `job_retention` | Proposed. Not covered by D50 |
+| In-app inbox | `notifications` | **12 months** | `job_retention` | D50 (`retention.inbox_months`) |
 | Message log | `private.message_log` | 24 months | `job_retention` | Needed for frequency limits and proof of delivery |
-| Audit log | `audit_log` | 24 months (proposed) | `job_retention` with the retention flag | Append-only. Contains ids, not names |
-| Affiliate clicks | `affiliate_clicks` | Person unlinked at 36 months | `job_retention` | The click id is kept to reconcile commission |
-| Invoices, payouts, partner earnings | `invoices`, `partner_*` | **Never deleted automatically** (J5) | Manual, by policy | ⚠️ Confirm how long financial records must be kept with an accountant |
+| Admin audit log | `audit_log` | **24 months** | `job_retention` with the retention flag | D50. Append-only. Contains ids, not names |
+| Privacy complaints | `privacy_complaints` | **24 months after closure** | `job_retention` (`retention.privacy_complaints_months`) | D50, D58. Only `closed` complaints are deleted |
+| Appeals | `appeals` | While the business or partner exists | Not deleted automatically | ⚠️ D50 doesn't set a period for appeals. Recorded as an open question |
+| Referral link to the student | `referrals.user_id`, `profiles.partner_id` | Until both 5p milestones settle past the 14-day hold with no fraud flag, or **12 months** after sign-up, whichever is first | `partner_referral_decouple` (daily 04:15, D38a) | Sets `referrals.decoupled_at`. Aggregate counts, bonuses and payout records stay intact |
+| Affiliate clicks | `affiliate_clicks` | **Person unlinked at 36 months** | `job_retention` | D50. The click id is kept to reconcile commission |
+| Billing, accounting and partner payout records | `invoices`, `subscriptions`, `partner_earnings`, `partner_payouts` | **6 years** (D50) | **No automatic deletion job.** Documented retention period, removed manually by policy | Survive referral decoupling (D38a) and account deletion (person links set to null) |
 | Consent records | `consent_records` | While the account exists | Deleted with the account | ⚠️ Check whether you want to keep proof of consent after deletion. Your lawyer should decide |
 | Inactive student accounts | `profiles` | 24 months inactive, then a warning, then 30 days | `job_inactive_accounts`, then `job_account_deletion_finalise` | Logging in cancels it |
 | Deleted accounts | everywhere | Hidden immediately, cancellable for 7 days, hard-deleted after | `account_deletion_finalise` → `svc_prepare_account_deletion` → Auth admin delete | Everything gone within **30 days** (D05) |
@@ -209,7 +294,7 @@ erDiagram
 2. **Cancel window:** if the user logs in within 7 days, the Edge Function sets the account back to `active`.
 3. **Day 7:** `job_account_deletion_finalise` sends the ids to `cron-dispatch`, which for each user:
    * calls `svc_prepare_account_deletion(user)` and deletes the storage paths it returns
-   * deletes the person in **PostHog** (person delete API) and asks **Sentry** to remove anything linked to them (⚠️ check both vendors' deletion APIs)
+   * deletes the person in **PostHog** by `analytics_id` (person delete API) and asks **Sentry** to remove anything linked to them (⚠️ check both vendors' deletion APIs)
    * deletes the Auth user (`auth.admin.deleteUser`), and the foreign keys handle the rest
    * removes the address from Resend contacts or lists if any exist
 4. **By day 30:** every copy has gone, including backups that rotate out.
@@ -233,7 +318,6 @@ After restoring production from any backup:
 
 ### ⚠️ To check with a professional
 
-1. The retention periods above (especially audit logs at 24 months, inbox at 12 months, consent records) against the privacy notice and DPIA.
-2. How long invoices and partner payout records must be kept (accountant).
-3. Whether PostHog analytics run on legitimate interest or consent in the apps (decided in the DPIA).
-4. The privacy notice must say backups keep deleted data for up to 30 days.
+1. Decided in D50: audit logs 24 months, inbox 12 months, privacy complaints 24 months after closure, financial records 6 years. Still to check: how long to keep consent records after account deletion, and a retention period for appeals.
+2. PostHog analytics are **strict opt-in** (consent) on web and mobile (D59).
+3. The privacy notice must say backups keep deleted data for up to 30 days.

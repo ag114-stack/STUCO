@@ -31,10 +31,9 @@ At UK launch, STUCO uses **three** website cookie categories (we do not use adve
 
 | Category | What it does | Legal basis & consent rule | Default setting |
 | :---- | :---- | :---- | :---- |
-| **Strictly necessary** | Keeps you signed in (Supabase Auth), protects public forms from bots (Cloudflare Turnstile), prevents fraud, and remembers your cookie choices | **Exempt** under PECR Reg 6 & Schedule A1 (essential to deliver a requested service, authentication and security) | **Always on** (cannot be switched off) |
+| **Strictly Necessary** | Keeps you signed in (Supabase Auth), protects public forms from bots (Cloudflare Turnstile), prevents fraud, and remembers your cookie choices | **Exempt** under PECR Reg 6 & Schedule A1 (essential to deliver a requested service, authentication and security) | **Always on** (cannot be switched off) |
 | **Preferences** | Remembers your chosen city, campus or language across visits | **Strict Opt-In** (PECR consent + UK GDPR Art. 6(1)(a) Consent — STUCO chooses opt-in for high privacy by default) | **Off until you opt in** |
-| **Analytics** *(PostHog EU)* | Counts visits, measures page performance and helps us fix UX problems using a pseudonymous internal ID only (no name, no email, session recording off, no third-party sharing) | **Strict Opt-In** (PECR consent + UK GDPR Art. 6(1)(a) Consent) | **Off until you opt in** |
-| **Marketing / Advertising** | Cross-site tracking or behavioural advertising | **Not used at launch** | **Not shown** |
+| **Analytics** *(PostHog EU)* | Counts visits, measures page performance and helps us fix UX problems using a random analytics ID only (never your account ID; no name, no email, session recording off, no third-party sharing) | **Strict Opt-In** (PECR consent + UK GDPR Art. 6(1)(a) Consent) | **Off until you opt in** |
 
 * **Partner referral links (**stuco.app/r/{code}**):** STUCO does **not** set a persistent referral cookie. Tapping a society or ambassador link passes ?ref={code} via the page address/session straight into the web sign-up screen so the referral is saved server-side when you create your account; if you install the app directly, you can enter the code manually at sign-up.
 
@@ -44,12 +43,12 @@ At UK launch, STUCO uses **three** website cookie categories (we do not use adve
 
 | Cookie / storage key (Verify) | Set by | Category | Purpose | Lifetime (Verify) |
 | :---- | :---- | :---- | :---- | :---- |
-| sb-[project-ref]-auth-token | Supabase (1st party) | Strictly necessary | Keeps authenticated users signed in across page loads | [PLACEHOLDER: session / refresh] |
-| stuco_cookie_prefs *(cookie or localStorage)* | STUCO | Strictly necessary | Records your cookie choices, policy version and date | 12 months |
-| [Turnstile cookie / token, if any] | Cloudflare | Strictly necessary | Protects public sign-up and partner forms against bots | [PLACEHOLDER] |
+| sb-[project-ref]-auth-token | Supabase (1st party) | Strictly Necessary | Keeps authenticated users signed in across page loads | [PLACEHOLDER: session / refresh] |
+| stuco_cookie_prefs *(cookie or localStorage)* | STUCO | Strictly Necessary | Records your cookie choices, policy version and date | 12 months |
+| [Turnstile cookie / token, if any] | Cloudflare | Strictly Necessary | Protects public sign-up and partner forms against bots | [PLACEHOLDER] |
 | stuco_city / stuco_lang | STUCO | Preferences | Remembers your chosen city/campus and display language | [PLACEHOLDER: e.g. 6 months] |
 | ph_[project-key]_posthog | PostHog (EU, 1st party) | Analytics | Pseudonymous usage counts and feature flags (loaded only after opt-in; no name/email; session replay off) | [PLACEHOLDER: e.g. 12 months] |
-| [Google Maps cookies, if any] | Google | [PLACEHOLDER] | Address autocomplete and branch map display (**Business Portal only**) | [PLACEHOLDER] |
+| [Google Maps cookies, if any] | Google | [PLACEHOLDER: map to one of the three categories above, or click-to-load] | Address autocomplete and branch map display (**Business Portal only**) | [PLACEHOLDER] |
 
 ## 5. Third-party services and external links
 
@@ -61,7 +60,7 @@ At UK launch, STUCO uses **three** website cookie categories (we do not use adve
 
 ## 6. How to manage or withdraw your choices
 
-6.1 **Cookie banner:** On your first visit to our websites, you can choose **Accept all**, **Reject all**, or **Customise** to select individual optional categories. No optional cookies or analytics scripts load before you make a choice.
+6.1 **Cookie banner:** On your first visit to our websites, you can choose **Accept all**, **Reject all**, or **Customise** to select individual optional categories. Only Strictly Necessary cookies load before you make a choice; no Preferences cookies or analytics scripts load unless you opt in. The three buttons carry equal weight.
 
 6.2 **Change your mind at any time:** Every web page includes a permanent **"Cookie settings"** link in the footer. Turning a category off stops further collection immediately and clears optional STUCO/PostHog cookies on your browser.
 
@@ -77,7 +76,7 @@ Our iOS and Android apps do not use browser cookies, but PECR Regulation 6 still
 | :---- | :---- | :---- | :---- |
 | **Auth tokens, offline QR device secret & salted installation ID hash** | Keeping you signed in, generating offline 30-second QR codes, enforcing the 2-device limit for Verified Students, and enforcing the 2-accounts-per-phone / 30-day abuse limit | **Exempt** (PECR Schedule A1 — strictly necessary, security & fraud prevention) · Contract / Legitimate Interests | Active by default; device secrets stored in hardware-backed Keychain / Keystore (expo-secure-store) and deleted on sign-out or revocation; installation hash purged after 31 days |
 | **Sentry crash telemetry** | Detecting and fixing app crashes and scan errors | **Exempt / low risk** (PII, emails, tokens and GPS coordinates scrubbed before send) · Legitimate Interests (⚠️ Lawyer: confirm) | Active by default with pre-send PII scrubbing |
-| **PostHog EU (mobile SDK)** | Pseudonymous product analytics (screens viewed, UX funnels, app version, city, tier — no name, no email, no session recording) | **Strict Opt-In** (PECR consent + UK GDPR Art. 6(1)(a) Consent) | **Switched off by default for all users.** Only initialises if you opt in during sign-up or under **Settings → Privacy → App analytics** (toggle off at any time to stop immediately) |
+| **PostHog EU (mobile SDK)** | Pseudonymous product analytics (screens viewed, UX funnels, app version, city, tier — no name, no email, no session recording) | **Strict Opt-In** (PECR consent + UK GDPR Art. 6(1)(a) Consent) | **Switched off by default for all users.** Uses a random analytics ID only (never your account ID). Only initialises if you opt in during sign-up or under **Settings → Privacy → App analytics** (toggle off at any time to stop immediately) |
 | **Apple App Tracking Transparency (ATT)** | Cross-app / cross-site tracking | **Not triggered** | STUCO does not track users across third-party apps or websites (⚠️ Verify: re-confirm against Apple's ATT policy before July 2027 store submission) |
 | **Push notification tokens** | Sending push alerts | **Not collected at launch (D40)** | Zero push permission prompts or token registration until P2  |
 
@@ -85,7 +84,7 @@ Our iOS and Android apps do not use browser cookies, but PECR Regulation 6 still
 
 8.1 If you have questions about cookies or device storage, email [PLACEHOLDER: privacy@stuco.app].
 
-8.2 If you are unhappy with how we use cookies or handle your data, you have the statutory right (section 164A, Data Protection Act 2018) to submit a complaint directly via [PLACEHOLDER: stuco.app/privacy-complaint] or by emailing [PLACEHOLDER: privacy@stuco.app]. We will acknowledge your complaint within **30 days** and investigate without undue delay. You also have the right to complain to the **Information Commissioner's Office (ICO)** at ico.org.uk or on 0303 123 1113.
+8.2 If you are unhappy with how we use cookies or handle your data, you have the statutory right (section 164A, Data Protection Act 2018) to submit a complaint directly via [PLACEHOLDER: stuco.app/legal/privacy-complaint] or by emailing [PLACEHOLDER: privacy@stuco.app]. We will acknowledge your complaint within **30 days** and investigate without undue delay. You also have the right to complain to the **Information Commissioner's Office (ICO)** at ico.org.uk or on 0303 123 1113.
 
 ## 9. Changes to this policy
 
@@ -112,7 +111,7 @@ We will update this Cookie Policy if we add new tools, change categories or intr
 
 **Customise screen:**
 
-* **Essential (always on):** "Keeps you signed in, protects forms from bots, and remembers your cookie settings."
+* **Strictly Necessary (always on):** "Keeps you signed in, protects forms from bots, and remembers your cookie settings."
 * **Preferences (off):** "Remembers your chosen city and language."
 * **Analytics (off):** "Helps us see which pages work and fix bugs. Hosted in the EU; no names, emails or third-party sharing."
 * [Save my choices]

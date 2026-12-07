@@ -19,7 +19,7 @@ publishable: false
 
 1.1 **Data controller.** **STUCO Ltd** [PLACEHOLDER: company number, registered office] ("STUCO", "we", "us") is the data controller responsible for the personal data described in this notice, unless we state otherwise.
 
-1.2 **Privacy contact.** For any privacy question, rights request or data protection complaint, email [PLACEHOLDER: privacy@stuco.app] or use our online form at [PLACEHOLDER: stuco.app/privacy-complaint].
+1.2 **Privacy contact.** For any privacy question, rights request or data protection complaint, email [PLACEHOLDER: privacy@stuco.app] or use our online form at [PLACEHOLDER: stuco.app/legal/privacy-complaint].
 
 1.3 **ICO registration.** STUCO Ltd is registered with the UK Information Commissioner's Office under registration number [PLACEHOLDER: ICO registration number].
 ⚠️ Verify: Register STUCO Ltd with the ICO before processing live personal data (Tier 1 micro-organisation fee is £52/year, or £47/year by Direct Debit). ⚠️ Lawyer: confirm that no statutory Data Protection Officer (DPO) is required at launch.
@@ -50,17 +50,17 @@ This notice applies to:
 | **Punch cards and stamps:** card progress, stamp ledger, branch, staff device, reward claim | Operate digital loyalty cards and handle the 12-month freeze / 30-day completed-reward grace rules | **Contract** (Art. 6(1)(b)) | While account exists; unlinked from your account on deletion |
 | **Favourites, follows, mutes, optional hometown & interests** | Personalise your app and (in later phases) show holiday deals back home | **Contract** (Art. 6(1)(b)) *(optional hometown/interests: **Consent** or **Contract** —* ⚠️ Lawyer: *confirm)* | While you keep them (editable or removable at any time in Settings) |
 | **Reports and cases:** reason, comment, optional photo, offer, branch, last redemption attempt, app version *(never GPS coordinates)* | Investigate refused offers ("Store wouldn't accept this") and enforce merchant quality standards | **Contract** (Art. 6(1)(b)); **Legitimate interests** (Art. 6(1)(f) — dispute resolution; see LIA-06) | Closed cases kept for **24 months**. If you delete your account, your comments, photos and messages are stripped immediately |
-| **Referral code used at sign-up:** short-term link between your account and referring Partner | Credit and pay the society, ambassador or individual who referred you, and detect referral fraud (Partners never see who you are) | **Legitimate interests** (Art. 6(1)(f) — referral attribution & fraud checks; see LIA-07) | Automatically **unlinked** once both 5p milestones settle past the 14-day hold (and any fraud review), or after **12 months** max from sign-up — whichever comes first |
+| **Referral code used at sign-up:** short-term link between your account and referring Partner | Credit and pay the society, ambassador or individual who referred you, and detect referral fraud (Partners never see who you are) | **Legitimate interests** (Art. 6(1)(f) — referral attribution & fraud checks; see LIA-07) | Automatically **unlinked** once both 5p milestones settle past the 14-day hold (and any fraud review), or after **12 months** max from sign-up — whichever comes first. Only one referral code can ever be recorded per account. Aggregate counts and the Partner's payout records are kept without your identity |
 | **Essential messages:** login/verification codes, report updates, device alerts, in-app inbox | Deliver core service communications | **Contract** (Art. 6(1)(b)) | In-app inbox: **12 months**; delivery logs: **24 months** |
 | **Terms & consent records:** document version accepted, timestamp, cookie/analytics/marketing choices | Demonstrate compliance and contract acceptance | **Legal obligation** (Art. 6(1)(c)); **Legitimate interests** (Art. 6(1)(f) — accountability; see LIA-11) | While account exists *(plus statutory proof period post-deletion —* ⚠️ Lawyer: *confirm 6 years vs deletion)* |
-| **Optional product analytics (PostHog EU):** internal user ID, screens viewed, funnel steps, app version, city, tier *(no name or email; session replay off)* | Identify broken UX and improve STUCO | **Consent** (Art. 6(1)(a) — **strictly opt-in**, off by default across web and app) | Until you withdraw consent in Settings/Cookie settings, or [PLACEHOLDER: e.g. 12 months] |
+| **Optional product analytics (PostHog EU):** random analytics ID (never your account ID), screens viewed, funnel steps, app version, city, tier *(no name or email; session replay off)* | Identify broken UX and improve STUCO | **Consent** (Art. 6(1)(a) — **strictly opt-in**, off by default across web and app; analytics only start after you opt in) | Until you withdraw consent in Settings/Cookie settings, or [PLACEHOLDER: e.g. 12 months] |
 | **Crash and error telemetry (Sentry):** technical stack traces, OS/app version *(personal details, tokens, emails and GPS scrubbed before send)* | Find and fix app crashes and bugs quickly | **Legitimate interests** (Art. 6(1)(f) — service reliability; see LIA-08) | [PLACEHOLDER: Sentry retention setting, e.g. 90 days] |
 | **Affiliate clicks:** random click ID (stc_...), offer, city, platform *(no personal data shared with brands)* | Measure affiliate commissions on Brands & Online offers | **Legitimate interests** (Art. 6(1)(f) — funding free student app; see LIA-09) | Unlinked from your account at **36 months** (or on account deletion) |
 | **Support enquiries & business suggestions** | Help you with issues and plan expansion | **Contract** (Art. 6(1)(b)); **Legitimate interests** (Art. 6(1)(f); see LIA-12) | [PLACEHOLDER: e.g. 24 months after closure] |
-| **Waitlist & optional marketing preferences** *(marketing off at launch)* | Notify you once when your city launches, or send future opted-in marketing | **Consent** (Art. 6(1)(a) + PECR opt-in) | Until launch email sent / consent withdrawn |
-| **Data protection complaints** | Handle and log complaints under s. 164A DPA 2018 | **Legal obligation** (Art. 6(1)(c)) | [PLACEHOLDER: e.g. 24 months or 6 years — Lawyer to confirm]  |
+| **Waitlist & optional marketing preferences** *(marketing off at launch)* | Notify you once when your city launches, or send future opted-in marketing | **Consent** (Art. 6(1)(a) + PECR opt-in — an unticked box you must actively tick; your consent is logged) | Until launch email sent / consent withdrawn |
+| **Data protection complaints** | Handle and log complaints under s. 164A DPA 2018 | **Legal obligation** (Art. 6(1)(c)) | **24 months** after the complaint is closed ⚠️ Lawyer: confirm |
 
-* **Apple "Hide my email" and personal backup emails:** If you sign in with Apple's "Hide my email", your private relay address works for login and your university email is collected separately when you verify. If you instead sign up using your university email as your login email, we ask for a personal backup email because university mailboxes usually close after graduation.
+* **Apple "Hide my email" and personal backup emails:** If you sign in with Apple's "Hide my email", your private relay address works for login and essential messages, and your university email is collected separately when you verify (it is never used for marketing). If you instead sign up using your university email as your login email, we ask for a personal backup email because university mailboxes usually close after graduation.
 * **No student ID photos at UK launch:** We verify UK students strictly by university email at launch. If we introduce ID photo verification in a later phase (P2 UK / India), we will update this notice and complete a new DPIA first.
 
 ### 3.2 Guests and website visitors
@@ -114,7 +114,7 @@ We run automated checks to protect platform integrity — including geofence dis
 
 ### 4.4 Analytics in the apps (strictly opt-in)
 
-Product analytics (PostHog, hosted in the EU) are **switched off by default** for every user. We only collect app usage analytics if you actively opt in during sign-up or in Settings. If you opt in, events use an internal ID only (never your name or email), session recording is disabled, and data is never shared for third-party advertising. You can withdraw consent at any time in **Settings → Privacy → App analytics**, and collection stops immediately.
+Product analytics (PostHog, hosted in the EU) are **switched off by default** for every user. We only collect app usage analytics if you actively opt in during sign-up or in Settings. PostHog only starts after you give explicit consent. If you opt in, events are linked to a random analytics ID only (never your STUCO account ID, name or email), session recording is disabled, and data is never shared for third-party advertising. You can withdraw consent at any time in **Settings → Privacy → App analytics**, and collection stops immediately.
 
 ### 4.5 Children and young people (aged 16–17)
 
@@ -144,7 +144,7 @@ We share personal data only with trusted service providers (processors) acting o
 | **Stripe** | Processor / Independent controller *(payments & fraud)* | Business billing details, VAT numbers, invoices *(never student data)* | [PLACEHOLDER: Verify UK/EU/US] |
 | **Resend** | Processor | Email addresses and transactional email content (codes, receipts, alerts) | [PLACEHOLDER: Verify EU/US] |
 | **Cloudinary** | Processor | Business logos, banners and offer photos *(no student personal data or case photos)* | [PLACEHOLDER: Verify] |
-| **PostHog (EU)** | Processor | Pseudonymous internal ID and analytics events *(opted-in users only)* | **EU** |
+| **PostHog (EU)** | Processor | Random analytics ID and analytics events *(opted-in users only; never your account ID)* | **EU** |
 | **Sentry** | Processor | Scrubbed technical crash and error reports *(no PII, tokens or GPS)* | [PLACEHOLDER: Verify EU/US] |
 | **Vercel** | Processor | Website hosting, request logs and IP addresses | [PLACEHOLDER: Verify UK/EU/US] |
 | **Expo (EAS)** | Processor | App build delivery and OTA update version metadata | [PLACEHOLDER: Verify] |
@@ -177,8 +177,8 @@ Our primary database is hosted in **London (UK)** and our optional analytics are
 | **Inactive accounts** | Warning sent after **24 months** of inactivity; deleted **30 days** later unless you log in |
 | **Deleted accounts** | Hidden immediately; **7-day** window to cancel by logging back in; personal data deleted within **30 days** *(one-way hash kept in deletion ledger so backup restores never resurrect deleted accounts)* |
 | **Encrypted database backups** | Up to **30 days** |
-| **Billing invoices, VAT records & Partner payout records** | **6 years** from the end of the relevant financial year (UK tax & accounting law) |
-| **Privacy complaint records** *(s. 164A DPA 2018)* | [PLACEHOLDER: e.g. 24 months or 6 years — Lawyer to confirm]  |
+| **Billing invoices, VAT records & Partner payout records** | **6 years** from the end of the relevant financial year (UK tax & accounting law); these records never identify which student a Partner referred (D38a) |
+| **Privacy complaint records** *(s. 164A DPA 2018)* | **24 months** after the complaint is closed ⚠️ Lawyer: confirm |
 
 ## 8. Your data protection rights and how to complain
 
@@ -188,8 +188,7 @@ Under UK data protection law, you have the right to:
 
 * **Access** a copy of the personal data we hold about you (Subject Access Request — you can also request an export via support or in-app once self-service export launches). Under Article 12A UK GDPR, we carry out reasonable and proportionate searches and reply within **1 month** (we may pause the clock if we need to verify your identity or clarify a broad request, or extend by up to 2 months for complex requests);
 * **Rectify** inaccurate or incomplete personal data (many fields can be edited directly in Settings);
-* **Erase** your personal data (**Settings → Delete account**, with a 7-day cancel window and removal within 30 days; if you are the sole owner of an active STUCO business on the same login, you must transfer ownership or close the business first)
-* ;
+* **Erase** your personal data (**Settings → Delete account**, with a 7-day cancel window and removal within 30 days; if you are the sole owner of an active STUCO business on the same login, you must transfer ownership or close the business first);
 * **Restrict** processing in certain circumstances;
 * **Object** to processing based on Legitimate Interests (section 3 & Document 6A);
 * **Data portability** for data you provided to us under contract or consent in a machine-readable format;
@@ -202,7 +201,7 @@ To exercise any right, email [PLACEHOLDER: privacy@stuco.app].
 
 If you are unhappy with how STUCO handles your personal data, you have the statutory right to complain to us directly:
 
-1. Submit a complaint using our accessible online form at [PLACEHOLDER: stuco.app/privacy-complaint] or by emailing [PLACEHOLDER: privacy@stuco.app];
+1. Submit a complaint using our accessible online form at [PLACEHOLDER: stuco.app/legal/privacy-complaint] or by emailing [PLACEHOLDER: privacy@stuco.app];
 2. We will **acknowledge receipt of your complaint within 30 days**;
 3. We will investigate your complaint without undue delay, keep you informed of progress, and write to you with the outcome and reasons.
 

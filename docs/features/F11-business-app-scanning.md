@@ -20,6 +20,7 @@
 
 * **Offer QR (method B):** the screen shows the offer and the student's first name, tier and university. Staff tap **Confirm**, then see ✅.
 * **ID QR:** shows the student's first name, tier and university (no photo, D04). It lists everything that student can use at this branch right now: offers and punch cards. Anything they can't use is greyed out with the reason. Staff tap **Redeem**, **+1/+2/+3 stamps** or **Redeem reward**, then see ✅.
+* **Rewards after Loyalty is switched off:** a card that was already "Reward ready" can still be redeemed until its 30-day honour date (BA-13, D31). No stamps can be added. Rewards can't be redeemed at a closed business (F07).
 * If the camera fails, a box for the backup code appears after 4 s.
 * Undo is available within the owner's undo window.
 

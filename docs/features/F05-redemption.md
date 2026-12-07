@@ -33,6 +33,8 @@ Both are signed, so they can't be faked or reused. Both work offline. The screen
 ## Rules
 
 * **Method A:** only works within the branch's radius (D12). If the phone can't confirm its location, the screen shows **amber "Location not confirmed"**. That redemption is flagged, and staff decide whether to accept it (D13). Businesses can switch this off.
+* **How the server decides the location result:** **confirmed** if the phone's accuracy is 50 m or better, the location isn't mocked, and the distance is within the radius plus the accuracy (allowance capped at 20 m). Otherwise **not confirmed** (amber) if the distance is within the radius plus the accuracy (allowance capped at 200 m; unknown accuracy counts as 200 m). Otherwise **too far**. Example: 15 m radius, 36 m away at 25 m accuracy → not confirmed (beyond 35 m, but within 40 m).
+* **Online offers:** the affiliate disclosure sits directly above **Go to site** / **Get code** (D61, F16).
 * **Method C:** the code is only shown to students who are allowed the offer (verified students for Students-only offers). The business can choose to show the code **only at the branch**. **Each time the code is shown, it counts as a redemption** for quantity limits and "how often" limits, because STUCO can't see whether the till actually used it.
 * **If a business picks method C for a Students-only offer**, it sees a warning: *"Codes can be shared. We recommend Swipe."*
 * **Proving student status:** businesses with their own student discount can just look at the live ID screen or scan the ID QR. No STUCO offer is needed.

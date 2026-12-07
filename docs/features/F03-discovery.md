@@ -35,7 +35,8 @@ Empty rows are hidden. New users see "First visits" higher up.
 
 * Radius options: 1, 5, 10 or 25 km (5 km default).
 * Results load 30 at a time.
-* 18+ offers are hidden from under-18s.
+* 18+ offers are hidden from under-18s: they're date-of-birth gated on the server (D60).
+* Every card that shows a limited count or countdown ("Going fast", "Starting soon", map list) carries **"Live count — not reserved; first N to redeem in store"** next to it, and the Brands & Online row carries the affiliate disclosure in its header (D61, F04, F06, F16).
 * Students-only offers are hidden from people who said "not a student", unless they turn the toggle on.
 * Location is only used during the session. It's never saved to the profile.
 

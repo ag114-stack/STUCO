@@ -4,6 +4,8 @@
 
 **PRQ:** STU-20, 35–37 · ADM-29, 33, 34
 
-* **Waitlist** (rule in D51). Everyone on the list is notified when the city launches.
+* **Waitlist** (rule in D51). Joining the waitlist and getting a launch-alert email are separate: the launch alert needs an **explicit, unticked opt-in box**. Leaving it unticked still saves the waitlist entry, but that person is never emailed. Each opt-in is logged as consent under PECR and UK GDPR Art. 6(1)(a): every opt-in or withdrawal, for email-only guests and signed-in users alike, is a `consent_records` row with document `waitlist` and the `waitlist_id` of the entry, written after the entry is saved. Only people who ticked it are emailed when the city launches, and they can withdraw at any time.
 * **Suggest a business:** goes into the admin leads list. Leads move through New → Contacted → Interested → Signed → Live, each with an owner and notes.
 * **Hometown offers (P2):** a "Deals back home" row during holiday periods (D52).
+
+**Track:** waitlist_joined (launch_alert_opt_in), business_suggested

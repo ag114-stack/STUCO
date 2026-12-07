@@ -65,17 +65,20 @@ flowchart TD
   M1 -- No --> N[Step 5: First offer via Quick Create<br/>first-visit suggested · save as draft]
   N --> O{Step 6: Plan}
   O -- Free --> P
-  O -- Founding Partner --> O1[stripe-checkout → Stripe]
+  O -- Founding Partner --> O1["stripe-checkout → Stripe one-off Year 1 payment (Flow 23)"]
   O1 --> O2{Paid?}
   O2 -- Yes --> O3[Webhook: plan = founding_partner]
   O2 -- Cancelled / places sold out --> O4[Stays on Free. Can retry from Billing]
   O3 --> P
   O4 --> P
-  P[Step 7: Accept business terms → business-submit]
+  P["Step 7: Accept business terms, confirm licences and insurance are in place (no upload) → business-submit"]
   P --> Q{Checks pass?<br/>email, terms, logo, branch}
   Q -- Missing items --> Q1[Show what's missing] --> P
   Q -- OK --> R([Submitted: under review within 24 h<br/>Go-live checklist shown])
-  I2 -. after submit .-> S[⏩ Prompt: invite the owner<br/>reminder after 60 days]
+  I2 -. after submit .-> S["⏩ Prompt: invite the owner<br/>reminder at 60 days"]
+  S --> S1{"Owner confirmed?"}
+  S1 -- Yes --> S2(["Owner takes over the account"])
+  S1 -- "No, after admin review" --> S3["Admin may restrict features or suspend the account (D62)"]
 ```
 
 **Edge cases**
@@ -87,9 +90,11 @@ flowchart TD
 | Places quota or outage | `places_unavailable` → manual entry form, admin checks the address |
 | Founding Partner places sell out during checkout | Reservation held for 30 min. After that `fp_sold_out` → offered Free |
 | Sign-up from a phone | Wizard is mobile-friendly. Logo crop works with touch |
-| ⏩ Acting owner never invites the owner | Account keeps working. Admin list ADM-72, reminder after 60 days |
+| ⏩ Acting owner never invites the owner | Account keeps working at first. Owner-invite reminder at 60 days, and the account appears on admin list ADM-72. If ownership is still unconfirmed, an admin may restrict features or suspend the account after review (D62) |
+| Licences and insurance | The owner confirms in the business terms that the licences and insurance their offers need are in place. No documents are uploaded |
+| Business doesn't want to appear in STUCO promotion | Settings → Marketing opt-out (BP-103). It applies to future campaigns and STUCO promotional kits only; printed materials already out aren't recalled |
 
-**Bath Lite workaround:** acting owner and join brand are LATER. At launch the founder creates these businesses with a claim invite (Flow 14).
+**Bath Lite workaround:** acting owner and join brand are LATER. At launch the founder creates these businesses with a claim invite (Flow 14). The 60-day owner-invite reminder and the D62 restrict-or-suspend review belong to the LATER acting-owner path.
 
 **Track:** `biz_signup_started`, `biz_step_completed {step}`, `biz_duplicate_found`, `biz_brand_match`, `biz_submitted`, `fp_checkout_started`, `fp_checkout_completed`
 
@@ -121,10 +126,10 @@ flowchart TD
   G2 --> H
   H --> I[Review profile, branch, offers<br/>edit anything]
   I --> J[Choose check method A/B/C]
-  J --> K[Accept business terms]
+  J --> K["Accept business terms, confirm licences and insurance (no upload)"]
   K --> L{Plan}
   L -- Free --> M
-  L -- Founding Partner --> L1[stripe-checkout] --> M
+  L -- Founding Partner --> L1["stripe-checkout: one-off Year 1 payment (Flow 23)"] --> M
   M{Was business pre-approved?}
   M -- Yes --> N([Live now. Next: link staff devices])
   M -- No --> O([Submitted for review])
@@ -375,6 +380,7 @@ flowchart TD
 | ----- | ----- |
 | Manager's token still says "business_user" after removal | RLS reads tables, so every call fails straight away. App shows "You no longer have access" |
 | Owner tries to remove themselves as last owner | `last_owner` error |
+| Owner closes the business account | Live and scheduled offers end, staff devices are revoked, all stamps and unclaimed rewards expire immediately (D31) and the 30% lifetime discount ends permanently (D30). Only an owner (or an admin) can do this |
 | Manager has one branch | No branch switcher shown |
 | Single-location business | The word "branch" never appears. Managers are possible but rarely needed |
 
@@ -384,7 +390,7 @@ flowchart TD
 
 ## Flow 20: Issues inbox reply
 
-**Description:** a student report becomes a case. The business replies within 48 h and can mark it fixed. STUCO decides the outcome.
+**Description:** a student report becomes a case. The business replies within 48 h and can mark it fixed. STUCO decides the outcome, and the business can appeal an upheld outcome, strike or automatic pause within 14 days (D47, BP-104).
 
 **Entry points:** inbox message or email "New report about your offer" · portal → Issues · ⏩ Business app → Issues
 
@@ -413,6 +419,15 @@ flowchart TD
   K -- No --> K2[Not upheld]
   K1 --> L([Outcome sent to student and business])
   K2 --> L
+  K1 --> AP{"Business appeals within 14 days?<br/>upheld case, strike or auto-pause"}
+  AP -- "No, or window passed" --> AP0(["Decision stands. Strike expires after 90 days"])
+  AP -- Yes --> AP1["Appeal sent from portal or app<br/>written reasons, appeal window checked on the server"]
+  AP1 --> AP2["Human review by a different admin where possible (ADM-74)"]
+  AP2 --> AP3{"Appeal outcome"}
+  AP3 -- Overturned --> AP4["Strike or pause reversed, standing recalculated"]
+  AP3 -- "Not overturned" --> AP5["Decision stands"]
+  AP4 --> AP6(["Reasoned written reply within 10 working days"])
+  AP5 --> AP6
 ```
 
 **Edge cases**
@@ -422,9 +437,11 @@ flowchart TD
 | Business replies after the case is closed | `case_closed` |
 | Empty reply | `body_required` |
 | Three upheld reports in 30 days on one offer | Offer auto-paused (`paused_by = system`), standing "At risk" (strikes automation is LATER; the founder applies it manually at launch) |
+| Two automatic pauses in 90 days | Account review by STUCO (D47). Strikes expire after 90 days |
+| Appeal sent after 14 days | Refused by the server. The 14-day window runs from the decision date and is enforced in the database, not the app |
 | Report includes a photo | Visible to admins only unless shared in a message |
 | Manager without the Issues switch | Doesn't see the case or get the notification |
 
-**Bath Lite workaround:** deadline reminders (BP-45) are LATER. The founder chases unanswered cases by WhatsApp.
+**Bath Lite workaround:** deadline reminders (BP-45) are LATER. The founder chases unanswered cases by WhatsApp. Appeals (BP-104, ADM-74) are IN for launch. While the founder is the only admin a different reviewer isn't possible, so the written reply says who reviewed the appeal and why the decision was made.
 
 **Track:** `case_viewed_by_business`, `case_business_replied {hours_to_reply}`, `case_marked_fixed`, `case_escalated`

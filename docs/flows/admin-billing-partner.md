@@ -24,7 +24,7 @@ flowchart TD
   A["Admin opens review queue (oldest first)"] --> B{"Two-step login done?"}
   B -- No --> B1["Error mfa_required → admin MFA screen"]
   B -- Yes --> C["Open item: offer / punch card / business / branch / pending live edit"]
-  C --> D["Check: content, image, terms, audience, check method, automatic flags"]
+  C --> D["Check: content, image, terms, audience, 18+ or alcohol flag, check method, automatic flags"]
   D --> E{"Decision"}
 
   E -- "All fine" --> F["Approve"]
@@ -71,9 +71,11 @@ flowchart TD
 * **Rejecting without a reason, or requesting changes without a note:** blocked with `reason_required` or `note_required`.
 * **The admin pauses an offer:** the business can't resume it themselves (`paused_by_stuco`) and is pointed to their Issues inbox.
 * **A manager's content while owner approval is on (P1b):** it only reaches the queue after the owner has approved it.
+* **Alcohol and other 18+ offers:** must be marked 18+ so they're date-of-birth gated in the app, and are never used in untargeted posters, campus flyers, partner templates or organic social posts where more than 25% of the audience may be under 18 (D60).
+* **Business that opted out of STUCO marketing (BP-103):** its offers can still be approved as normal, but they're left out of future STUCO promotional kits.
 * **Restoring an old version:** this creates a new version and never rewrites history. ⏩ The restore button comes later. Until then, the admin copies the old values back in using the edit tool.
 
-**Links:** F12 · ADM-01–05, 07–09 · BP-38–40, 43 · API §11.1–11.2
+**Links:** F12 · ADM-01–05, 07–09 · BP-38–40, 43, 103 · D60 · API §11.1–11.2
 
 ---
 
@@ -134,9 +136,11 @@ flowchart TD
 
 ## Flow 23: Founding Partner checkout (detailed)
 
-**What it's for:** selling the 50 Founding Partner places per city before launch, without ever overselling. 🟢 At launch this uses a Stripe Payment Link plus a webhook. The 30-minute place reservation and the conversion schedule for year 2 are added when the full checkout is built.
+**What it's for:** selling the 50 Founding Partner places per city before launch, without ever overselling. 🟢 At launch this uses a Stripe Payment Link plus a webhook. The 30-minute place reservation is added when the full checkout is built.
 **Who:** the owner, or the acting owner (decision B4: the invoice goes to the business).
 **Starts from:** the city launch page (`/bath`), step 7 of the sign-up wizard, or the portal's billing page.
+
+**How Year 1 is paid (D28):** Year 1 is a **one-off Stripe payment** (`mode: 'payment'`, with `setup_future_usage: 'off_session'` so the card is saved for later). It isn't a subscription. Year 1 runs **12 months from the city's published launch date** (`cities.launch_at`); set-up before launch is free. At payment STUCO also creates a **Stripe Subscription Schedule** that starts at `cities.launch_at + 12 months` (Pro + extra locations + Loyalty, with the 30% forever coupon, D30). If the launch date moves, the schedule start moves with it.
 
 ```mermaid
 flowchart TD
@@ -149,8 +153,8 @@ flowchart TD
   D -- Yes --> E["Lock city row, count places left (paid + active reservations)"]
   E --> F{"Places left > 0?"}
   F -- No --> F1["fp_sold_out: 'All places taken – start on Free'"]
-  F -- Yes --> G["Create 30-min reservation, show price: £99 + £49 × extra locations (+VAT)"]
-  G --> H["Stripe Checkout (card saved, VAT number optional, session expires with reservation)"]
+  F -- Yes --> G["Create 30-min reservation, show price: £99 + £49 × extra locations (+VAT), published launch date, Year 1 = 12 months from launch, Student Guarantee terms"]
+  G --> H["Stripe Checkout: one-off payment, card saved for later (off_session), VAT number optional, session expires with reservation"]
   H --> I{"Outcome"}
   I -- "Pays" --> J["Redirect to success page: 'Activating…' (polls plan)"]
   I -- "Cancels / closes" --> K["Back to billing page, reservation lapses after 30 min"]
@@ -158,35 +162,58 @@ flowchart TD
   L --> I
 
   J --> M["Webhook checkout.session.completed (signature checked, event stored once)"]
-  M --> N["Reservation consumed · plan = Founding Partner · Loyalty on · 30% lifetime discount recorded"]
-  N --> O["Create year-2 schedule: Pro + extra locations + Loyalty with 30% coupon"]
+  M --> N["Reservation consumed · plan = Founding Partner · Loyalty on · 30% lifetime discount recorded · launch date published at payment stored · Year 1 = launch_at to launch_at + 12 months"]
+  N --> O["Create Subscription Schedule starting launch_at + 12 months: Pro + extra locations + Loyalty with 30% forever coupon"]
   O --> P["Badge on profile · punch cards unlocked · inbox + email 'Welcome, Founding Partner'"]
-  P --> Q["Webhook invoice.paid → invoice with VAT saved, PDF available"]
+  P --> Q["Invoice with VAT saved, PDF available"]
   Q --> R["City counter 'X of 50 left' updates"]
+```
+
+### 23b: Launch date changes, delayed-launch refund and Student Guarantee
+
+```mermaid
+flowchart TD
+  A["Founding Partner paid before launch"] --> B{"Admin moves the city launch date?"}
+  B -- No --> E
+  B -- Yes --> C["Year 1 and the Guarantee Date shift with it · schedule start updated to new launch_at + 12 months · Founding Partners told by inbox + email"]
+  C --> D{"New date more than 60 days past the date published at payment?"}
+  D -- No --> E["City launches · Year 1 starts"]
+  D -- Yes --> D1["Owner may request a full refund in the portal (BP-105)"]
+  D1 --> D2["Admin refund tool checks the 60-day rule on the server (ADM-75)"]
+  D2 -- Eligible --> D3["Full refund through Stripe · schedule cancelled · plan back to Free"]
+  D2 -- "Not eligible" --> D4["Refund refused with the reason"]
+  E --> F["Guarantee Date: 6 months after launch"]
+  F --> G{"Student target met? (based on the HESA figure locked on the launch page)"}
+  G -- Yes --> G1(["No change"])
+  G -- No --> H{"Active, paid-up and in Good Standing on the Guarantee Date?"}
+  H -- Yes --> H1(["6 extra months free: schedule start pushed back 6 months, applied automatically"])
+  H -- No --> H2(["Not eligible. Never a cash refund"])
 ```
 
 **How it ends:**
 
-* **Success:** Founding Partner is active within seconds, with the badge, punch cards and invoice in place.
+* **Success:** Founding Partner is active within seconds, with the badge, punch cards, invoice and the year-2 schedule in place.
 * **Failure:** the place is never lost on the business's side. They either haven't paid, or the reservation runs out and the place goes back into the pool.
 
 **Edge cases:**
 
 * **Two businesses competing for the last place:** the city row is locked, so only one gets the reservation. The other sees `fp_sold_out`.
 * **The webhook arrives after the redirect:** the success page shows "Activating…" and checks for up to 30 s, then says "Payment received – we'll email you when it's active." The webhook is always the source of truth.
-* **The webhook fails:** Stripe retries it. Nightly reconciliation flags any mismatch.
-* **A location is added after purchase:** £49 is charged pro rata straight away (decision B2).
-* **The acting owner pays and the real owner takes over later:** the subscription stays with the business.
-* **Student Guarantee missed:** year 1 is extended by 6 months (decision B3). Never a refund.
-* ⏩ **Bath Lite note:** there's no reservation with a Payment Link, so the founder watches the place count by hand near 50. A script creates the year-2 schedules before September 2028.
+* **The webhook fails:** Stripe retries it. Nightly reconciliation flags any mismatch, including a paid Founding Partner with no schedule.
+* **A location is added after purchase:** invoiced straight away, pro rata (£49 pro rata in Year 1; `proration_behavior: 'always_invoice'` on Pro) (D31, BP-106).
+* **A location is removed:** no cash refund. The price drops at the next renewal and the slot can be reassigned to another location until then (D31, BP-106).
+* **The acting owner pays and the real owner takes over later:** the payment and schedule stay with the business.
+* **Launch delayed by more than 60 days** past the date published at payment: the business is entitled to a full pre-launch refund (D28). It asks in the portal (BP-105), and the admin refund tool (ADM-75) checks eligibility on the server, refunds through Stripe and cancels the schedule. Smaller delays only shift Year 1 and the Guarantee Date.
+* **Student Guarantee missed** (D29): the student target uses the latest published HESA population, fixed and locked on the city launch page before Founding Partner sales open. It applies automatically, and only to active, paid-up Founding Partners in Good Standing on the Guarantee Date, by pushing the schedule start back 6 months. It's the sole remedy: never a cash refund.
+* ⏩ **Bath Lite note:** there's no reservation with a Payment Link, so the founder watches the place count by hand near 50. If the Payment Link webhook doesn't create the schedules at launch, a script creates them well before `launch_at + 12 months` (September 2028).
 
-**Links:** F13 · BP-56, 57, 60, 66, 69 · ADM-45 · D28, D29 · API §10.1–10.2
+**Links:** F13 · BP-56, 57, 60, 66, 69, 105, 106 · ADM-45, 75 · D28, D29, D30, D31 · API §10.1–10.2
 
 ---
 
 ## Flow 24: Renewal and Loyalty toggle
 
-**What it's for:** moving Founding Partners to Pro after year 1 (plus Loyalty if they use punch cards), and letting owners switch punch cards on or off at any time. ⏩ LATER (BP-100, BP-101). This must be live **before the first renewals in September 2028**.
+**What it's for:** moving Founding Partners to Pro after year 1 (plus Loyalty if they use punch cards), and letting owners switch punch cards on or off at any time. ⏩ LATER (BP-100, BP-101). This must be live **before the first renewals in September 2028**. Year 2 is the Subscription Schedule created at checkout (Flow 23), which starts at `cities.launch_at + 12 months`.
 **Who:** the owner, Stripe, and cron jobs.
 
 ### 24a: Renewal
@@ -196,7 +223,7 @@ flowchart TD
   A["Founding Partner year 1 running"] --> B["30 days before: inbox + email with new price (e.g. Pro + Loyalty £139.30 after 30% off)"]
   B --> C["7 days before: second reminder"]
   B & C --> D{"Owner action?"}
-  D -- "Choose Free" --> E["billing-choose-free: cancel at period end, keeps everything until then"]
+  D -- "Choose Free" --> E["billing-choose-free: year-2 schedule cancelled, keeps everything until Year 1 ends"]
   E --> E1{"Changes mind before end?"}
   E1 -- Yes --> E2["billing-resume: year-2 schedule restored"] --> F
   E1 -- No --> X["Period ends → Free plan"]
@@ -204,12 +231,13 @@ flowchart TD
   F --> G["Renewal day: Stripe invoices year 2"]
   G --> H{"Payment"}
   H -- Paid --> I["invoice.paid → plan = Pro (Loyalty from invoice items), reminders reset"]
-  H -- Failed --> J["Past due · emails day 0, 3, 7, 14 · Stripe retries ~14 days"]
+  H -- Failed --> J["Past due · emails day 0, 3, 7, 14 · Stripe retries ~14 days · still counts as continuously paid, discount kept"]
   J --> K{"Paid during retries?"}
   K -- Yes --> I
   K -- No --> L["subscription deleted → Free"]
-  X & L --> M["Content over Free limit paused (never deleted), owner chooses which offer stays live"]
-  M --> N["Punch cards frozen, stamps kept 12 months"]
+  X & L --> X1["30% lifetime discount ends permanently (discount set to 0)"]
+  X1 --> M["Content over Free limit paused (never deleted), owner chooses which offer stays live"]
+  M --> N["Punch cards frozen, stamps kept 12 months · 'Reward ready' cards still redeemable for 30 days"]
 ```
 
 ### 24b: Loyalty toggle (owner, Settings → Punch cards)
@@ -220,15 +248,20 @@ flowchart TD
   B -- Free --> B1["plan_limit: 'Punch cards come with Founding Partner or Loyalty'"]
   B -- "Founding Partner (year 1)" --> C{"On or off?"}
   C -- On --> C1["Cards restored now · year-2 price includes Loyalty"]
-  C -- Off --> C2["Cards frozen now · year-2 price drops (no Loyalty)"]
+  C -- Off --> C2["Cards frozen now · 'Reward ready' cards redeemable for 30 days · year-2 price drops (no Loyalty), no refund"]
   B -- Pro --> D{"On or off?"}
-  D -- On --> D1["Cards active now · £70 added from next renewal"]
-  D -- Off --> D2["Cards frozen now · Loyalty removed at renewal, no refund"]
+  D -- On --> D1["Cards active now · Loyalty invoiced now, pro rata (always_invoice), 30% off if a former Founding Partner"]
+  D -- Off --> D2["Cards frozen now · 'Reward ready' cards redeemable for 30 days · Loyalty removed at renewal, no refund (proration none)"]
   C1 & C2 & D1 & D2 --> E["Show price change + date it applies · audit log"]
   E --> F["Students: frozen cards greyed out 'Paused by {business} – stamps kept 12 months'"]
+  E --> F2["Cards that were 'Reward ready': reward_grace_until = now + 30 days, staff can still redeem, no new stamps"]
+  F2 --> F3{"Redeemed within 30 days?"}
+  F3 -- Yes --> F4["Reward given, card completed"]
+  F3 -- No --> F
   F --> G{"Switched back on within 12 months?"}
-  G -- Yes --> G1["Cards restored to previous state"]
+  G -- Yes --> G1["Cards restored to previous state, grace cleared"]
   G -- No --> G2["Frozen cards expire"]
+  Z["Owner closes the business account"] --> Z1["All stamps and unclaimed rewards expire immediately, including cards in their 30-day grace · offers ended · staff devices revoked · discount ends"]
 ```
 
 **Edge cases:**
@@ -236,62 +269,84 @@ flowchart TD
 * **Toggling on and off repeatedly:** each action is idempotent. The card state follows the latest switch, and Stripe only reads the state at the 8-day sync.
 * **Stripe is down when toggling:** cards change straight away. The Stripe update is retried by the nightly sync.
 * **Free plan with several locations after downgrading:** extra branches stay listed, but their offers are paused. Only 1 live offer is allowed.
+* **Location added mid-term on Pro:** invoiced immediately, pro rata (`proration_behavior: 'always_invoice'`). **Location removed:** `proration_behavior: 'none'`, no cash refund, lower price at the next renewal, and the slot can be reassigned until then (D31, BP-106).
+* **"Reward ready" grace:** a card that was "Reward ready" when Loyalty went off can still be redeemed by staff scan until `reward_grace_until` (30 days, `loyalty.reward_honour_days`). No new stamps can be added. The server checks the date (BA-13).
+* **Business closes its account:** stamps and unclaimed rewards expire immediately, even if a 30-day grace was running (D31). The lifetime discount ends permanently (D30).
+* **Lifetime discount:** 30% off the prevailing UK standard list prices (Pro, extra locations, Loyalty) for as long as the business stays continuously on a paid plan, including the 14-day retry window. Downgrade to Free, closure, or non-payment after the retries ends it for good (D30).
 * ⚠️ **Auto-renewal notices** must meet UK subscription rules (DMCC Act 2024). Have a solicitor check them before September 2028.
 
-**Links:** F24 · BP-63–67, 100, 101 · D30, D31, D33 · API §10.3–10.4
+**Links:** F24 · BP-63–67, 100, 101, 106 · BA-13 · D30, D31, D33 · API §10.3–10.4
 
 ---
 
 ## Flow 25: Partner applies → earnings → payout
 
-**What it's for:** societies and ambassadors bring in verified students and are paid only from city revenue. 🟢 Application, codes, earning rules and the monthly CSV statement are built for launch. The partner dashboard is ⏩ P1b.
-**Who:** partner, student, admin (finance or super admin), and cron jobs.
+**What it's for:** societies and ambassadors bring in verified students and are paid only from city revenue. 🟢 Application, codes, earning rules, appeals and the monthly CSV statement are built for launch. The partner dashboard is ⏩ P1b.
+**Who:** partner (18 or over), student, admin (finance or super admin), and cron jobs.
 
 ```mermaid
 flowchart TD
-  A["Partner signs in (email code) → /partner/apply"] --> B["Form: name, type, university, requested code, reach, partner terms, CAPTCHA"]
-  B --> C["Status: Applied"]
+  A["Partner signs in (email code) → /partner/apply"] --> B["Form: name, type, university, requested code, reach, confirm 18 or over, partner terms, CAPTCHA"]
+  B --> B0{"18+ confirmed?"}
+  B0 -- No --> B1["Blocked: partners must be 18 or over (checked on the server)"]
+  B0 -- Yes --> C["Status: Applied"]
   C --> D{"Admin decision"}
   D -- Reject --> D1["Email with reason"]
   D -- "Approve (code taken?)" --> E{"Code free?"}
   E -- No --> E1["partner_code_taken → admin sets another"] --> E
-  E -- Yes --> F["Active: code BATHSKI, link stuco.app/r/bathski, QR"]
+  E -- Yes --> F["Active: code BATHSKI, link stuco.app/r/bathski, QR · kit and terms require a prominent Ad label upfront"]
 
-  F --> G["Student signs up via link or types code"]
-  G --> H["Referral saved permanently (one partner per student)"]
+  F --> G["Student signs up via link (?ref=, no cookie) or types code"]
+  G --> H["Referral recorded once (one partner per student, a second code can never be added)"]
   H --> I{"Student verifies?"}
   I -- No --> I1["No earning (members never earn)"]
   I -- Yes --> J["5p pending (hold 14 days) + check bonus at 100 (£5) / 500 (£20)"]
   J --> K{"First redemption?"}
-  K -- "Yes (before or after verifying)" --> L["5p pending"]
+  K -- "Yes, within 12 months of sign-up (before or after verifying)" --> L["5p pending"]
+  K -- "Only after 12 months" --> K1["No second 5p"]
   K -- "Undone by staff" --> L1["Unpaid 5p withdrawn"]
 
   J & L --> M["Daily hold release after 14 days"]
   M --> N{"Checks"}
   N -- "Fraud flag" --> N1["Held: fraud review (admin)"]
   N -- "City budget left (30% of revenue)" --> N2["Available"]
-  N -- "Budget used up" --> N3["Held: budget → retried daily, non-cash rewards continue"]
+  N -- "Budget used up" --> N3["Held: budget → queued, retried daily, statement shows budget not funded"]
+  N3 --> N4{"Paid within 12 months of hold_until?"}
+  N4 -- Yes --> N2
+  N4 -- No --> N5["Nightly 04:30 job: expired_converted · cash eligibility ends · partner flagged for priority non-cash reward"]
+
+  N1 --> AP{"Held, rejected or suspended: partner appeals within 14 days?"}
+  AP -- Yes --> AP1["Human review, different admin where possible (ADM-74) · reasoned written reply within 10 working days"]
+  AP1 -- Overturned --> N2
+  AP1 -- "Not overturned" --> AP2["Decision stands"]
 
   N2 --> O["1st of month: total ≥ £10 → payout Due"]
   O --> P["Admin exports CSV (finance only, audited) → pays by bank/PayPal/SU"]
   P --> Q["Mark paid with reference → earnings Paid"]
-  Q --> R["Statement email to partner (monthly CSV)"]
+  Q --> R["Statement email to partner (monthly CSV, shows whether the budget is funded)"]
+
+  H -.-> DC["Nightly 04:15 job: once both 5p milestones settle past the hold with no fraud flag, or 12 months after sign-up, the student-partner link is cleared · counts, bonuses and payout records kept"]
 ```
 
 **How it ends:**
 
 * **Success:** the partner receives monthly payouts with a statement.
-* **Failure:** earnings stay held, for fraud review or because the city budget has run out. They're never lost. Rejected earnings are shown with the reason.
+* **Failure:** earnings stay held, for fraud review or because the city budget has run out. Budget-queued cash earnings still unpaid 12 months after `hold_until` lose cash eligibility (`expired_converted`) and convert to priority non-cash reward eligibility (D39). Rejected earnings are shown with the reason, and the partner can appeal within 14 days (PTR-15).
 
 **Edge cases:**
 
-* **A student redeems before verifying:** both 5p halves are paid when they verify.
+* **A student redeems before verifying:** both 5p halves are paid when they verify, as long as the first redemption was within 12 months of sign-up.
+* **First redemption more than 12 months after sign-up:** no second 5p (D36, D38a).
+* **Under 18:** can't become a partner of any kind, cash or non-cash (D36, PTR-14). The check happens on the server when the application is submitted.
+* **Advertising disclosure:** the partner terms and kit require a prominent "Ad" or "#ad" at the start of every post. "Partner of STUCO" on its own isn't enough (PTR-14). Partner templates never include alcohol or other 18+ offers (D60).
+* **Referral link decoupling** (D38a, INF-47): a nightly job (04:15 UTC) clears `referrals.user_id` and `profiles.partner_id` once both 5p milestones have settled past the 14-day hold with no fraud flag, or 12 months after sign-up, whichever comes first. Aggregate counts, bonuses and the 6-year payout records stay intact.
+* **Budget queue expiry** (D39, INF-48): a nightly job (04:30 UTC) moves budget-held earnings still unpaid 12 months after `hold_until` to `expired_converted` and flags the partner for a priority non-cash reward.
 * **Payout details missing:** the payout stays Due, and the partner is asked to add bank, PayPal or Students' Union details. These are stored encrypted, and only the last 4 digits are ever shown.
 * **Spike in sign-ups (more than 50 an hour):** that hour's referrals are flagged and their earnings held.
 * **A society that has to be paid through its Students' Union:** use the `students_union` payout method. ⚠️ Check each union's rules first.
-* **Partner suspended:** pending earnings are reviewed. Fraud means they're rejected. Otherwise they're paid at the next run.
+* **Partner suspended:** pending earnings are reviewed. Fraud means they're rejected. Otherwise they're paid at the next run. The partner can appeal the suspension or rejection within 14 days (D38, PTR-15).
 
-**Links:** F14 · PTR-01–04, 12, 13 · ADM-48–52 · INF-34, 35 · D36–D39 · API §12
+**Links:** F14 · PTR-01–04, 12–15 · ADM-48–52, 74 · INF-34, 35, 47, 48 · D36–D39, D38a, D60 · API §12
 
 ---
 
@@ -316,7 +371,7 @@ flowchart TD
   I -- Yes --> I1["'Cancel deletion?' → account restored (active)"]
   I -- No --> J["Day 7: finalise job"]
   J --> K["Blank report comments and student case messages · delete report photos · remove waitlist/leads/affiliate links · deletion ledger entry"]
-  K --> L["Delete person in PostHog / Sentry · delete auth user"]
+  K --> L["Delete person in PostHog (by analytics_id) / Sentry · delete auth user"]
   L --> M["Cascade: profile, devices, verifications, favourites, inbox deleted · redemptions and punch cards kept but unlinked"]
   M --> N["All copies gone within 30 days (backups rotate)"]
 ```
@@ -328,14 +383,14 @@ flowchart TD
 
 **Edge cases:**
 
-* **The user also owns a business (same login):** this is a **gap in the DB design**. Deleting the auth user would cascade through `business_users` and `team_members` and could leave the business with no owner. The flow above blocks deletion with `last_owner`. ⚠️ Add this check to `account-delete` and to the finalise job.
+* **The user also owns a business (same login):** deleting the auth user would cascade through `business_users` and `team_members` and could leave the business with no owner, so the request is blocked with `last_owner` ("Transfer ownership or close the business first"). The check runs when deletion is prepared and requested (`private.assert_not_last_owner`, migrations 0016 and 0017), and the day-7 finalise job skips anyone who has become the last owner in the meantime (`private.is_last_owner`, migration 0015).
 * **Open case as reporter:** the case continues. The student's comments are blanked, and the business never had their contact details anyway.
-* **Partner referral:** the student's link to the partner is removed. Earnings already made stay with the partner.
+* **Partner referral:** the student's link to the partner is removed (if the nightly D38a job hasn't already cleared it). Earnings already made stay with the partner.
 * **Restored from backup later:** the deletion ledger re-deletes the account (runbook step).
 * **Request by email:** an admin checks identity, then triggers the same flow (admin variant of `account-delete`).
 * **Data export wanted first:** offer "Download your data" on the explanation screen. ⏩ This is admin-run on request at launch.
 
-**Links:** F21, F30 · STU-22 · INF-20 · D05, D50 · API §4.9 · migration 0016
+**Links:** F21, F30 · STU-22 · INF-20 · D05, D38a, D50 · API §4.9 · migrations 0015, 0016, 0017
 
 ---
 
@@ -351,9 +406,13 @@ flowchart TD
   B --> C{"User choice"}
 
   C -- "Join waitlist" --> D{"Signed in?"}
-  D -- Yes --> E["Save waitlist: user + city name (no coordinates)"]
+  D -- Yes --> W
   D -- No --> F["Enter email + CAPTCHA (edge function)"]
-  F --> E
+  F --> W["Unticked box: 'Email me once when STUCO launches in {city}'"]
+  W --> E["Save waitlist: user or email + city name (no coordinates)"]
+  E --> W1{"Box ticked?"}
+  W1 -- No --> W2["No launch-alert consent: saved, never emailed"]
+  W1 -- Yes --> W3["Then log consent: consent_records row (document waitlist, waitlist_id), guests and signed-in users alike"]
   E --> G{"Already on list for this city?"}
   G -- Yes --> G1["'You're already on the list'"]
   G -- No --> G2["'We'll tell you when {city} launches'"]
@@ -369,7 +428,7 @@ flowchart TD
   M -- No --> M2["Stage Lost with note"]
 
   E --> N["City set to Live by admin"]
-  N --> O["Email everyone on that city's waitlist (once), mark notified"]
+  N --> O["Email everyone on that city's waitlist with a logged waitlist consent (once), mark notified"]
 ```
 
 **How it ends:**
@@ -382,7 +441,7 @@ flowchart TD
 * **Many people suggest the same business:** match on the Google place ID and increase a count on one lead, rather than creating duplicates.
 * **City name typed differently** ("bath", "Bath, UK"): the city picker suggests known cities first, and unmatched names are cleaned up by an admin.
 * **Guest gives an email, signs up later with the same email:** link the waitlist entry to the new account.
-* **Launch email:** treated as a service the user asked for, so it's sent once, with no marketing included. ⚠️ Check the consent wording against PECR before sending.
+* **Launch email:** needs explicit consent. The box is unticked by default and is not needed to join the waitlist. Ticking it is logged as consent under PECR and UK GDPR Art. 6(1)(a): every opt-in or withdrawal, for email-only guests and signed-in users alike, is a `consent_records` row with document `waitlist` and the `waitlist_id` of the entry, so the entry (new or existing) is saved first and the consent row written after it. The email is sent once, only to people with that consent, with no other marketing included, and every email has an unsubscribe link that withdraws the consent.
 * **Coordinates:** never stored. Only the city name.
 
 **Links:** F29 · STU-36, 37 · ADM-29, 33 · D51
@@ -395,8 +454,8 @@ flowchart TD
 | ----- | ----- | ----- | ----- |
 | 21 | Admin moderation | 🟢 IN | Restore button LATER (edit tool workaround) |
 | 22 | Move or merge a branch | ⏩ LATER (manual at launch) | Founding Partner place rule when both businesses had one: to decide |
-| 23 | Founding Partner checkout | 🟢 IN (Payment Link version) | Bath Lite has no reservation, so the founder watches places near 50 |
-| 24 | Renewal and Loyalty toggle | ⏩ LATER (before Sept 2028) | DMCC Act renewal notices: solicitor check |
-| 25 | Partner → earnings → payout | 🟢 IN (CSV statements) | Students' Union payment rules: verify |
-| 26 | Account deletion | 🟢 IN | **Block deletion if the user is the last owner (`last_owner`), not in the DB design yet** |
-| 27 | Waitlist and suggest a business | ⏩ LATER (web form at launch) | Duplicate suggestions should merge by place ID |
+| 23 | Founding Partner checkout | 🟢 IN (Payment Link version) | Bath Lite has no reservation, so the founder watches places near 50. Year 1 is a one-off payment anchored to `launch_at`; schedule starts at `launch_at + 12 months`; >60-day delay refund (BP-105, ADM-75) |
+| 24 | Renewal and Loyalty toggle | ⏩ LATER (before Sept 2028) | DMCC Act renewal notices: solicitor check. 30-day "Reward ready" grace and closure expiry (D31, BA-13) |
+| 25 | Partner → earnings → payout | 🟢 IN (CSV statements) | Students' Union payment rules: verify. 18+ gate, appeals, decoupling and budget-expiry jobs are IN (PTR-14, PTR-15, INF-47, INF-48) |
+| 26 | Account deletion | 🟢 IN | Last-owner block (`last_owner`) now in migrations 0015–0017 |
+| 27 | Waitlist and suggest a business | ⏩ LATER (web form at launch) | Duplicate suggestions should merge by place ID. Launch email needs an unticked opt-in logged as `waitlist` consent |

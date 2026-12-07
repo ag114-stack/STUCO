@@ -158,7 +158,7 @@ publishable: false
 
 12.2 **Optional app analytics.** Product analytics (PostHog EU) are **strictly opt-in** and switched off by default. You can turn them on or off at any time in **Settings → Privacy → App analytics**.
 
-12.3 **Data protection complaints.** If you are unhappy with how we use your personal data, you can submit a privacy complaint directly via [PLACEHOLDER: stuco.app/privacy-complaint] or by emailing [PLACEHOLDER: privacy email]. We will acknowledge it within 30 days and investigate without undue delay. You also have the right to complain to the Information Commissioner's Office (ico.org.uk).
+12.3 **Data protection complaints.** If you are unhappy with how we use your personal data, you can submit a privacy complaint directly via [PLACEHOLDER: stuco.app/legal/privacy-complaint] or by emailing [PLACEHOLDER: privacy email]. We will acknowledge it within 30 days and investigate without undue delay. You also have the right to complain to the Information Commissioner's Office (ico.org.uk).
 
 ## 13. Deleting your account
 
@@ -187,7 +187,7 @@ publishable: false
 
 ## 15. Changes to these terms
 
-15.1 We may update these terms to reflect legal changes, new features or improvements. For any **material or adverse change**, we will give you at least **30 days' advance notice** in the app and/or by email and ask you to accept the updated terms before continuing. If you do not agree, you may delete your account before the change takes effect.
+15.1 We may update these terms to reflect legal changes, new features or improvements. For any **material or adverse change**, we will give you at least **30 days' advance notice** by email and in your in-app inbox and ask you to accept the updated terms before continuing. If you do not agree, you may delete your account before the change takes effect.
 
 15.2 Minor clarifications, typo fixes, or urgent changes required by law or for security may take effect immediately when published with notice to you.
 
