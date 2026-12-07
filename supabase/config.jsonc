@@ -474,6 +474,20 @@
     // },
   },
 
+  // Per-function settings. Paths are relative to this `supabase/` directory. Every function
+  // uses the shared import map, which maps `@stuco/core/` to `../../packages/core/src/`
+  // (supabase/functions/deno.json), so core is imported from source, never copied.
+  // Secrets and env vars: docs/runbooks/environment-setup.md.
+  "functions": {
+    "health": {
+      "enabled": true,
+      // `?time=1` is a public clock check (API Part 1 §6.4). The full check authenticates
+      // inside the function with x-cron-secret (Appendix A2), so no gateway JWT check.
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    }
+  },
+
   "analytics": {
     "enabled": true,
     "port": 54327,
