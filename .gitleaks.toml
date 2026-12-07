@@ -1,0 +1,31 @@
+# Gitleaks configuration for the STUCO monorepo.
+#
+# CI runs the official container image (see .github/workflows/ci.yml) against the full git
+# history. We extend gitleaks' default ruleset rather than replacing it, and allowlist only
+# deliberate, documented local dummies. Keep every allowlist as narrow as possible: an exact path
+# AND a pattern that matches the dummy values only. Never allowlist a whole directory or a rule.
+#
+# If a real secret is ever committed, rotate it first, then rewrite history. Do not allowlist it.
+
+title = "STUCO gitleaks config"
+# [[allowlists]] tables (below) need gitleaks v8.25.0 or newer.
+minVersion = "v8.25.0"
+
+[extend]
+useDefault = true
+
+# Dummy Vault secrets used by `supabase db reset` locally and in db-test.yml so the pgTAP tests
+# can run. Every value is literally named `local-dummy-…-not-secret`; real values are created per
+# environment by hand (docs/runbooks/environment-setup.md). Both conditions must hold, so a real
+# secret pasted into the same file is still reported.
+[[allowlists]]
+description = "Local-only dummy Vault secrets in the Supabase seed (marked not-secret)"
+condition = "AND"
+paths = ['''^supabase/seed/local_vault\.sql$''']
+regexTarget = "match"
+regexes = ['''local-dummy-[a-z0-9-]+-not-secret''']
+
+# Supabase's public local demo keys (anon / service_role JWTs signed with the well-known local
+# JWT secret, and sb_publishable_/sb_secret_ local keys) do not appear anywhere in the repository
+# today, so they are deliberately NOT allowlisted. If a future local-only fixture needs them, add a
+# narrow path + exact-value allowlist here in the same PR, with a comment explaining why.

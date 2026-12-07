@@ -21,4 +21,4 @@
 /supabase/functions/stripe*/    @OWNER
 
 # QR generation and verification
-/packages/core/qr/              @OWNER
+/packages/core/src/qr/          @OWNER
