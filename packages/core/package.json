@@ -1,0 +1,29 @@
+{
+  "name": "@stuco/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure TypeScript domain logic shared by the STUCO apps and Edge Functions. No React, React Native, Next.js or Supabase imports.",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./domain": "./src/domain/index.ts",
+    "./constants": "./src/constants/index.ts",
+    "./schemas": "./src/schemas/index.ts",
+    "./analytics": "./src/analytics/index.ts",
+    "./flags": "./src/flags/index.ts",
+    "./qr": "./src/qr/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@stuco/config": "workspace:*",
+    "@types/node": "^22.20.7"
+  }
+}
