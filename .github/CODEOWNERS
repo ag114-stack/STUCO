@@ -1,0 +1,24 @@
+# STUCO code owners
+#
+# Owner review is required on anything that defines product truth, moves money,
+# touches the database schema, or verifies a redemption.
+#
+# NOTE: @OWNER is a placeholder. Replace it with the real GitHub username or team
+# before relying on this file: an unmatched owner silently enforces nothing.
+
+# Default: no global owner. Add one here if you want review on every PR.
+
+# Decisions and requirements — the product's source of truth
+/docs/decisions/                @OWNER
+/docs/prq/                      @OWNER
+
+# Database schema — forward-only and immutable once merged
+/supabase/migrations/           @OWNER
+
+# Redemption, scanning, and payment paths
+/supabase/functions/redeem*/    @OWNER
+/supabase/functions/scan*/      @OWNER
+/supabase/functions/stripe*/    @OWNER
+
+# QR generation and verification
+/packages/core/qr/              @OWNER
