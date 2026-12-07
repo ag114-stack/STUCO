@@ -2417,8 +2417,17 @@ isOneToOne: false
               "business_id": string,"current_period_end": string,"stripe_subscription_id": string
             }[]
                            },
+"svc_health":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
 "svc_hit_rate_limit":
 { Args: { "p_key": string,"p_max": number,"p_window_s": number }; Returns: boolean
+                           },
+"svc_idempotency_get":
+{ Args: { "p_endpoint": string,"p_key": string,"p_user": string }; Returns: Json
+                           },
+"svc_idempotency_put":
+{ Args: { "p_endpoint": string,"p_key": string,"p_request_hash": string,"p_response": Json,"p_status_code": number,"p_user": string }; Returns: boolean
                            },
 "svc_ledger_ids_to_redelete":
 { Args: Record<PropertyKey, never>; Returns: string[]

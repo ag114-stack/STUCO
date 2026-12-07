@@ -11,12 +11,14 @@ migration and Edge Function are in [`supabase/CLAUDE.md`](../CLAUDE.md). This fi
 
 ## 1. Status and honest caveat
 
-**Executed locally (Stage D, 2026-12-07); not yet deployed anywhere.** The migrations were written
-by hand across seven design replies and imported into the repo verbatim (apart from the edits listed
-in §5), then patched in place by Stage C (§5a) and Stage D (§5b) under the pre-deploy exception.
-On the local Supabase stack (Postgres 17, CLI 3.5), `supabase db reset` applies `0001`–`0019`
-cleanly, `supabase test db` passes every pgTAP file, and `supabase db lint` reports no errors in
-`public`, `private` or `tests`.
+**Executed locally (Stages D and E, 2026-12-07); not yet deployed anywhere.** The migrations were
+written by hand across seven design replies and imported into the repo verbatim (apart from the edits
+listed in §5), then patched in place by Stage C (§5a) and Stage D (§5b) under the pre-deploy exception.
+From Stage E onwards `0001`–`0019` are immutable: Stage E added `0020_edge_harness.sql` (Edge
+idempotency store helpers, `svc_health`, and the per-student idempotent replay fix in `redeem_offer`
+and `add_stamps`, see §8) instead of editing them. On the local Supabase stack (Postgres 17, CLI 3.5),
+`supabase db reset` applies `0001`–`0020` cleanly, `supabase test db` passes every pgTAP file
+(15 files, 238 tests), and `supabase db lint` reports no errors in `public`, `private` or `tests`.
 
 > **Honest caveat:** passing tests are only as good as the tests. Most behaviour is covered, but
 > Edge Functions, Realtime delivery and the concurrency script have not been exercised yet.
@@ -26,7 +28,7 @@ Before writing any app code:
 | ✓ | Step |
 | ----- | ----- |
 | ☑ | Apply **all migrations in order** on a fresh local project: `supabase db reset`. Fix anything that fails before writing app code (Stage D, §5b) |
-| ☑ | Run `supabase test db`. All tests must pass (Stage D: 14 files, 204 tests) |
+| ☑ | Run `supabase test db`. All tests must pass (Stage D: 14 files, 204 tests; Stage E: 15 files, 238 tests) |
 | ☐ | Run the concurrency script and confirm exactly 50 redemptions |
 | ☐ | Work through every ⚠️ item in §8 (Realtime send, Vault, token hook, pg_net, Bath domains and coordinates) |
 | ☐ | Add the deletion-ledger step to the backup and restore runbook |
@@ -66,15 +68,16 @@ moved up by one number. Each file's first comment line records its design-doc na
 | `0017_service_rpcs.sql` | `0017_service_rpcs.sql` | Service RPCs behind the remaining Edge Functions, C21, C22 | 6 | — |
 | A1 "Small database addition" (Analytics Event Dictionary v1.0) | `0018_analytics_ids.sql` | Random `analytics_id` on `profiles`, `business_users`, `partner_users` | — | Had no migration number; given the next free one |
 | `supabase/seed.sql` ("migration 0015") | `0019_seed_reference.sql` | Reference seed data for all environments. Production-specific values marked ⚠️ | 5a | Runs as a migration so every environment gets the same reference data; numbered after everything it depends on. `supabase/seed/` stays for local and preview data only |
-| `0017_api_support.sql` (planned in API spec §14) | *(not yet written)* | See §10 | — | Must take the next free number: **`0020_api_support.sql`** |
-| `tests/database/*.sql` | `supabase/tests/database/*.sql` | pgTAP tests `00000`–`09`, plus Stage C `10`–`12` and Stage D `13` | 5b, 6 | `10_policies`, `11_stage_c` and `12_stage_c_privacy` added in Stage C; `13_auth_hook` in Stage D |
+| *(none: Stage E)* | `0020_edge_harness.sql` | Edge idempotency store helpers (`svc_idempotency_get` / `svc_idempotency_put`, `idempotency_keys.request_hash`), `svc_health`, per-student idempotent replay in `redeem_offer` and `add_stamps` (security fix) | — | Not in the design documents; needed by the Edge Function harness (API Part 1 §1.6, Appendix A2) |
+| `0017_api_support.sql` (planned in API spec §14) | *(not yet written)* | See §10 | — | Must take the next free number: **`0021_api_support.sql`** (`0020` went to the Stage E Edge harness) |
+| `tests/database/*.sql` | `supabase/tests/database/*.sql` | pgTAP tests `00000`–`09`, plus Stage C `10`–`12`, Stage D `13` and Stage E `14` | 5b, 6 | `10_policies`, `11_stage_c` and `12_stage_c_privacy` added in Stage C; `13_auth_hook` in Stage D; `14_edge_harness` in Stage E |
 | `scripts/concurrency_first_n.sh` | `supabase/tests/load/concurrency_first_n.sh` | Load test for limited offers | 5b | Kept with the other tests |
 
 ---
 
 ## 3. Apply order and deployment rule
 
-Apply in numeric order: `0001` → `0019`. `supabase db reset` does this locally.
+Apply in numeric order: `0001` → `0020`. `supabase db reset` does this locally.
 
 ⚠️ **Deployment rule:** apply **0001–0012 in one deploy**. Supabase gives `anon` and
 `authenticated` default grants on new `public` tables, and RLS doesn't get switched on until 0012.
@@ -101,6 +104,10 @@ Other ordering rules:
   files win, so keep the order.
 - `0015`'s `job_account_deletion_finalise` calls `private.is_last_owner` from `0016`. Its body is
   PL/pgSQL, so the name resolves at run time; apply the whole set before the jobs first run.
+- `0020` re-creates `redeem_offer` and `add_stamps` from `0013` and replaces the redemption
+  idempotency index from `0006`, so it must run after both. It re-runs the service-role grants for
+  every function it creates or re-creates. `svc_health` reports the Vault secrets from step 2 above
+  by name, so a fresh environment shows `false` for any secret not yet created.
 - Staging runs the same jobs. Point staging's `edge_base_url` at the staging project so staging
   never touches live Stripe.
 
@@ -322,7 +329,8 @@ remaining warnings are:
 - **"target type is different type than source type"** (11): implicit casts such as text to enum in
   assignments. Harmless.
 - **`map_branches`, `business_stats` "STABLE but expression is VOLATILE"**: the only volatile call
-  is `private.fail()`, which raises. Harmless.
+  is `private.fail()`, which raises. Harmless. Stage E adds the same warning for
+  `svc_idempotency_get` (`0020`), for the same reason.
 - **Unused or shadowed `i`** in `apply_stamps` and `correct_stamps`, and **never-read `v_cnt`** in
   `redeem_offer`: cosmetic only. Tidy them in a later migration if one touches these functions.
 - **`extensions` schema**: 6 errors and about 35 warnings, all inside PostGIS's own functions
@@ -389,6 +397,10 @@ on every `public.svc_*` function and on the listed authenticated functions, gran
 `service_role`, and grants the authenticated list back to `authenticated`. Re-run it after adding
 any function with these prefixes.
 
+Stage E (`0020`) adds `svc_idempotency_get`, `svc_idempotency_put` (the shared idempotency step of
+every state-changing Edge Function) and `svc_health` (the `health` Edge Function), all
+`service_role` only, with their own grant block.
+
 ### Server-only tables
 
 Tables with read policies only (redemptions, stamps, cases, earnings…) are written by the RPCs
@@ -445,7 +457,10 @@ Never add client write policies to them.
 | `population_locked` | Trigger `lock_student_population` on `public.cities` (0002) when a locked HESA figure, its citation or the lock itself is changed. Hint: "The student population is locked for Founding Partner sales (D29)" | Admin city settings: "Locked for Founding Partner sales" |
 | `business_inactive` (already raised in `0014`; not catalogued before) | Now also `redeem_reward` (0013) for a grace-period reward at a closed or unapproved business | Staff app: "This business is no longer active" |
 
-Also raised: `undo_after_newer_stamps` (`0016`, C18). Planned for `0020`: `location_stale` (API
+Also raised: `undo_after_newer_stamps` (`0016`, C18). Stage E (`0020`): `idempotency_key_required` is
+now also raised by `svc_idempotency_get` / `svc_idempotency_put` for a key outside 16–128 characters
+(Part 1 §1.3), and `add_stamps` raises `idempotency_conflict` (Part 1 §2.1, HTTP 409) when the action
+id already belongs to another student or card. Planned for `0021`: `location_stale` (API
 spec §2.5, G8).
 
 ### Settings keys (seeded in `0019_seed_reference.sql`)
@@ -623,6 +638,56 @@ Decisions made in this migration (to confirm):
 - Reference data for all environments. Production-specific values are marked ⚠️ in the file
   (Bath domains, campus coordinates); check them before launch.
 
+### 0020 (Edge harness; Stage E)
+
+- **Idempotency store** (API Part 1 §1.6). `private.idempotency_keys` gains `request_hash` (SHA-256
+  hex of the normalised request body, CHECK `^[0-9a-f]{64}$` or null).
+  `svc_idempotency_get(key, endpoint, user)` returns null when the key is absent or older than 48 h,
+  otherwise `{ user_matches, status_code, response, request_hash, created_at }`. When the stored
+  `user_id` is not the caller, `user_matches` is false and `status_code`, `response` and
+  `request_hash` are null: a key stored by another user never returns that user's response.
+  `svc_idempotency_put(key, endpoint, user, request_hash, status_code, response)` returns true when
+  stored and false when a live row already exists (first writer wins); an expired row the purge job
+  has not reached yet is removed first. Both raise `idempotency_key_required` for a key outside
+  16–128 characters (Part 1 §1.3).
+- **Edge layer contract.** Look the key up before calling the RPC. `user_matches = false`, or a
+  `request_hash` different from this request's, is **409 `idempotency_conflict`**; a match replays
+  `response` with `meta.replayed = true`. After the RPC, `put` the final response (successes and
+  final business errors, per the client rule in §1.6). The user id stored is the **caller** (student,
+  business user or staff device auth user), never a user named in the request body. Unauthenticated
+  endpoints store `user_id = null`, so their keys are shared between all guests; rely on the body
+  hash there.
+- **`svc_health()`** returns `{ db: true, server_time, vault: { qr_master_key, partner_details_key,
+  verification_pepper, view_salt, edge_base_url, cron_shared_secret }, maintenance: { active, apps,
+  message } }`. Vault entries are presence booleans read from `vault.secrets` names; no value is ever
+  returned. `maintenance.active` is true when any `app_config` row has `maintenance_mode`; `message`
+  is the first configured `maintenance_message` (by app name) for the 503 `maintenance` response
+  (Part 1 §1.12, Appendix A2). The `health` Edge Function decides what an unauthenticated
+  `?time=1` caller sees; the full check needs `x-cron-secret`.
+- **Security fix: per-student idempotent replay.** `redeem_offer` (0013) replayed by
+  `idempotency_key` alone and `redemptions_idem_uq` (0006) was global, so a second student sending
+  the first student's key received the first student's redemption payload (`first_name`,
+  `one_time_code`). `0020` re-creates `redeem_offer` identically except that the replay lookup also
+  requires `user_id = p_user`, drops `redemptions_idem_uq`, and adds `redemptions_user_idem_uq` on
+  `(user_id, idempotency_key) where idempotency_key is not null`. Two students with the same key now
+  get two separate redemptions; the same student retrying still gets `replayed = true`.
+  `reveal_code` and `svc_scan_redeem` call `redeem_offer` by name and inherit the fix.
+- **Same flaw in `add_stamps`.** It replayed when *any* stamp carried the action id, returning the
+  requested student's cards before the device and branch checks. `0020` re-creates it identically
+  except that a replay needs a stamp with that action id on **this student's** card for **this
+  template**; an action id already used for another student or card raises `idempotency_conflict`
+  rather than being reused, because `undo_action` (0016) reverses every stamp sharing an action id.
+  To make that refusal hold when two requests for different students or templates arrive at once,
+  `add_stamps` also takes a transaction advisory lock on the action id, always after the card lock
+  (one fixed order, so no deadlock). The second request waits, then sees the first one's stamps.
+  `svc_scan_stamp` inherits the fix.
+- Not changed: `undo_action`, `redeem_reward`, `correct_stamps` and the `0017` service RPCs. Their
+  replay checks either take no student id (undo is authorised by device or branch) or are already
+  scoped to the business, card or caller. See §10 for the remaining undo note.
+- The `0013` grant block and the `0017` §12 private sweep do not cover functions created later, so
+  `0020` revokes `execute` from `public`, `anon` and `authenticated` and grants `service_role` for
+  every function it creates or re-creates. It creates no `private` function and no table.
+
 ---
 
 ## 9. Tests
@@ -648,6 +713,7 @@ database only.
 | `11_stage_c.test.sql` | Stage C: geofence SC-2-2a/b/c, reward honour window, D38a referral rules, decouple and budget-expiry jobs, partner 18+ gate, `last_owner`, `svc_close_business` |
 | `12_stage_c_privacy.test.sql` | Stage C privacy: redacted complaint audit (D50/D58), guest waitlist consent (F29), protected profile timestamps (D38a/D59), complaints in the SAR export (INF-46) |
 | `13_auth_hook.test.sql` | Stage D: access-token hook location and privileges, `stuco` claim for student, business user, staff device, admin and partner; existing claims kept |
+| `14_edge_harness.test.sql` | Stage E (`0020`): helper privileges and `search_path`, idempotency get/put round trip, foreign-user key, 48 h window, key length 16–128, `svc_health` shape with the dummy Vault secrets and maintenance mode, per-student redemption replay (no cross-student leak), per-student stamp replay |
 
 `00000_setup.sql` **commits**, unlike the others, so the helpers exist for every later file.
 Every other file runs inside `begin; … rollback`. `tests.new_user(null)` creates the staff
@@ -674,18 +740,24 @@ an offer limited to 50, then asserts exactly 50 redemptions, `redeemed_count = 5
 | ----- | ----- |
 | `admin_move_branch` / merge (ADM-70): moving offers, punch cards with stamps, devices and managers between businesses, reversible for 30 days | P1b. Needs its own short design |
 | Places API cache table (if Places results are cached) | Decide with the API spec |
-| `0020_api_support.sql` (named `0017_api_support.sql` in the API spec §14) | Not yet written. See below |
+| `0021_api_support.sql` (named `0017_api_support.sql` in the API spec §14; was planned as `0020` until Stage E took that number for `0020_edge_harness.sql`) | Not yet written. See below |
 | Running every migration and test green on a fresh project | Developer, before building any app code |
+| `undo_action` (0016) returns `{ replayed: true }` for an already reversed action or redemption **before** its device or branch check, so any service caller can learn that an id exists and was undone (no other data is returned) | Low. Move the replay return after the authorisation check in a later migration that touches `undo_action` |
 
-### `0020_api_support.sql`
+**Closed in Stage E (`0020`):** the cross-student idempotent replay leak in `redeem_offer` (another
+student's key returned that student's redemption payload, including first name and one-time code) and
+the equivalent unscoped replay in `add_stamps`. See §8, 0020.
+
+### `0021_api_support.sql`
 
 The contents (new RPCs, schema changes, seed rows, error code) are specified in
 [docs/api/edge-functions-part-3.md §14](../../docs/api/edge-functions-part-3.md), which is the single source
 of truth. Note: `submit_punch_card_template` and `admin_mark_payout_paid` already exist in `0017`; check
-whether the API spec's versions replace or extend them before writing `0020`. Any new `public` table in
-`0020` must enable RLS **in that file**: the loop in `0012_rls.sql` only covers tables that existed when it ran.
+whether the API spec's versions replace or extend them before writing `0021`. Any new `public` table in
+`0021` must enable RLS **in that file**: the loop in `0012_rls.sql` only covers tables that existed when it ran.
+`0020` already provides the Edge idempotency helpers and the health RPC; `0021` must not redefine them.
 
-### Carry into `0020` or later (import audit and Stage C)
+### Carry into `0021` or later (import audit and Stage C)
 
 These come from instructions in the source documents, or from Stage C, that no migration yet satisfies.
 They need new SQL (or a decision first). Items closed by Stage C (`last_owner`, the 24 h location clamp,
