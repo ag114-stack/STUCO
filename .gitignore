@@ -1,0 +1,21 @@
+# Dependencies & builds
+node_modules/
+.turbo/
+.next/
+.expo/
+dist/
+build/
+*.tsbuildinfo
+
+# Environment & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local staging & OS files
+_import/
+.DS_Store
+Thumbs.db
+supabase/.temp/
