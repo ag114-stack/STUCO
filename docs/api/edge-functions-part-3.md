@@ -1,0 +1,825 @@
+# API and Edge Functions specification — Part 3 (billing, admin, partner, notifications, Brand API)
+
+> Source: STUCO API & Edge Functions Specification v1.0, Part 3 of 3. Parts 1 and 2 were not supplied for import.
+
+**Sections 10–16: billing and Stripe, admin, partner, notifications core, migration 0017, outbound brand webhooks (P2), OpenAPI 3.1 skeleton, endpoint index and developer checklist.**
+
+---
+
+## Decisions (to confirm)
+
+| # | Decision | Why |
+| ----- | ----- | ----- |
+| B1 | **Switching Loyalty on while on Pro** activates punch cards straight away, but the £70 is **added at the next renewal**, not charged mid-year | D31 says changes apply from the next billing date. Simplest and friendliest. Small revenue risk, acceptable in P1 |
+| B2 | **Adding an extra location mid-term** (Founding Partner or Pro) **is charged pro rata straight away** (Stripe proration, invoiced immediately) | Otherwise a business could add 10 locations for free until renewal ⚠️ verify Stripe proration settings in test mode |
+| B3 | **Student Guarantee** is applied by **pushing the subscription schedule's phase 1 end date back 6 months**, not with a coupon | Matches "6 extra months free" exactly and doesn't touch the 30% lifetime coupon. Architecture listed this as open ⚠️ test with Stripe test clocks |
+| B4 | **Acting owners can buy Founding Partner.** The invoice goes to the business, not the person. If ownership changes, the subscription stays with the business | Blocking payment until the real owner turns up would lose early sales |
+| B5 | **Partners must sign in** (email code) before applying, so every partner has an auth user | Simpler than creating accounts after approval |
+| B6 | **Help articles and legal document versions** get their own tables in migration 0017 | ADM-61 and ADM-62 need them and the DB design doesn't have them yet |
+
+---
+
+## 10. Billing (F13, F24)
+
+### 10.0 Stripe set-up the code relies on
+
+| Item | lookup_key | Price (UK) |
+| ----- | ----- | ----- |
+| Founding Partner, first location | `fp_first_location_gbp_year` | £99 / year |
+| Founding Partner, extra location | `fp_extra_location_gbp_year` | £49 / year |
+| Pro, first location | `pro_first_location_gbp_year` | £129 / year |
+| Pro, extra location | `pro_extra_location_gbp_year` | £79 / year |
+| Loyalty add-on | `loyalty_gbp_year` | £70 / year |
+| Coupon | `fp_lifetime_30` | 30% off, duration forever |
+
+**Code never hard-codes price IDs.** It looks them up by `lookup_key` (cached 10 min). Every Customer, Subscription and Checkout Session carries metadata: `business_id`, `city_id`, `env`, `stuco_plan`, and `reservation_id` on checkout.
+
+---
+
+### 10.1 `stripe-checkout` (Edge Function)
+
+| Field | Value |
+| ----- | ----- |
+| **Purpose** | Start Founding Partner checkout with a 30-minute place reservation so two businesses can't buy the last place |
+| **Caller / auth** | Owner or acting owner (B4) |
+| **Links** | F13 · BP-56, 57, 60, 69 · ADM-45 · D28 |
+
+```ts
+export const CheckoutReq = z.object({
+  business_id: Uuid,
+  success_path: z.string().startsWith("/business/").default("/business/billing?fp=success"),
+  cancel_path: z.string().startsWith("/business/").default("/business/billing?fp=cancelled"),
+});
+export const CheckoutRes = z.object({
+  checkout_url: z.string().url(),
+  reservation_expires_at: z.string().datetime(),
+  amount_due: Money,                         // £99 + £49 × extra locations, before VAT
+  locations: z.number().int(),
+});
+```
+
+**Server steps:**
+
+1. Caller is owner or acting owner. Business not deleted or suspended.
+2. Business already Founding Partner → `fp_already`.
+3. City `status` must be `pre_launch` or `live` and places must be on sale → otherwise `city_not_open`.
+4. Lock the city row. `places_left = founding_partner_places − paid FP businesses − unexpired reservations`. Zero → `fp_sold_out`.
+5. Insert `private.fp_reservations` (30 min, `locations` = active branch count).
+6. Create or reuse the Stripe Customer (`stripe_customer_id`).
+7. Create a Checkout Session: `mode = subscription`, line items FP first ×1 and FP extra × (locations − 1), `automatic_tax`, `tax_id_collection`, card saved for renewal, metadata as above, `expires_at` = reservation expiry.
+8. Save `stripe_session_id` on the reservation.
+
+|  |  |
+| ----- | ----- |
+| **Errors** | `fp_already`, `fp_sold_out`, `city_not_open`, `forbidden`, `stripe_error`, `dependency_unavailable` |
+| **Side effects** | Reservation row. Nothing changes on the business until the webhook arrives |
+| **Idempotency** | Required. A replay within 30 min returns the same `checkout_url`. Stripe calls also use the idempotency key |
+| **Rate limit** | 10 per hour per business |
+
+**Public count:** `v_public_cities.founding_places_left` already subtracts active reservations, so the launch page counter stays honest.
+
+---
+
+### 10.2 `stripe-webhook` (Edge Function, inbound)
+
+| Field | Value |
+| ----- | ----- |
+| **Purpose** | Keep plans, subscriptions, invoices and Loyalty in step with Stripe |
+| **Caller / auth** | Stripe only. Checked with the `Stripe-Signature` header against the raw body |
+| **Links** | F13, F24 · BP-63–67, 101 · INF-27 |
+
+**Processing rules (every event):**
+
+1. Verify the signature on the **raw body** → `webhook_signature_invalid` (400).
+2. `insert into private.stripe_events (id, type) on conflict do nothing`. Already processed → return 200 straight away.
+3. **Re-fetch the object from Stripe** (subscription, invoice) rather than trusting the event body, so events arriving out of order don't matter.
+4. Apply changes in **one database transaction**, with `stuco.actor_type = 'system'` set for the audit log.
+5. Success → set `processed_at`, return 200. Failure → store `error`, return 500 so Stripe retries.
+6. Every handler can run twice safely.
+
+| Event | Action |
+| ----- | ----- |
+| `checkout.session.completed` | Find the reservation by `metadata.reservation_id`. Set `consumed_at`. Business: `plan = founding_partner`, `founding_partner = true`, `founding_partner_discount_pct = 30`, `loyalty_enabled = true`. Insert `subscriptions (active, current_period_*)`. **Create a Subscription Schedule** from the subscription: phase 1 = current FP year, phase 2 = Pro first + Pro extra × (locations − 1) + Loyalty, with coupon `fp_lifetime_30`. Inbox + email "Welcome, Founding Partner". Audit `billing.fp_activated` |
+| `invoice.paid` | Upsert `invoices` (Stripe refs, amounts, VAT, PDF URL, `city_id` from metadata, needed for the partner budget). Clear `past_due`. If this invoice starts a new period: set `plan` from line items (Pro if Pro prices present), `loyalty_enabled` from the Loyalty item, reset `renewal_reminded_30d_at` / `7d_at`. Queue `billing.receipt` |
+| `invoice.payment_failed` | Subscription `past_due`. Queue `billing.payment_failed` (dunning emails days 0, 3, 7, 14 come from the cron, D33) |
+| `customer.subscription.updated` | Sync `status`, `current_period_*`, `cancel_at_period_end`, item quantities (extra locations), Loyalty item presence |
+| `customer.subscription.deleted` | `subscriptions.status = cancelled`. Business `plan = free`, `loyalty_enabled = false`. Call `private.set_loyalty_state(business, false)` (cards frozen, restorable for 12 months). **Pause content over the Free limit**, keeping the most recently redeemed offer live unless the owner had chosen another. Inbox + email explaining what happened |
+| `subscription_schedule.updated` / `.released` / `.completed` | Keep `subscriptions.stripe_schedule_id` in sync |
+| `charge.dispute.created` | Flag for finance, audit log, admin queue broadcast |
+| `customer.tax_id.created` / `.updated` | Store the VAT number on the business |
+
+**Response:** always `{ "received": true }` with 200 when processed or already processed.
+
+---
+
+### 10.3 Renewal and conversion to Pro / Loyalty
+
+| Step | Who | Mechanism |
+| ----- | ----- | ----- |
+| Reminders 30 and 7 days before | cron `renewal_reminders` | Inbox + email showing the new price (e.g. "From 20 Sep 2028: Pro with Loyalty £139.30/yr after your 30% discount") |
+| Safety net 8 days before | cron `billing_phase_sync` → `cron-dispatch` job `billing_phase_sync` | For each renewing subscription, rebuild phase 2 from the current state: Pro first + Pro extra × (locations − 1) + Loyalty if `loyalty_enabled`, coupon if Founding Partner. Update the schedule only if it differs |
+| Renewal | Stripe | Phase 2 starts, invoice is created and paid → `invoice.paid` sets `plan = pro` |
+| Payment fails | Stripe Smart Retries (~14 days) | `invoice.payment_failed` → dunning. After retries, `customer.subscription.deleted` → Free |
+
+#### `billing-choose-free` (Edge Function)
+
+`{ business_id }` → `{ ends_at }`. Owner only. Releases the schedule and sets `cancel_at_period_end = true`, so the business keeps everything until the paid period ends and then moves to Free. Can be undone before the period ends with `billing-resume` `{ business_id }` (recreates phase 2). Idempotent. Links: BP-64, 101.
+
+#### Monthly reconciliation (cron-dispatch job `billing_reconcile`, nightly)
+
+Compares every active Stripe subscription with `businesses.plan`, `loyalty_enabled` and location count. Differences are written to the admin queue, not fixed automatically. This is the mitigation for "Stripe schedule complexity" in the risk list.
+
+---
+
+### 10.4 Loyalty switch and location changes
+
+#### `billing-loyalty-toggle` (Edge Function)
+
+```ts
+export const LoyaltyToggleReq = z.object({ business_id: Uuid, enabled: z.boolean() });
+export const LoyaltyToggleRes = z.object({
+  loyalty_enabled: z.boolean(),
+  cards_affected: z.number().int(),                 // frozen or restored
+  price_change: z.object({ from: Money, to: Money, effective_from: z.string().datetime() }).nullable(),
+});
+```
+
+| Plan | Switch on | Switch off |
+| ----- | ----- | ----- |
+| **Free** | `plan_limit` ("Punch cards come with Founding Partner or Loyalty") | — |
+| **Founding Partner (year 1)** | Included. Cards restored at once. Phase 2 gets the Loyalty item | Cards frozen at once. Phase 2 loses the Loyalty item (renewal price drops) |
+| **Pro** | Cards active at once. Loyalty item added **from the next renewal** (B1) | Cards frozen at once. Item removed at renewal. No refund |
+
+Calls `private.set_loyalty_state` (Part 2 §8.4) and then updates the Stripe schedule. Owner only. Idempotent. Audit `billing.loyalty_toggled`. Links: BP-100 · D31.
+
+#### `billing-sync` (internal, called by `branch-create` and `branch-set-status`)
+
+Updates the extra-location quantity on the current subscription item **with immediate pro rata invoicing (B2)** and on phase 2 of the schedule. If Stripe fails, the branch is still created but flagged `billing_pending` in the admin queue, so a Stripe outage never blocks a business.
+
+---
+
+### 10.5 `stripe-portal` (Edge Function, P1b)
+
+`{ business_id, return_path }` → `{ url }`. Owner only. Opens the Stripe customer portal for card changes and invoice downloads. **Plan switching is turned off in the portal**, because STUCO controls plans. Links: BP-64.
+
+### 10.6 Billing reads
+
+| Call | Returns | Who |
+| ----- | ----- | ----- |
+| `GET /rest/v1/subscriptions?business_id=eq.X` | Plan, status, period dates, discount, `cancel_at_period_end` | Owner |
+| `GET /rest/v1/invoices?business_id=eq.X&order=issued_at.desc` | Invoices with hosted URL and PDF | Owner |
+| RPC `get_billing_summary(p_business)` (new, §14) | Current plan, renewal date, **next renewal price broken down** (Pro, extra locations, Loyalty, discount), Guarantee status for the city | Owner |
+
+### 10.7 Student Guarantee (cron)
+
+`guarantee_check` (daily) finds cities past their deadline that missed the target and calls `cron-dispatch` job `guarantee_extend { city_id }`: for every Founding Partner subscription in the city, push phase 1's end date back 6 months (B3), set `subscriptions.guarantee_extended_at`, queue `billing.guarantee_extended`. Idempotent per subscription. Links: ADM-47 · D29.
+
+---
+
+## 11. Admin (F12, F17, F34)
+
+### 11.0 Rules for every admin endpoint
+
+| Rule | Detail |
+| ----- | ----- |
+| Host | Admin UI on `admin.stuco.app`. Same Supabase API |
+| MFA | **Every** admin call requires `aal2`. Otherwise `mfa_required` |
+| Roles | Checked with `private.is_admin(roles)` against `admin_users` |
+| Audit | Every write records actor, action, entity, changed fields, `reason`, `request_id` |
+| Revalidation | Anything that changes public pages calls `revalidate-web` with the affected tags (`offer:{id}`, `branch:{id}`, `city:{slug}`) |
+| Rate limit | 120 per minute per admin |
+
+**Role matrix (short form, full table in architecture §6.3.2):**
+
+| Area | super_admin | moderator | support | sales | finance |
+| ----- | ----- | ----- | ----- | ----- | ----- |
+| Moderation, content edits | ✅ | ✅ | read | business/branch only | — |
+| Cases | ✅ | ✅ | ✅ | read | — |
+| Students | ✅ | read | ✅ | — | — |
+| Businesses, move/merge | ✅ | edit content | read | ✅ | read |
+| Plans, invoices, payouts | ✅ | — | read | read | ✅ |
+| Cities, universities, launch schedule | ✅ | — | — | ✅ | — |
+| Settings, flags, admin users, legal | ✅ | — | — | — | — |
+
+---
+
+### 11.1 Moderation queue and the six actions
+
+#### RPC `admin_get_queue(p_type?, p_city?, p_cursor?)` (new)
+
+Returns waiting items oldest first: new and resubmitted offers, punch card templates, events, businesses, branches (including addresses entered by hand), **live edits waiting** (`pending_changes`), automatic-check flags (P1b). Each item has `entity, id, business_name, submitted_at, waiting_hours, flags[], version`.
+
+#### `admin-moderate` (Edge Function → `admin_moderate`)
+
+```ts
+export const ModerateReq = z.object({
+  entity: z.enum(["offer", "punch_card_template", "event", "business", "branch"]),
+  id: Uuid,
+  action: z.enum(["approve", "approve_with_edits", "request_changes", "reject", "pause", "archive"]),
+  reason: z.string().max(500).optional(),            // required for reject (policy reason)
+  note: z.string().max(1000).optional(),             // required for request_changes
+  changes: z.record(z.any()).optional(),             // approve_with_edits
+  change_size: z.enum(["minor", "major"]).default("minor"),
+  expected_version: z.number().int().optional(),
+});
+export const ModerateRes = z.object({ status: z.string(), live_edit: z.boolean(), version: z.number().int().optional() });
+```
+
+| Action | Effect |
+| ----- | ----- |
+| Approve | `scheduled` if the start is in the future, otherwise `live`. A waiting live edit is applied |
+| Approve with edits | Admin's changes applied and versioned, then approved. Business told what changed |
+| Request changes | Back to the business with the note. **On live content only the pending edit is declined; the live version keeps running** |
+| Reject | Policy breaches only. Reason required |
+| Pause | Hidden at once, `paused_by = 'stuco'` (business can't resume) |
+| Archive | Removed from view for good |
+
+Errors: `invalid_action`, `reason_required`, `note_required`, `nothing_to_approve`, `version_conflict`, `forbidden`. Idempotent. Links: ADM-01–04, 09 · F12.
+
+### 11.2 Edit any field and restore versions
+
+| Function | Request | Notes |
+| ----- | ----- | ----- |
+| `admin-edit` → `admin_edit_content` | `{ entity, id, expected_version, changes, reason, change_size }` | Whitelisted fields per entity. Geography values as `'SRID=4326;POINT(lng lat)'`. Major edits notify the business at once; minor ones go into the daily digest |
+| `admin-restore` → `admin_restore_version` | `{ entity, id, version, reason }` | Creates a **new** version with the old content. History is never rewritten |
+| Image re-crop | Admin UI uses `media-sign` with admin rights, then `admin-edit` with the new URL | ADM-05 |
+| Versions list | `GET /rest/v1/content_versions?entity=eq.offer&entity_id=eq.X&order=version.desc` | Before/after and changed fields |
+
+Links: ADM-04, 05, 07, 08.
+
+### 11.3 Cases and strikes
+
+| Call | Purpose |
+| ----- | ----- |
+| RPC `admin_get_cases(p_status?, p_priority?, p_city?, p_assigned?, p_cursor?)` (new) | Queue with timers (high priority: time since creation; others: business deadline) |
+| `GET /rest/v1/reports?case_id=eq.X` + `case_messages` | Full detail including photos (signed 5-min URLs from `case-attachments`) |
+| RPC `admin_case_message(p_case, p_body, p_visible_to, p_set_status?)` | Message student, business, both, or internal note |
+| RPC `admin_resolve_case(p_case, p_outcome, p_upheld, p_actions, p_student_message?, p_business_message?)` | Actions: `strike`, `pause_offer`, `suspend_business`, `give_back[]` (redemptions reversed so the student can redeem again) |
+| RPC `admin_revoke_strike(p_strike_id, p_reason)` (new) | Removes a strike given in error. Recomputes standing |
+| `GET /rest/v1/strikes?business_id=eq.X` | Strike history |
+
+Links: ADM-18–23 · D47, D48.
+
+### 11.4 Students
+
+| Call | Purpose | Roles |
+| ----- | ----- | ----- |
+| RPC `admin_search_students(p_q, p_cursor)` (new) | Search by email, member code or name. Returns minimal fields | super_admin, support |
+| `GET` profile, verifications, devices, redemptions, cases (RLS for admins) | Student detail | super_admin, support (moderator read) |
+| RPC `admin_set_user_status(p_user, p_status, p_reason)` (new) | Suspend, ban, reactivate | super_admin, support |
+| RPC `admin_set_verification(p_user, p_action, p_expires_at?, p_reason)` (new) | Extend expiry, expire now, mark alumni | super_admin, support |
+| `admin-user-signout` (Edge Function, new) `{ user_id }` | Revoke all devices and sessions | super_admin, support |
+| `data-export` / `account-delete` with `{ user_id }` (admin variants) | Data requests received by email | super_admin, support |
+| `admin-view-as` (P1b) | Read-only session as the user, red banner, fully logged | super_admin, support |
+
+Links: ADM-24, 28.
+
+### 11.5 Businesses, plans and branches
+
+| Function | Request | Purpose |
+| ----- | ----- | ----- |
+| `admin-business-create` (Edge Function, new) | business + branches + optional offers, `{ send_claim: boolean, email? }` | Profile set up for a business to claim (ADM-26). Status can be pre-approved |
+| `admin-business-import` (Edge Function, new) | CSV upload (name, address, Google place ID, category, contact) | Bulk create for Bath. Returns a row-by-row report. Duplicates skipped |
+| RPC `admin_mark_owner_verified(p_business, p_method, p_note)` (new) | method: `phone`, `email_domain`, `google_listing` | Ownership check (ADM-27). Sets `owner_confirmed = true` if it was an acting-owner account |
+| `admin-set-plan` (Edge Function, new) | `{ business_id, plan, loyalty, plan_exception?, reason }` | Manual plan changes and exceptions. Updates Stripe where a subscription exists (ADM-41) |
+| `admin-fp-settings` → table `cities` + business fields | places per city, discount, duration | ADM-45 |
+| `branch-create` with admin rights | `{ business_id, branch }` | Add a branch to an owner's account (ADM-69). Owner notified |
+| `admin-branch-move` (Edge Function) | `{ branch_id, target_business_id, mode: "move" | "merge_into", target_branch_id? , reason }` | Moves branch with offers (where only valid there), punch cards (stamps kept), history, devices, managers. Billing credit via `billing-sync`. **Reversible for 30 days** with `{ undo_move_id }`. Errors: `move_conflict` (slug clash), `forbidden` |
+| `GET` accounts with `owner_confirmed = false` | List with days since sign-up | ADM-72 |
+
+Links: ADM-25–27, 41, 45, 69, 70, 72 · F37.
+
+### 11.6 Cities, launch schedule, universities
+
+| Call | Purpose |
+| ----- | ----- |
+| `POST/PATCH /rest/v1/cities` | Status, launch date, places, Guarantee target and deadline, centre (super_admin, sales) |
+| `POST/PATCH/DELETE /rest/v1/launch_schedule` | Plan offer release times per city |
+| RPC `admin_apply_launch_schedule(p_city)` | Copies planned release times into `offers.starts_at` for offers not yet live |
+| `POST/PATCH /rest/v1/universities`, `university_domains`, `campuses` | Reference data |
+| RPC `admin_resolve_domain_request(p_request, p_approve, p_university_id?, p_domain?)` (new) | Approve adds the domain and sends an inbox message to everyone who requested it: "You can verify now". They still confirm by code (no auto-verify without proof) |
+
+Links: ADM-30–39, 65.
+
+### 11.7 Settings, flags, legal, help
+
+| Call | Who | Notes |
+| ----- | ----- | ----- |
+| `GET/PATCH /rest/v1/settings` | super_admin (all read) | Audited. `client_visible` decides what apps receive via `get_client_settings()` |
+| `GET/PATCH /rest/v1/feature_flags` | super_admin | Server-side mirror of security-relevant PostHog flags |
+| `GET/PATCH /rest/v1/app_config` | super_admin | Min/recommended versions, maintenance mode |
+| `legal_documents` table (new, B6) | super_admin | Publishing a **major** version sets `requires_reacceptance`; apps then show the accept screen and write `consent_records` |
+| `help_articles` table (new, B6) | super_admin, support | Public read of published articles |
+| `GET /rest/v1/audit_log` | super_admin, finance (all), others (own actions) | Filter by entity and actor |
+
+Links: ADM-61, 62, 63, 67.
+
+### 11.8 Partners, payouts, affiliate
+
+| Function | Purpose |
+| ----- | ----- |
+| `admin-partner-decide` (Edge Function, new) `{ partner_id, decision: approve | reject | suspend | reactivate, code?, rate_override_minor?, note? }` | Approve sets `status = active`, confirms the code (`partner_code_taken` if used), emails the partner |
+| `PATCH /rest/v1/partners`, `partner_campaigns` | Rates and time-boxed campaigns |
+| `partner-payout-export` (Edge Function) `{ period: "YYYY-MM" }` | CSV of due payouts (partner, amount, decrypted bank or PayPal details, reference) to Storage `exports/payouts/`, 24 h signed URL. **finance or super_admin only.** Download is audited |
+| RPC `admin_mark_payout_paid(p_payout, p_reference)` (new) | Payout → `paid`, its earnings → `paid`. Queues `partner.statement` |
+| `POST/PATCH /rest/v1/affiliate_offers` | Online offer manager (ADM-66) |
+| `affiliate-import` (Edge Function) `{ network, csv }` | Matches commission rows to `click_id`, sets `commission_status` and amount. Returns matched, unmatched and duplicate counts |
+
+### 11.9 Statistics
+
+| RPC (new) | Returns | Roles |
+| ----- | ----- | ----- |
+| `admin_platform_stats(p_from, p_to, p_city?, p_university?, p_partner?)` | Verified students, members, businesses live, redemptions, weekly redeeming students (North Star), DAU/MAU, unconfirmed-location rate | All admins |
+| `admin_city_progress(p_city)` | Guarantee progress, launch target (D25) status, places sold | All admins |
+| `admin_finance_stats(p_from, p_to, p_city?)` | Revenue by type and city, FP sales, upcoming renewals (next 90 days) with expected value, affiliate commission (pending/approved), partner spend vs budget | super_admin, finance (sales read) |
+
+Links: ADM-32, 57–60 · F34.
+
+---
+
+## 12. Partner (F14)
+
+### 12.1 `partner-apply` (Edge Function)
+
+```ts
+export const PartnerApplyReq = z.object({
+  name: z.string().trim().min(2).max(80),                   // society or person
+  type: z.enum(["society", "ambassador", "individual"]),
+  university_id: Uuid.optional(), city_id: Uuid,
+  requested_code: z.string().regex(/^[A-Za-z0-9]{4,12}$/).optional(),
+  contact_email: z.string().email(),
+  social_links: z.record(z.string().url()).default({}),
+  expected_reach: z.string().max(200),
+  terms_version: z.string(),
+  captcha_token: z.string(),
+});
+export const PartnerApplyRes = z.object({ partner_id: Uuid, status: z.literal("applied") });
+```
+
+Caller: signed in (B5). Creates `partners (status applied)` and `partner_users (lead)`. Stores consent for partner terms. Errors: `partner_code_taken`, `validation_failed`, `rate_limited`. Rate limit 3 per day per IP + CAPTCHA. Links: PTR-01, 02.
+
+### 12.2 Partner reads
+
+| Call | Returns | Notes |
+| ----- | ----- | ----- |
+| RPC `get_partner_summary(p_partner)` (new) | Code, link (`stuco.app/r/{code}`), current rate and campaign, sign-ups, verified, first redemptions, earnings by status (pending, held, available, paid), next milestone, budget note when cash is paused | RLS: partner members only |
+| `GET /rest/v1/referrals?partner_id=eq.X` | Dates and statuses only. **No names or emails** |  |
+| `GET /rest/v1/partner_earnings`, `partner_payouts` | Ledger and payouts |  |
+| QR code | Generated in the browser from the link | No endpoint needed |
+
+### 12.3 `partner-payout-details` (Edge Function)
+
+`{ partner_id, method: "bank" | "paypal" | "students_union", details: {...} }`. Lead only. Encrypted with the Vault key into `private.partner_payout_details`. **Never returned in full**: reads show the last 4 characters only. Audited. Links: PTR-02.
+
+### 12.4 Statements
+
+| Mechanism | Detail |
+| ----- | ----- |
+| Monthly (P1) | `cron-dispatch` job `partner_statements` on the 2nd of the month emails each active partner a summary and CSV (PTR-13) |
+| On demand (P1b) | `partner-statement` `{ partner_id, period }` → 24 h signed URL to a CSV |
+
+Links: PTR-05–07, 09, 13 · D36–D39.
+
+---
+
+## 13. Notifications core (F15; built, switched off for marketing)
+
+### 13.1 Enqueue (SQL, internal)
+
+Callers never send email or push directly. They call **`private.enqueue(type, recipient, business_id, payload, dedupe_key)`** inside their own transaction. A rolled-back transaction sends nothing.
+
+### 13.2 `notify` (Edge Function, internal only)
+
+| Field | Value |
+| ----- | ----- |
+| **Caller** | `notify_kick` cron (every minute, only when the queue has work) or `pg_net` straight after commit. Requires `x-cron-secret` |
+| **Batch** | Up to 200 queued rows, `FOR UPDATE SKIP LOCKED` |
+| **Links** | NTF-01–04, 06, 07, 11, 12, 19, 27, 39–41 |
+
+**Pipeline per message:**
+
+| Step | Check | Held-back reason logged |
+| ----- | ----- | ----- |
+| 1 | Kill switch (`notifications.kill_switch`) on and type isn't `essential` | `kill_switch` |
+| 2 | `notification_types.enabled` | `type_off` |
+| 3 | Type's `flag_key` on in `feature_flags` | `flag_off` |
+| 4 | Recipient active, not deleted, email not suppressed | `recipient_inactive` / `suppressed` |
+| 5 | Preferences (`private.check_preferences`): explicit row, else `default_on`. Marketing also needs a current marketing consent record | `pref_off` |
+| 6 | Limits (`private.check_limits`), **only if `counts_toward_limits`**: 1/day, 3/week, 4 h gap, 1 per business per week | `daily_limit`, `weekly_limit`, `gap`, `per_business` |
+| 7 | Quiet hours (22:00–08:00 local): defer `not_before`, don't drop | `quiet_hours` (deferred) |
+| 8 | Channels allowed ∩ user's channels | — |
+| 9 | Render template (React Email for email, short text for inbox), send, log | `failed` on provider error (retry up to 3 times) |
+
+**At launch** only `essential` and `transactional` types are enabled. None count towards limits, so steps 6–7 never trigger, but **they're unit-tested now** (architecture §9.6).
+
+### 13.3 Types sent at launch
+
+| Key | Channels | Trigger |
+| ----- | ----- | ----- |
+| `verify.code`, `verify.result` | email, inbox | Verification |
+| `account.device_revoked`, `account.deletion`, `account.inactive_warning` | email (+ inbox) | Device limit, deletion, inactivity |
+| `case.update`, `case.business_new`, `case.business_reminder` | inbox, email | Reports |
+| `wallet.reward_ready` | inbox | Punch card full |
+| `content.status_changed`, `content.edited_by_stuco` | inbox, email | Moderation, admin edits |
+| `billing.receipt`, `billing.renewal_reminder`, `billing.payment_failed`, `billing.guarantee_extended` | email, inbox | Billing |
+| `business.invite` (new type, add to seed) | email | Invites |
+| `partner.statement` | email | Monthly |
+
+### 13.4 Inbox and preferences (clients)
+
+| Call | Purpose |
+| ----- | ----- |
+| `GET /rest/v1/notifications?order=created_at.desc&limit=31` (cursor as §1.7) | Inbox list. Business users filter by `business_id` |
+| `GET /rest/v1/notifications?read_at=is.null&select=count` | Unread badge |
+| `PATCH /rest/v1/notifications?id=eq.X { read_at }` | Mark read (only `read_at` editable, trigger-protected) |
+| RPC `mark_all_notifications_read(p_business_id?)` (new) | Mark all read |
+| `DELETE /rest/v1/notifications?id=eq.X` | Remove from inbox |
+| `GET /rest/v1/notification_types?user_controllable=eq.true&enabled=eq.true` | Which toggles to show. **At launch: account emails and marketing opt-in only** |
+| `POST /rest/v1/notification_preferences` (upsert) | Change a toggle |
+| `POST /rest/v1/business_mutes` / `DELETE` | Mute a business (ready for P2) |
+
+### 13.5 `resend-webhook` (Edge Function, new)
+
+Resend bounce and complaint events (signature checked) → `private.email_suppressions`. A bounce on a **university** address during the yearly re-check marks the verification for the graduation flow (STU-17). ⚠️ Verify Resend's webhook signing method.
+
+### 13.6 P2 additions (stubs return `feature_disabled` now)
+
+`push-register` (Expo push token), `business-notification-request`, `admin-campaign-send`, weekly email job. Their schemas are written when P2 starts, using the D41–D45 rules.
+
+---
+
+## 14. Migration `0017_api_support.sql`: gaps found while writing this spec
+
+> **Repo note:** `0017` is already taken by `0017_service_rpcs.sql`, so this migration will be written as **`supabase/migrations/0020_api_support.sql`**. Not yet written. This section is the source of truth for its contents.
+
+Everything below is referenced in Parts 1–3. **Re-run the grants block afterwards** (service-only for `svc_*`, authenticated for user RPCs, admin RPCs check `is_admin()` inside).
+
+### 14.1 New RPCs
+
+| Function | Caller | Part / § |
+| ----- | ----- | ----- |
+| `set_marketing_consent(p_granted)` | authenticated | 1 §4.3 |
+| `get_brand_page(p_brand_slug)` | anon, authenticated | 1 §5.6 |
+| `get_branch_page(p_brand_slug, p_branch_slug)` | anon, authenticated | 1 §5.6 |
+| `get_offer_detail(p_offer_id, p_branch_id)` | anon, authenticated | 1 §5.6 |
+| `get_business_cases(p_business_id, p_status, p_case_id, p_cursor)` | authenticated (owner/manager) | 2 §9.14 |
+| `get_device_today()` | authenticated (staff device) | 2 §9.8 |
+| `submit_punch_card_template(p_template)` | authenticated | 2 §8.5 |
+| `set_template_paused(p_template, p_paused)` | authenticated | 2 §8.5 |
+| `quick_create_offer(...)` | authenticated | 2 §9.11 |
+| `duplicate_offer(p_offer_id, p_branch_ids)` | authenticated | 2 §9.11 |
+| `get_go_live_checklist(p_business)` | authenticated | 2 §9.1 |
+| `get_billing_summary(p_business)` | authenticated (owner) | 3 §10.6 |
+| `mark_all_notifications_read(p_business_id)` | authenticated | 3 §13.4 |
+| `get_partner_summary(p_partner)` | authenticated (partner) | 3 §12.2 |
+| `admin_get_queue`, `admin_get_cases`, `admin_revoke_strike`, `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin_mark_owner_verified`, `admin_resolve_domain_request`, `admin_mark_payout_paid`, `admin_platform_stats`, `admin_city_progress`, `admin_finance_stats` | authenticated + `is_admin(roles)` | 3 §11 |
+| `private.set_loyalty_state(p_business, p_enabled)` | service only | 2 §8.4 |
+
+### 14.2 New Edge Functions (add to architecture §6.4)
+
+`student-device-revoke`, `account-delete-cancel`, `business-submit`, `join-request-decide`, `ownership-transfer` (P1b), `branch-create`, `branch-set-status`, `team-remove`, `offer-live-edit`, `billing-choose-free`, `billing-resume`, `billing-loyalty-toggle`, `admin-moderate` (wrapper), `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-details`, `partner-statement` (P1b), `resend-webhook`, `health`.
+
+### 14.3 Schema changes
+
+| Change | Why |
+| ----- | ----- |
+| `offers.client_ref text`, unique per `(business_id, client_ref)` | Quick Create idempotency |
+| `profiles.login_email` sync trigger on `auth.users` email change (`auth-email-sync`) | Linked identities can change the login email |
+| `branches.billing_pending boolean` | Stripe outage during branch creation (§10.4) |
+| `public.legal_documents (id, document, version, body_md, major, published_at, requires_reacceptance)` | ADM-62 (B6) |
+| `public.help_articles (id, audience, category, slug, title, body_md, status, sort_order, updated_at)` | ADM-61 (B6) |
+| `private.branch_moves (id, branch_id, from_business, to_business, snapshot jsonb, moved_at, undone_at)` | 30-day undo for `admin-branch-move` |
+| Seed: notification type `business.invite`; setting `redeem.location_max_age_s = 60` | §9.5, §7.1 |
+| Error code `location_stale` added to the catalogue (§2.5) | G8 |
+
+---
+
+## 15. Outbound brand webhooks and Brand API (P2 placeholder)
+
+### 15.1 Outbound webhooks
+
+| Event | When |
+| ----- | ----- |
+| `offer.status_changed` | Approved, live, paused, sold out, ended |
+| `code.revealed` | Student reveals a unique or shared brand code |
+| `redemption.confirmed` | Swipe or scan confirmed at a brand branch |
+| `redemption.reversed` | Undo or give-back |
+| `code_pool.low_stock` / `code_pool.empty` | Unique codes running out |
+
+**Envelope:**
+
+```json
+{
+  "id": "evt_01J…", "type": "redemption.confirmed", "created_at": "2028-10-01T12:00:00Z",
+  "api_version": "v1", "brand_id": "…",
+  "data": { "offer_id": "…", "branch_id": "…", "redemption_id": "…",
+            "method": "offer_scan", "tier": "verified_student", "local_date": "2028-10-01" }
+}
+```
+
+**No student names, emails or IDs are sent to brands**, only tier and an opaque redemption ID.
+
+| Rule | Detail |
+| ----- | ----- |
+| Signing | `X-Stuco-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`. Brands reject timestamps older than 5 min |
+| Delivery | At least once. Brands de-duplicate on `id` |
+| Retries | Exponential backoff for 24 h (1 min → 6 h). Endpoint disabled after 3 days of failures, brand emailed |
+| Tables (P2) | `brand_api_keys`, `brand_webhook_endpoints`, `webhook_deliveries` |
+
+### 15.2 OpenAPI 3.1 skeleton (Brand API, P2)
+
+```
+openapi: 3.1.0
+info:
+  title: STUCO Brand API
+  version: "1.0.0"
+  description: >
+    Public API for brand partners (P2). Manage offers, branches and unique code pools,
+    check student status at the till, and read redemption reports.
+    No personal data about students is returned.
+  contact: { name: STUCO Partnerships, email: partners@stuco.app }   # placeholder
+servers:
+  - url: https://api.stuco.app/v1
+  - url: https://api.staging.stuco.app/v1
+security:
+  - BrandKey: []
+
+tags:
+  - { name: Offers }
+  - { name: Branches }
+  - { name: CodePools }
+  - { name: StudentStatus }
+  - { name: Reports }
+  - { name: Webhooks }
+
+paths:
+  /offers:
+    get:
+      tags: [Offers]
+      summary: List your offers
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ContentStatus' } }
+      responses:
+        '200':
+          description: Page of offers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Offer' } }
+                  next_cursor: { type: [string, 'null'] }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Offers]
+      summary: Create an offer (goes to STUCO review)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/OfferInput' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Offer' } } } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /offers/{offer_id}:
+    parameters: [ { $ref: '#/components/parameters/OfferId' } ]
+    get:
+      tags: [Offers]
+      summary: Get an offer
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Offer' } } } }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [Offers]
+      summary: Update an offer (content changes are reviewed; dates and limits apply at once)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/OfferPatch' } } }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Offer' } } } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /branches:
+    get:
+      tags: [Branches]
+      summary: List your branches
+      parameters: [ { $ref: '#/components/parameters/Cursor' }, { $ref: '#/components/parameters/Limit' } ]
+      responses:
+        '200': { description: OK }
+        default: { $ref: '#/components/responses/Error' }
+  /branches/bulk:
+    post:
+      tags: [Branches]
+      summary: Create or update branches from your store locator (upsert by external_id)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { branches: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/BranchInput' } } } }
+      responses:
+        '202': { description: Accepted; results in the bulk job }
+        default: { $ref: '#/components/responses/Error' }
+
+  /code-pools/{pool_id}/codes:
+    parameters: [ { name: pool_id, in: path, required: true, schema: { type: string, format: uuid } } ]
+    post:
+      tags: [CodePools]
+      summary: Upload unique single-use codes
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                codes: { type: array, maxItems: 10000, items: { type: string, maxLength: 64 } }
+                expires_at: { type: [string, 'null'], format: date-time }
+      responses:
+        '200':
+          description: Upload result
+          content:
+            application/json:
+              schema: { type: object, properties: { added: { type: integer }, duplicates: { type: integer }, stock: { type: integer } } }
+        default: { $ref: '#/components/responses/Error' }
+
+  /student-status:
+    post:
+      tags: [StudentStatus]
+      summary: Check a STUCO ID at the till (no personal data returned)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { type: object, required: [id_token], properties: { id_token: { type: string, maxLength: 200 } } }
+                - { type: object, required: [backup_code], properties: { backup_code: { type: string, pattern: '^[0-9A-HJKMNP-TV-Z]{5}-?[0-9A-HJKMNP-TV-Z]{3}$' } } }
+      responses:
+        '200':
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid: { type: boolean }
+                  tier: { type: [string, 'null'], enum: [member, verified_student, alumni, null] }
+                  expires_at: { type: [string, 'null'], format: date }
+        default: { $ref: '#/components/responses/Error' }
+
+  /reports/redemptions:
+    get:
+      tags: [Reports]
+      summary: Aggregated redemptions by day, branch and campus
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: group_by, in: query, schema: { type: string, enum: [day, branch, campus, offer] } }
+      responses:
+        '200': { description: Rows; groups under 10 people are suppressed }
+        default: { $ref: '#/components/responses/Error' }
+
+  /webhook-endpoints:
+    get:  { tags: [Webhooks], summary: List endpoints, responses: { '200': { description: OK } } }
+    post:
+      tags: [Webhooks]
+      summary: Register an endpoint
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url: { type: string, format: uri }
+                events: { type: array, items: { $ref: '#/components/schemas/WebhookEvent' } }
+      responses:
+        '201': { description: Created; response includes the signing secret once }
+
+components:
+  securitySchemes:
+    BrandKey:
+      type: http
+      scheme: bearer
+      description: Brand API key (sk_live_… / sk_test_…). Scoped per brand; rotate in the brand console.
+  parameters:
+    Cursor: { name: cursor, in: query, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+    OfferId: { name: offer_id, in: path, required: true, schema: { type: string, format: uuid } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 16, maxLength: 128 } }
+  responses:
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  schemas:
+    ContentStatus:
+      type: string
+      enum: [draft, pending_review, changes_requested, rejected, scheduled, live, sold_out, paused, ended, archived]
+    Audience: { type: string, enum: [students_only, everyone] }
+    Offer:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        audience: { $ref: '#/components/schemas/Audience' }
+        check_method: { type: string, enum: [swipe, offer_scan, till_code, online_link, online_code, unique_code] }
+        status: { $ref: '#/components/schemas/ContentStatus' }
+        branch_ids: { type: array, items: { type: string, format: uuid } }
+        total_quantity: { type: [integer, 'null'] }
+        redeemed_count: { type: integer }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: [string, 'null'], format: date-time }
+    OfferInput:
+      type: object
+      required: [title, description, terms, audience, check_method]
+      properties:
+        title: { type: string, minLength: 5, maxLength: 60 }
+        description: { type: string, minLength: 20, maxLength: 500 }
+        terms: { type: string, maxLength: 1000 }
+        audience: { $ref: '#/components/schemas/Audience' }
+        check_method: { type: string }
+        branch_ids: { type: array, items: { type: string, format: uuid } }
+        code_pool_id: { type: [string, 'null'], format: uuid }
+        total_quantity: { type: [integer, 'null'], minimum: 1 }
+        frequency: { type: string, enum: [first_visit, daily, weekly, unlimited] }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: [string, 'null'], format: date-time }
+    OfferPatch: { allOf: [ { $ref: '#/components/schemas/OfferInput' } ], description: All fields optional }
+    BranchInput:
+      type: object
+      required: [external_id, name, address_line1, town, postcode, country_code, lat, lng]
+      properties:
+        external_id: { type: string, maxLength: 64 }
+        name: { type: string }
+        address_line1: { type: string }
+        town: { type: string }
+        postcode: { type: string }
+        country_code: { type: string, minLength: 2, maxLength: 2 }
+        lat: { type: number }
+        lng: { type: number }
+        opening_hours: { type: object }
+    WebhookEvent:
+      type: string
+      enum: [offer.status_changed, code.revealed, redemption.confirmed, redemption.reversed, code_pool.low_stock, code_pool.empty]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: object }
+            request_id: { type: string }
+            retry_after: { type: [integer, 'null'] }
+```
+
+**Brand API rules (P2):** rate limit 600 requests per minute per key (⚠️ to confirm when built), `Sunset` header for deprecations with 6 months' notice, separate test keys against staging, every call audited with `actor_type = 'brand'`.
+
+---
+
+## 16. Endpoint index and developer checklist
+
+### 16.1 Endpoint index (P1 unless marked)
+
+| Area | Edge Functions | RPCs / tables |
+| ----- | ----- | ----- |
+| Auth & account | `profile-bootstrap`, `verify-uni-start`, `verify-uni-confirm`, `device-register`, `student-device-revoke`, `account-delete`, `account-delete-cancel`, `data-export` | `profiles` (PATCH), `set_marketing_consent`, `domain_requests` (POST), `student_devices` (GET) |
+| Discovery | — | `compute_feed`, `map_branches`, `nearby_branches`, `search_offers`, `you_are_here`, `get_brand_page`, `get_branch_page`, `get_offer_detail`, `get_offer_state`, `record_offer_view`, `v_public_*`, `favourites`, `follows` |
+| QR & wallet | `scan`, `health` | `get_my_wallet`, `get_my_history` |
+| Redemption | `redeem-swipe`, `scan-action`, `reveal-code`, `affiliate-click`, `undo` | — |
+| Punch cards | `scan-action`, `stamp-correct` | `punch_card_templates`, `submit_punch_card_template`, `set_template_paused` |
+| Business | `places-proxy`, `business-signup`, `business-submit`, `invite-send`, `invite-accept`, `join-request-decide`, `ownership-transfer` (P1b), `branch-create`, `branch-set-status`, `team-remove`, `device-link-create`, `device-link-claim`, `device-revoke`, `media-sign`, `offer-live-edit`, `report-create` | `get_my_business_context`, `get_go_live_checklist`, `quick_create_offer`, `duplicate_offer`, `offers`, `offer_branches`, `submit_offer`, `owner_review_offer` (P1b), `set_offer_paused`, `get_business_cases`, `case_business_reply`, `case_student_reply`, `business_stats`, `get_device_today` |
+| Billing | `stripe-checkout`, `stripe-webhook`, `billing-choose-free`, `billing-resume`, `billing-loyalty-toggle`, `billing-sync` (internal), `stripe-portal` (P1b) | `subscriptions`, `invoices`, `get_billing_summary` |
+| Admin | `admin-moderate`, `admin-edit`, `admin-restore`, `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-branch-move`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-export`, `affiliate-import`, `revalidate-web` | all `admin_*` RPCs, reference tables, `settings`, `feature_flags`, `app_config`, `legal_documents`, `help_articles`, `audit_log` |
+| Partner | `partner-apply`, `partner-payout-details`, `partner-statement` (P1b) | `get_partner_summary`, `referrals`, `partner_earnings`, `partner_payouts` |
+| Notifications | `notify` (internal), `resend-webhook`, `cron-dispatch` (internal) | `notifications`, `mark_all_notifications_read`, `notification_types`, `notification_preferences`, `business_mutes` |
+
+### 16.2 Checklist before building
+
+| ✓ | Item |
+| ----- | ----- |
+| ☐ | Put all zod schemas from this spec into `packages/core/schemas/` and import them in Edge Functions (Deno import map) |
+| ☐ | Build `_shared/` once: auth context, zod wrapper, error mapper (§1.5, §2), idempotency (§1.6), rate limiter, logger without PII, Sentry |
+| ☐ | Add migration `0020_api_support.sql` (§14; called 0017 in this spec) and re-run the function grants |
+| ☐ | Create Stripe products and prices with the lookup keys in §10.0 **in test mode**, and test the full Founding Partner → year-2 renewal with **test clocks** (including Guarantee extension and failed payment) |
+| ☐ | Write contract tests: each Edge Function returns the documented errors for its main refusal paths |
+| ☐ | Generate typed clients in `packages/api/edge/` from the schemas |
+| ☐ | Add `location_stale` and the new types (`business.invite`) to the catalogue and seed |
+| ☐ | Run the concurrency test for "first N" against `redeem-swipe` end to end, not just the SQL (k6, 300 attempts on 50 units) |
+
+### 16.3 ⚠️ Things to verify
+
+1. Supabase manual identity linking and unlinking, and whether unlinking the last identity is blocked (§4.4).
+2. Supabase anonymous sign-in with CAPTCHA for staff devices (§9.8).
+3. `realtime.send` timing relative to commit (§7.6).
+4. Stripe: Subscription Schedules with a forever coupon on phase 2, immediate proration for extra locations (B2), shifting phase 1 end for the Guarantee (B3), Smart Retries roughly matching 14 days.
+5. Google Places caching and storage terms, and current SKU pricing (§9.2).
+6. Each affiliate network's sub-ID parameter name (§7.4).
+7. Resend webhook signing (§13.5).
+8. Consumer law on auto-renewal notices (DMCC Act 2024 subscription rules) before the first renewals in September 2028. This needs a solicitor.

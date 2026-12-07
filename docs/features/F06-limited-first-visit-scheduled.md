@@ -1,0 +1,35 @@
+# F06: Limited-quantity, first-visit and scheduled offers
+
+> Source: STUCO Feature Specification v3.0 / PRQ v10 — F06.
+
+**Purpose:** Create real urgency to go into the shop, at no cost to STUCO, using one simple offer type.
+**PRQ:** STU-45, 46, 76 · BP-35, 36, 92 · ADM-65
+
+## How it works
+
+| Setting | Behaviour |
+| ----- | ----- |
+| **First N to redeem** | Only the first N **confirmed redemptions in the shop** get the offer. **No claiming or reserving in advance.** When the count reaches 0, the offer shows "All gone" |
+| **Shared or per branch** | Either one total across all branches, or a separate number for each branch |
+| **First visit only** | Each person can use it **once per business** (across all its branches). It's for anyone who hasn't redeemed at that business on STUCO before, so not only people new to STUCO |
+| **Scheduled start** | Shows a **"Starts at 12:00" countdown**. Admins stagger these across launch week (ADM-65) |
+| **Audience** | Works with either Students only or Everyone |
+
+## What counts as one redemption
+
+A completed swipe (method A), a confirmed scan (method B), or a code being shown (method C).
+
+## Rules
+
+* The live count shows what's left **at the branch the student is looking at**. "Running low" appears at 20% or less (D24).
+* **Nothing is ever reserved.** If an offer ends before its quantity runs out, it simply ends. There are no unused claims.
+* If the last unit is redeemed by two people at exactly the same moment, only one redemption succeeds.
+* Limited-quantity and first-visit offers are **optional** for businesses. The sign-up wizard suggests them.
+* City launch target: see D25.
+
+## Edge cases
+
+* The offer sells out while the student is travelling to the shop → "All gone at this branch". The app shows other branches that still have some, if the business has any.
+* Someone who isn't verified taps a Students-only offer → they're taken through verification and then brought back to the offer.
+
+**Track:** limited_viewed, limited_redeemed, sold_out (branch), first_visit_redeemed, scheduled_viewed

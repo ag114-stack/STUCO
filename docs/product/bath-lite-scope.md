@@ -1,0 +1,74 @@
+# Bath Lite scope
+
+> **Status: DRAFT, derived.** The formal Bath Lite scope agreement has not been written yet (OQ-SCOPE-01; the test plan §1 and the DB design document list it as still to write). This page reconstructs the scope from the "Bath Lite" status recorded against each user flow, the feature-specification phase labels and the test plan. Replace it with the signed agreement when it exists, and keep it as the scope gate referenced in `CLAUDE.md`.
+>
+> Source: `_import/STUCO Documentation.md` — User Flows v1.0 §0.2–0.3 (flow index), Batch 2 scope table, Batch 3 summary and per-flow "Bath Lite workaround" notes; Technical Architecture Document v1.0 §17.1; Feature Specification v3.0 phase labels; Test Plan §1 and the scope note on deferred cases.
+
+## Rule of thumb
+
+Build the **money-and-trust core** first: auth, offers, redemption methods A/B/C, punch cards, moderation, Founding Partner checkout. Everything else sits behind feature flags or in P1b (Architecture §17.1, "Scope" risk).
+
+Legend (User Flows §0.2): ✅ **IN** (in the launch build) · ⏩ **LATER** (comes after launch, with a manual workaround; designed now at lower priority) · ⛔ **Out of P1** (P1b or later).
+
+## Flow-level scope
+
+Column "From" gives where the row came from: **FI** = flow index (User Flows §0.3), **B2** = Batch 2 scope table, **B3** = Batch 3 summary, **Fn** = the text of flow *n*.
+
+| # | Flow | Spec / PRQ | Bath Lite | Launch workaround or note | From |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Student sign-up | F01 | ✅ | — | FI |
+| 2 | "I've started studying" | F02 | ✅ | — | FI |
+| 3 | University email verification (incl. unknown domain) | F02 | ✅ | — | FI |
+| 4 | Yearly re-check and Alumni | F02 · STU-17, 18 | ⛔ P1b | First verifications expire in September 2028, so this only needs to be built during P1b | FI, F4 |
+| 5 | Discovery: feed → deal → redeem | F03, F04 | ✅ | — | FI |
+| 6 | Method A: swipe | F05 | ✅ | — | FI |
+| 7 | Method B: offer QR scan | F05, F11 | ✅ | — | FI |
+| 8 | Method C: till code reveal | F05 | ✅ | — | FI |
+| 9 | First-visit and limited offer sold-out paths | F06 | ✅ | — | FI |
+| 10 | Scheduled offer countdown | F06 | ✅ | — | FI |
+| 11 | Punch card stamp and reward | F07 | ✅ | — | FI |
+| 12 | Report: "Store wouldn't accept this" | F08 | ✅ (My reports list ⏩) | — | FI |
+| 13 | Business sign-up wizard (owner / acting owner / join brand) | F09, F37 | ✅ owner path · ⏩ acting owner and join brand | Founder creates these businesses with a claim invite (Flow 14). Acting-owner reminder after 60 days and admin list ADM-72 are part of the LATER path | FI, B2, F13 |
+| 14 | Claim invite (profile set up by STUCO) | F09 | ✅ | Used as the workaround for flows 13 and 22 | FI, B2 |
+| 15 | Staff device linking | F11 | ✅ | Linking by a manager is LATER (owner only at launch) | FI, B2, F15 |
+| 16 | Quick Create | F36 | ✅ | Publishing by a manager within their branches is LATER | FI, B2, F16 |
+| 17 | Full offer form ("More options") | F10 | ✅ simplified | Per-branch limits (and "per branch" quantity) are LATER. A manager editing an offer that covers other branches (read-only, "Managed by owner") is LATER | FI, B2, F17 |
+| 18 | Live edit → changes pending | F10 | ✅ | — | FI, B2 |
+| 19 | Manager vs owner permissions | F18 | ⏩ | Only **Owner** and **Staff** exist at launch; managers arrive after acceptance. *Conflict:* the flow index says "owner only at launch", Batch 2 and Flow 19 say "owner + staff only at launch"; the latter is used here | FI, B2, F19 |
+| 20 | Issues inbox reply | F08 | ✅ portal · ⏩ in the app | Deadline reminders (BP-45) are LATER: the founder chases unanswered cases by WhatsApp. Strikes automation is LATER: the founder applies it manually | FI, B2, F20 |
+| 21 | Admin moderation (approve with edits, request changes, reject) | F12 | ✅ | Restore button is LATER: the admin copies old values back in with the edit tool | FI, B3, F21 |
+| 22 | Admin move or merge a branch | F37 · ADM-70 | ⛔ P1b (FI) / ⏩ LATER, manual at launch (B3) | The founder handles cases one by one using "add branch" and claim invites | FI, B3, F22 |
+| 23 | Founding Partner checkout | F13 | ✅ (Payment Link version) | No reservation with a Payment Link, so the founder watches the place count by hand near 50. A script creates the year-2 schedules before September 2028 | FI, B3, F23 |
+| 24 | Renewal and Loyalty toggle | F24 · BP-100, BP-101 | ⏩ | Must be live before the first renewals in September 2028 | FI, B3, F24 |
+| 25 | Partner apply → earnings → payout | F14 | ✅ (manual / CSV statements) | Application, codes, earning rules and the monthly CSV statement are built for launch. The partner dashboard is ⏩ P1b | FI, B3, F25 |
+| 26 | Account deletion | F21, F30 | ✅ | "Download your data" is admin-run on request at launch | FI, B3, F26 |
+| 27 | Waitlist and suggest a business | F29 · STU-36, 37 · ADM-29, 33 | ⏩ (web form at launch) | Both buttons open a simple web form, and the founder keeps a spreadsheet | FI, B3, F27 |
+
+## Other LATER items found in the source
+
+| Item | Status | Workaround / note | From |
+| --- | --- | --- | --- |
+| Business app scanning without a connection | Needs a connection in P1. Offline stamps come in P2 (BA-15) | — | Architecture §4.4 |
+| Device attestation (Apple App Attest, Play Integrity) | P1b option | — | Architecture §8.2, §17.2 |
+| Admin "View as user" | P1b | — | Architecture §8.5 |
+| Point-in-time recovery | Not needed at P1. Revisit at about 30 cities | Own nightly export | Architecture §12.4 |
+
+## Feature flags off at launch
+
+Seeded off in `supabase/migrations/0019_seed_reference.sql`: `events_tab`, `verify_reminders`, `partner_dashboard`, `owner_approval` (P1b); `id_photo_verification` (P2 UK, P3 India); `ntf_push_prompt`, `ntf_marketing`, `ntf_business`, `ntf_followed`, `ntf_events`, `ntf_weekly_email`, `ntf_sponsored`, `boost`, `brand_console` (P2). The analytics dictionary also proposes `onboarding_tips` and `app_rating_prompt` (P1b, not yet seeded) and three P1 kill switches. See [../architecture/analytics-events.md](../architecture/analytics-events.md) §7.
+
+## P1b / P2 features (check before building)
+
+From the Feature Specification v3.0 phase labels (P1b = first term after launch; P2 = UK scale and money-making features):
+
+- **P1b:** Events (F19); yearly re-check and Alumni (F02); hometown prompt (F02); automatic moderation checks (F12); quick 👍/👎 after a redemption and feedback analytics (F21, F23); partner dashboard (F14); drafts, copying and scheduling in the offer form (F10); per-manager permission switches (F18); owner approval of manager content (flag `owner_approval`); admin move/merge (F37); weekly business summary email (F23); renewal and conversion (F24); Stripe customer portal (F24).
+- **P2:** push notifications and business messaging (F25); weekly email and offer value score (F26); Boost and sponsored placement (F27); brand console, unique single-use codes, barcodes and brand API (F28, P2/P3); student ID photo verification in the UK (F02, D03); free trial, monthly billing, self-service plan changes, promo codes and Boost credit (F24, D34); business data export and audience breakdown (F23); home screen widget (F05); hometown offers (D52); offline stamps (BA-15).
+- **P3:** international markets (F33); alerts near followed branches (F05, off by default).
+
+## Test plan scope
+
+Until the scope agreement exists, the test pack covers **every PRQ v10 row marked P1 and Must** (about 250 rows), plus P1 Should rows only on the redemption or payment path. P1b, P2 and later features are only checked to be **flagged off** in production (INF-31). When the scope agreement is written, mark any test case whose PRQ row has moved to P1b as **"Deferred"**; don't delete it (Test Plan §1 and the scope note; see `docs/qa/test-plan-1-strategy-and-student.md`).
+
+## Open scope questions
+
+See [../decisions/open-questions.md](../decisions/open-questions.md), section "Scope and build".

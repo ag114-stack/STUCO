@@ -1,0 +1,15 @@
+# F37: Branch-first sign-up and merging businesses
+
+> Source: STUCO Feature Specification v3.0 / PRQ v10 — F37.
+
+**PRQ:** BP-83, 96–98 · ADM-68–70, 72
+
+| Situation | What happens |
+| ----- | ----- |
+| **A.** The owner signs up | Normal sign-up |
+| **B.** A manager signs up, and the owner isn't on STUCO | They choose "I manage this location". The business is created with them as **acting owner** (full rights, marked "Owner not confirmed"). The app prompts them to **invite the owner**. When the owner accepts, ownership transfers and the acting owner becomes the branch manager. If no one is invited, there's a reminder after 60 days |
+| **C.** The brand is already on STUCO | Detected from Google's chain information, the website domain or the name: "Is this part of Costa?" They send a **request to join** to the owners. Once approved, the branch is added and the requester becomes its manager. If no one answers within 7 days, an admin decides |
+| **D.** A branch signed up on its own | An admin uses **Move or merge branch**. Offers, punch cards (with stamps kept), history, devices and managers all move. Billing is credited. Everyone is notified. It can be undone within 30 days |
+| **E.** Admins set everything up | Admins create the business and its branches for the owner to claim, or add branches to an existing account |
+
+**Rules:** there must always be one confirmed owner. Billing is at the business level (D32). **Owners can edit every branch.**
