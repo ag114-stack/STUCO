@@ -4,43 +4,46 @@ INF-02,F05,Security,QR code service,Backend,Must,P1,Not Started,• ID and offer
 INF-03,F31,Security,CAPTCHA and rate limits,Backend,Must,P1,Not Started,• Public forms
 INF-04,F31,Security,Security test,All,Must,P1,Not Started,• OWASP Top 10
 INF-05,F32,Security,Separate environments and secrets,Backend,Must,P1,Not Started,• Secrets manager
-INF-06,F31,Security,Device checks,App+Backend,Should,P1,Not Started,• As in D06–07
+INF-06,F31,Security,Device checks,App+Backend,Should,P1,Not Started,• As in D06–07 • Salted installation hash purged after 31 days
 INF-07,F05,Data,Redemption records,Backend,Must,P1,Not Started,• Counted once • Location-confirmed flag
 INF-08,F23,Data,View counts,Backend,Must,P1,Not Started,• Once per hour
 INF-09,F19,Data,Event interest,Backend,Should,P1b,Not Started,• One per person
 INF-10,F16,Data,Affiliate tracking,Backend,Must,P1,Not Started,• Click IDs
 INF-11,F32,Data,Results loaded in pages,Backend,Must,P1,Not Started,• 30 at a time
-INF-12,F32,Data,Product analytics,All,Must,P1,Not Started,• No personal data
+INF-12,F32,Data,Product analytics,All,Must,P1,Not Started,"• No personal data • PostHog EU strict opt-in, default Off on web and mobile; only initialises after consent • Turning it off stops capture immediately • Identified only by analytics_id, never the Supabase user ID"
 INF-13,F12,Data,Content version storage,Backend,Must,P1,Not Started,• Every change saved
 INF-14,F34,Data,Reporting database,Backend,Should,P2,Not Started,• Separate copy for reporting
-INF-15,F32,Jobs,Scheduled jobs,Backend,Must,P1,Not Started,• Scheduled offers go live • Expiries • Renewals • Alerts on failure
-INF-16,F20,Jobs,Deep links,Backend,Must,P1,Not Started,• Work even if the app is installed after tapping the link
-INF-17,F30,Privacy,Cookie banner,Web,Must,P1,Not Started,"• Accept, reject, customise"
-INF-18,F30,Privacy,Consent,All,Must,P1,Not Started,• Policies always reachable
+INF-15,F32,Jobs,Scheduled jobs,Backend,Must,P1,Not Started,• Scheduled offers go live • Expiries • Renewals • Alerts on failure • Location purge every 5 minutes • Nightly referral decoupling and budget-queue expiry • Day-21 privacy complaint alert
+INF-16,F20,Jobs,Deep links,Backend,Must,P1,Not Started,"• Work even if the app is installed after tapping the link • stuco.app/r/{code} passes ?ref= into web sign-up via URL/session, no persistent cookie • App paths: Play Install Referrer / iOS paste, with manual code fallback"
+INF-17,F30,Privacy,Cookie banner,Web,Must,P1,Not Started,"• Equal-weight Accept all / Reject all / Customise • Only Strictly Necessary cookies before consent; Preferences and Analytics Off by default • No referral or marketing cookies • Re-prompt every 12 months • Footer ""Cookie settings"" to withdraw"
+INF-18,F30,Privacy,Consent,All,Must,P1,Not Started,"• Policies always reachable • Marketing, analytics and waitlist consents unticked by default and logged in consent_records • Withdrawal takes effect immediately"
 INF-19,F30,Privacy,Location kept only briefly,Backend,Must,P1,Not Started,• 24 h maximum
-INF-20,F30,Privacy,Deletion and export,Backend,Must,P1,Not Started,• As in D05
-INF-21,"F30, F33",Privacy,Data protection laws,All,Must,P1 / P3,Not Started,"• UK GDPR, India DPDP, Swiss nFADP"
+INF-20,F30,Privacy,Deletion and export,Backend,Must,P1,Not Started,• As in D05 • Deletion blocked with last_owner while the user is a business's only owner; the finalise job skips such users
+INF-21,"F30, F33",Privacy,Data protection laws,All,Must,P1 / P3,Not Started,"• UK GDPR, India DPDP, Swiss nFADP • DPA 2018 s. 164A complaints handled (INF-46) • PECR consent for cookies and marketing"
 INF-22,F30,Privacy,ID photo storage,Backend,Must,P2,Not Started,• Encrypted
-INF-23,F30,Privacy,Retention rules,Backend,Should,P1b,Not Started,• As in D50
+INF-23,F30,Privacy,Retention rules,Backend,Should,P1b,Not Started,• As in D50 • Raw swipe GPS hard-capped at ≤24 h in SQL • Privacy complaints deleted 24 months after closure • Financial records kept 6 years (no automatic deletion)
 INF-24,F32,Media,Images,Backend,Must,P1,Not Started,• Served from a CDN
 INF-25,F33,Markets,"Languages, currencies, time zones",All,Must,P3,Not Started,• As in D53
 INF-26,F33,Markets,Payment providers,Backend,Must,P1 / P3,Not Started,• Stripe in P1
-INF-27,F24,Markets,Keep in sync with Stripe,Backend,Must,P1,Not Started,• Each Stripe event processed once • Renewals
+INF-27,F24,Markets,Keep in sync with Stripe,Backend,Must,P1,Not Started,"• Each Stripe event processed once • Renewals via Subscription Schedule from launch + 12 months • Additions and Loyalty on invoiced immediately; removals and Loyalty off take effect at renewal • Discount set to 0 permanently on Free, closure or unpaid after retries"
 INF-28,F32,Operations,Monitoring and backups,All,Must,P1,Not Started,• As in D55
 INF-29,F27,Operations,Sponsored placement system,Backend,Should,P2,Not Started,• Budget spread evenly
 INF-30,F32,Operations,Map costs,Backend,Should,P1,Not Started,• Caching
 INF-31,F32,Operations,Feature switches,All,Must,P1,Not Started,• Per city and per notification type
 INF-32,F32,Operations,Forced update,App,Must,P1,Not Started,• Maintenance mode
 INF-33,F32,Operations,Release process,All,Must,P1,Not Started,• Beta testing
-INF-34,F14,Growth,Linking sign-ups to partners,Backend,Must,P1,Not Started,• Permanent • Paid in two halves
-INF-35,F14,Growth,Partner fraud checks,Backend,Must,P1,Not Started,• Earnings held when flagged
+INF-34,F14,Growth,Linking sign-ups to partners,Backend,Must,P1,Not Started,"• Recorded once per student; a second code can never be added • Paid in two halves • Link cleared once both halves settle past the 14-day hold (no fraud flag) or after 12 months, whichever comes first (INF-47) • Second 5p only for first redemptions within 12 months of sign-up"
+INF-35,F14,Growth,Partner fraud checks,Backend,Must,P1,Not Started,• Earnings held when flagged • Flagged referrals only decoupled at the 12-month limit • Partners can appeal within 14 days
 INF-36,F32,Quality,Accessibility,All,Must,P1,Not Started,• WCAG 2.2 AA
 INF-37,F32,Quality,Performance,All,Should,P1,Not Started,• As in D54
 INF-38,F32,Quality,Search engine,Backend,Must,P1,Not Started,• Tolerates typos
-INF-39,F22,Support,Shared support inbox,Backend,Should,P1,Not Started,• All channels in one place
+INF-39,F22,Support,Shared support inbox,Backend,Should,P1,Not Started,• All channels in one place • Privacy complaints logged in the complaints register (ADM-73)
 INF-40,F24,Finance,VAT,Backend,Should,P1,Not Started,• Correct VAT on invoices
 INF-41,F30,Privacy,Inactive accounts,Backend,Should,P1b,Not Started,"• Warning, then deletion"
-INF-42,F32,Data,List of analytics events,All,Must,P1,Not Started,"• Every ""Track"" event"
+INF-42,F32,Data,List of analytics events,All,Must,P1,Not Started,"• Every ""Track"" event • Sent only after opt-in • No PII; keyed by analytics_id"
 INF-43,F05,Location,Location check service,Backend,Must,P1,Not Started,• Radius and accuracy check • Unconfirmed-location flag
 INF-44,"F07, F31",Security,Stamp and redemption fraud flags,Backend,Should,P1b,Not Started,• As in F07 and F31
 INF-45,"F01, F31",Accounts,Login identities and linking,Backend,Must,P1,Not Started,"• Apple, Google, email • Same email merged • Unlink in Settings"
+INF-46,F30,Privacy,Data protection complaints mechanism (s. 164A DPA 2018),Web+Backend,Must,P1,Not Started,• /legal/privacy-complaint + email • 16+ wording • 30-day ack tracking
+INF-47,"F14, F30",Privacy,Automated referral link decoupling,Backend,Must,P1,Not Started,• Nightly pg_cron 04:15 UTC clears referrals.user_id & profiles.partner_id on settlement or 12 months max
+INF-48,"F14, F32",Jobs,Budget queue expiry,Backend,Must,P1,Not Started,• Nightly pg_cron 04:30 UTC sets budget-held earnings unpaid 12 months after hold_until to expired_converted • Flags partner for priority non-cash reward

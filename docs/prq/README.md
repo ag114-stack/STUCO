@@ -1,8 +1,8 @@
 # Product requirements (PRQ)
 
-> Source: STUCO - PRQ - README.csv.
+> Source: STUCO - PRQ - README.csv, amended by the Stage C legal and product update (2026-12-07).
 
-**Version:** PRQ v10 · matches Feature Specification v3.0 · replaces all earlier versions.
+**Version:** PRQ v11 · matches Feature Specification v3.0 as amended by Stage C · replaces all earlier versions.
 
 ## Status rule
 
@@ -24,21 +24,23 @@ ID · Spec · Module · Requirement · Platform · Priority · Phase · Status �
 
 ## Decisions
 
-D01–D55. All editable in ADM-67.
+D01–D62 + D38a ([product-decisions.md](../decisions/product-decisions.md)). All editable in ADM-67.
 
 ## Totals
 
 | Prefix | Rows |
 | ----- | ----: |
-| STU | 82 |
-| BP | 102 |
+| STU | 84 |
+| BP | 106 |
 | BA | 31 |
-| ADM | 72 |
-| INF | 45 |
-| PTR | 13 |
+| ADM | 75 |
+| INF | 48 |
+| PTR | 15 |
 | NTF | 41 |
 | INT | 20 |
-| **Total** | **406** |
+| **Total** | **420** |
+
+Cancelled rows are included. Each CSV's data-row count (header excluded) must match its prefix.
 
 ## Repo rules
 
@@ -47,9 +49,16 @@ D01–D55. All editable in ADM-67.
 - **New IDs continue the sequence of their prefix** (`STU`, `BP`, `BA`, `ADM`, `INF`, `PTR`, `NTF`, `INT`).
 - **Remove malformed trailing rows** (empty or partial rows left by spreadsheet export) when importing or editing a CSV.
 
-## Import status
+## Import log
 
-**Pending.** The eight requirement CSVs (STU, BP, BA, ADM, INF, PTR, NTF, INT) were **not** included
-in `_import` and have not yet been added to this folder. When they arrive, the row counts in the
-[Totals](#totals) table above are the acceptance check: each file must match its prefix count, and
-the total must be 406 rows (Cancelled rows included).
+| Version | Date | What happened |
+| ----- | ----- | ----- |
+| v10 | 2026-12-07 | Exported from the PRQ workbook (`_import/STUCO - PRQ.xlsx`) to the eight CSVs: 406 rows. Three malformed trailing rows were dropped: a stray `S` in ADM, a stray `\` in PTR and a stray `S` in NTF |
+| v11 | 2026-12-07 | Stage C legal and product update: **14 rows appended** (STU-83–84, BP-103–106, ADM-73–75, INF-46–48, PTR-14–15) and **76 existing rows updated** in place. No ID was renumbered or removed. Details: [CHANGES-v11.md](CHANGES-v11.md) |
+
+New in v11: STU-83 analytics opt-in control · STU-84 live-count and affiliate disclosures ·
+BP-103 business marketing opt-out · BP-104 business appeals · BP-105 delayed-launch refund request ·
+BP-106 mid-term location changes · ADM-73 privacy complaints register · ADM-74 appeals review ·
+ADM-75 delayed-launch refund tool · INF-46 s. 164A complaint mechanism · INF-47 referral
+decoupling job · INF-48 budget queue expiry job · PTR-14 partner 18+ gate and ASA Ad disclosure ·
+PTR-15 partner appeals. BA-13 (redeem reward) is updated, not new.
