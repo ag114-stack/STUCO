@@ -127,7 +127,7 @@ Going over a limit returns **429** with `retry_after`, and the event is logged s
 | A02 Cryptographic failures | TLS everywhere, HSTS, device secrets encrypted with a Vault key, codes stored as hashes with a pepper, secure storage on phones, no secrets in app bundles |
 | A03 Injection | Parameterised queries (PostgREST, supabase-js, SQL functions with typed arguments), zod validation at every Edge Function, no dynamic SQL from user input, `search_path = ''` on `SECURITY DEFINER` functions |
 | A04 Insecure design | The server decides everything, idempotency keys, atomic quantity updates, threat model and fraud rules (playbook doc), feature flags for risky features |
-| A05 Security misconfiguration | `private` schema not exposed, Storage buckets private by default, CSP and security headers, Supabase Security Advisor checked before each release (⚠️ verify name), infrastructure settings in `config.toml` under version control |
+| A05 Security misconfiguration | `private` schema not exposed, Storage buckets private by default, CSP and security headers, Supabase Security Advisor checked before each release (⚠️ verify name), infrastructure settings in `supabase/config.jsonc` under version control |
 | A06 Vulnerable and outdated components | Dependabot or Renovate, `pnpm audit` in CI, Expo SDK upgraded at least yearly |
 | A07 Identification and authentication failures | Supabase Auth, OTP rate limits, MFA for admins, device limits, anonymous staff devices that can be revoked |
 | A08 Software and data integrity failures | Stripe webhook signatures, event IDs stored once, signed QR tokens, EAS code signing, protected `main` branch with required reviews, OTA limited to JS |

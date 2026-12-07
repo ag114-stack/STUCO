@@ -268,10 +268,10 @@ grant usage on type private.parent_ref to anon, authenticated;
 -- ============================================================
 -- Custom Access Token Hook (§6.2). Adds the "stuco" claim.
 -- Claims are for app routing/UX only; RLS never trusts them.
--- ⚠️ Verify: enable under Dashboard → Auth → Hooks; confirm SECURITY DEFINER
---    is acceptable on your plan (Supabase docs show grants to supabase_auth_admin).
+-- Lives in private (docs/architecture/backend-supabase.md), so PostgREST never exposes it.
+-- Enabled locally in supabase/config.jsonc; on hosted projects under Dashboard → Auth → Hooks.
 -- ============================================================
-create or replace function public.custom_access_token_hook(event jsonb)
+create or replace function private.custom_access_token_hook(event jsonb)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
   v_uid      uuid  := (event ->> 'user_id')::uuid;
@@ -282,16 +282,16 @@ declare
   v_partners jsonb;
 begin
   if exists (select 1 from public.profiles p where p.id = v_uid and p.status <> 'banned') then
-    v_roles := v_roles || 'student';
+    v_roles := array_append(v_roles, 'student');
   end if;
   if exists (select 1 from public.team_members tm
              where tm.user_id = v_uid and tm.removed_at is null and tm.accepted_at is not null) then
-    v_roles := v_roles || 'business_user';
+    v_roles := array_append(v_roles, 'business_user');
   end if;
   select jsonb_build_object('device_id', sd.id, 'business_id', sd.business_id, 'branch_id', sd.branch_id)
     into v_staff
   from public.staff_devices sd where sd.auth_user_id = v_uid and sd.revoked_at is null;
-  if v_staff is not null then v_roles := v_roles || 'staff_device'; end if;
+  if v_staff is not null then v_roles := array_append(v_roles, 'staff_device'); end if;
 
   select a.role::text into v_admin from public.admin_users a where a.user_id = v_uid and a.active;
   select coalesce(jsonb_agg(pu.partner_id), '[]'::jsonb) into v_partners
@@ -301,8 +301,9 @@ begin
     'roles', to_jsonb(v_roles), 'admin_role', v_admin, 'staff', v_staff, 'partner_ids', v_partners));
   return jsonb_set(event, '{claims}', v_claims);
 end $$;
-revoke execute on function public.custom_access_token_hook(jsonb) from public, anon, authenticated;
-grant  execute on function public.custom_access_token_hook(jsonb) to supabase_auth_admin;
+revoke execute on function private.custom_access_token_hook(jsonb) from public, anon, authenticated;
+grant  usage   on schema private to supabase_auth_admin;
+grant  execute on function private.custom_access_token_hook(jsonb) to supabase_auth_admin;
 
 -- ============================================================
 -- Protected columns (§6.3.4)

@@ -187,7 +187,7 @@ stuco/
 │  │  └─ icons/
 │  └─ config/                   # shared tsconfig, eslint, prettier, tailwind preset, test presets
 ├─ supabase/
-│  ├─ config.toml
+│  ├─ config.jsonc
 │  ├─ migrations/               # numbered SQL: schema, RLS, functions, cron
 │  ├─ functions/                # Edge Functions (Deno), one folder each
 │  │  ├─ _shared/               # auth context, zod wrapper, errors, idempotency, rate limit, qr (from packages/core/qr)

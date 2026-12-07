@@ -24,6 +24,11 @@ grant select on public.app_config, public.cities, public.categories, public.camp
                 public.universities, public.university_domains, public.reserved_slugs,
                 public.feature_flags
 to anon;
+-- "all tables" above includes views, so re-grant the 0011 public views to anon.
+grant select on public.v_public_cities, public.v_public_businesses, public.v_public_branches,
+                public.v_public_offers, public.v_public_offer_branches, public.v_public_events,
+                public.v_public_affiliate_offers
+to anon;
 
 -- Server-owned tables: clients may read (subject to RLS) but never write.
 revoke insert, update, delete on
