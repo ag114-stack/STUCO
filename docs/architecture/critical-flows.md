@@ -134,7 +134,7 @@ sequenceDiagram
   EF->>EF: verify HMAC, window within +/- 1, version
   EF->>DB: insert used_qr_tokens (device, window, nonce) unique
   alt Duplicate or bad signature or expired
-    EF-->>BApp: code_expired or invalid
+    EF-->>BApp: qr_invalid / qr_expired / qr_replayed
   else Valid
     EF->>DB: offer valid at this branch, student device active
     EF->>DB: create scan_session (2 min)

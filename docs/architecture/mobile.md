@@ -141,17 +141,37 @@ The claim is only for routing. Permissions are always checked by RLS against the
 | **Secrets** | **expo-secure-store** (Keychain / Keystore), `WHEN_UNLOCKED_THIS_DEVICE_ONLY` | **Per-device QR secret** (C3), refresh token, installation ID |
 | **Forms** | react-hook-form + zod schemas from `packages/core` | Sign-up, Quick Create, reports |
 
-**Query keys:** `['feed', cityId, filtersHash]`, `['offer', offerId]`, `['branch', branchId]`, `['wallet', userId]`, `['punch', userId]`, `['cases', 'mine']`, `['biz', businessId, 'offers', status]`.
+**Query keys:** `['feed', cityId, filtersHash]`, `['offer', offerId]`, `['branch', branchId]`, `['wallet', userId]`, `['punch', userId]`, `['cases', 'mine']`, `['biz', businessId, 'offers', status]`, plus `['settings']`, `['flags']` and `['app_config']` for the cache rules below.
 
-**Cache rules:**
+Both apps build keys only through the factory `queryKeys` in `@stuco/api/queries` (`packages/api/queries/keys.ts`), never as inline arrays. Keys are plain readonly tuples (no dependency on `@tanstack/*`) and are hierarchical: each `all` key is a prefix of the narrower keys in its family, so `invalidateQueries({ queryKey: queryKeys.feed.all })` invalidates every feed.
 
-| Data | staleTime | Notes |
+| Factory call | Key | Notes |
 | ----- | ----- | ----- |
-| Feed / nearby | 60 s | Refetch when the app returns to the foreground or the user moves more than 300 m |
-| Offer detail | 30 s | Live "X left" comes from the Realtime `stock:offer:{id}` channel and is always shown with the D61 label "Live count — not reserved; first N to redeem in store" (STU-84) |
-| Wallet / punch cards | 0 s (always revalidate) | Updated live via `wallet:user:{id}` after a stamp or method B redemption |
-| Brand / branch pages | 5 min |  |
-| Settings / flags / app_config | 10 min (app_config 1 h) |  |
+| `queryKeys.feed.all` | `['feed']` | Every feed |
+| `queryKeys.feed.city(cityId)` | `['feed', cityId]` | Every filter set for one city |
+| `queryKeys.feed.list(cityId, filtersHash)` | `['feed', cityId, filtersHash]` | `filtersHash = hashFilters(filters)`: 16 hex characters of SHA-256 over the filters as canonical JSON (sorted keys and array values; `undefined` and empty arrays dropped) |
+| `queryKeys.offer.all` / `.detail(offerId)` | `['offer']` / `['offer', offerId]` |  |
+| `queryKeys.branch.all` / `.detail(branchId)` | `['branch']` / `['branch', branchId]` |  |
+| `queryKeys.wallet.all` / `.user(userId)` | `['wallet']` / `['wallet', userId]` |  |
+| `queryKeys.punch.all` / `.user(userId)` | `['punch']` / `['punch', userId]` |  |
+| `queryKeys.cases.all` / `.mine()` | `['cases']` / `['cases', 'mine']` |  |
+| `queryKeys.biz.all` / `.business(businessId)` / `.offers(businessId)` | `['biz']` / `['biz', businessId]` / `['biz', businessId, 'offers']` | Prefixes for invalidation |
+| `queryKeys.biz.offersByStatus(businessId, status)` | `['biz', businessId, 'offers', status]` | `status` is a `content_status` value (`offers.status`) |
+| `queryKeys.settings.all` | `['settings']` | Client-visible settings from `get_client_settings()` |
+| `queryKeys.flags.all` | `['flags']` | UI flags only; the server still enforces every flag (API Part 1 §1.12) |
+| `queryKeys.appConfig.all` | `['app_config']` | Minimum and recommended versions, maintenance mode |
+
+Keys hold IDs and the filters hash only, never coordinates, names or free text, because the persisted cache (MMKV) and developer tooling can expose them.
+
+**Cache rules:** `STALE_TIME_MS` in `@stuco/api/queries` holds the values below, keyed by factory family (`feed`, `offer`, `wallet`, `punch`, `branch`, `settings`, `flags`, `appConfig`). Cases and business offer lists have no documented staleTime, so they use the TanStack Query default (0 s). `FEED_REFETCH_DISTANCE_M = 300` is the movement trigger for the feed.
+
+| Data | staleTime | `STALE_TIME_MS` key | Notes |
+| ----- | ----- | ----- | ----- |
+| Feed / nearby | 60 s | `feed` | Refetch when the app returns to the foreground or the user moves more than 300 m |
+| Offer detail | 30 s | `offer` | Live "X left" comes from the Realtime `stock:offer:{id}` channel and is always shown with the D61 label "Live count — not reserved; first N to redeem in store" (STU-84) |
+| Wallet / punch cards | 0 s (always revalidate) | `wallet`, `punch` | Updated live via `wallet:user:{id}` after a stamp or method B redemption |
+| Brand / branch pages | 5 min | `branch` |  |
+| Settings / flags / app_config | 10 min (app_config 1 h) | `settings`, `flags`, `appConfig` |  |
 
 **Optimistic updates** only for saves, follows and harmless settings. **Never** for redemptions, stamps, code reveals or anything involving money. Those always wait for the server.
 
