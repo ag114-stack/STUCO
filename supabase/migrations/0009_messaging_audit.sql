@@ -1,6 +1,7 @@
 -- Imported from STUCO P1 database design, Part 2.
 -- ============================================================
--- 0009 · Notification framework (built, mostly off), audit log, content versions
+-- 0009 · Notification framework (built, mostly off), audit log, content versions,
+--        privacy complaints (D58) and appeals (D38, D47)
 -- ============================================================
 
 create table public.notification_types (
@@ -144,6 +145,79 @@ create view public.offer_versions with (security_invoker = true) as
          reason, snapshot, before, changed_fields, created_at
   from public.content_versions where entity = 'offer';
 
+-- ---------- Privacy complaints (D58 · INF-46 · ADM-73) ----------
+-- s. 164A DPA 2018 complaints from /legal/privacy-complaint or email. Written
+-- only by an Edge Function / RPC; admins work the register. Deleted 24 months
+-- after closure by private.job_retention (D50, retention.privacy_complaints_months).
+create table public.privacy_complaints (
+  id               uuid primary key default gen_random_uuid(),
+  user_id          uuid references auth.users(id) on delete set null,  -- null for email / signed-out complaints
+  email            extensions.citext,                                  -- reply address
+  subject          text not null,
+  body             text not null check (char_length(body) between 1 and 10000),
+  submitted_at     timestamptz not null default now(),
+  -- D58: acknowledge within 30 days (privacy_complaints.ack_days); admin alert at day 21.
+  ack_due_at       timestamptz not null default (now() + interval '30 days'),
+  acknowledged_at  timestamptz,
+  status           text not null default 'received'
+                     check (status in ('received', 'acknowledged', 'investigating', 'resolved', 'closed')),
+  outcome          text,                                               -- written outcome sent to the complainant
+  resolved_at      timestamptz,
+  handled_by       uuid references auth.users(id) on delete set null,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+-- Admin register: open complaints by acknowledgement deadline (day-21 alert job).
+create index privacy_complaints_open_ack_idx on public.privacy_complaints (ack_due_at)
+  where acknowledged_at is null;
+create index on public.privacy_complaints (status, submitted_at desc);
+create index on public.privacy_complaints (user_id) where user_id is not null;
+-- Retention job: closed complaints by closure time.
+create index on public.privacy_complaints (resolved_at) where status = 'closed';
+alter table public.privacy_complaints enable row level security;
+comment on table public.privacy_complaints is
+  'D58 / INF-46: s. 164A DPA 2018 privacy complaints register (ADM-73). Written via Edge Function only.';
+
+-- ---------- Appeals (D38 · D47 · BP-104 · PTR-15 · ADM-74) ----------
+-- Businesses appeal upheld cases, strikes and auto-pauses; partners appeal
+-- held/rejected earnings and suspensions. 14-day window from the decision
+-- (appeals.window_days); human review, reasoned written reply within 10
+-- working days (appeals.reply_working_days). Inserted by an RPC that computes
+-- decision_at and reply_due_at server-side; clients never insert directly.
+create table public.appeals (
+  id              uuid primary key default gen_random_uuid(),
+  appellant_type  text not null check (appellant_type in ('business', 'partner')),
+  appellant_id    uuid not null,          -- businesses.id or partners.id (polymorphic, no FK)
+  subject_type    text not null
+                    check (subject_type in ('case', 'strike', 'auto_pause', 'earning', 'partner_suspension')),
+  subject_id      uuid not null,          -- cases / strikes / offers / partner_earnings / partners id
+  decision_at     timestamptz not null,   -- when the decision being appealed was made
+  submitted_at    timestamptz not null default now(),
+  body            text not null check (char_length(body) between 1 and 10000),
+  reviewer_id     uuid references auth.users(id) on delete set null,  -- a different admin where possible
+  status          text not null default 'submitted'
+                    check (status in ('submitted', 'in_review', 'upheld', 'overturned', 'withdrawn')),
+  outcome         text,
+  written_reply   text,
+  decided_at      timestamptz,
+  reply_due_at    timestamptz,            -- 10 working days after submission (set by the RPC)
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  -- D38 / D47: hard 14-day window (appeals.window_days is the displayed value;
+  -- the RPC enforces the setting, this constraint is the backstop).
+  constraint within_window check (submitted_at <= decision_at + interval '14 days'),
+  constraint appellant_subject_match check (
+    (appellant_type = 'business' and subject_type in ('case', 'strike', 'auto_pause'))
+    or (appellant_type = 'partner' and subject_type in ('earning', 'partner_suspension')))
+);
+create index on public.appeals (appellant_type, appellant_id, submitted_at desc);
+create index on public.appeals (subject_type, subject_id);
+create index appeals_open_idx on public.appeals (reply_due_at)
+  where status in ('submitted', 'in_review');
+alter table public.appeals enable row level security;
+comment on table public.appeals is
+  'D38 / D47: business (BP-104) and partner (PTR-15) appeals, reviewed by admins (ADM-74).';
+
 -- Cron heartbeats (alerting on missed jobs, §12.3).
 create table private.job_heartbeats (
   job          text primary key,
@@ -162,7 +236,9 @@ returns text language sql stable as $$
     case when (select auth.uid()) is null then 'system' else 'user' end)
 $$;
 
--- Generic audit trigger: stores only CHANGED keys for updates.
+-- Generic audit trigger: stores only CHANGED keys for updates. Trigger arguments
+-- (tg_argv, set via private.attach_audit(tbl, p_redact)) name columns whose values
+-- are replaced by '[redacted]' so personal data and free text never reach audit_log.
 create or replace function private.tg_audit()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
@@ -180,6 +256,15 @@ begin
     if v_after is null then return null; end if;      -- nothing meaningful changed
   else
     v_before := v_old; v_after := v_new;
+  end if;
+
+  if tg_nargs > 0 then
+    select jsonb_object_agg(e.key, case when e.key = any (tg_argv) and e.value <> 'null'::jsonb
+                                        then to_jsonb('[redacted]'::text) else e.value end)
+      into v_before from jsonb_each(v_before) e;
+    select jsonb_object_agg(e.key, case when e.key = any (tg_argv) and e.value <> 'null'::jsonb
+                                        then to_jsonb('[redacted]'::text) else e.value end)
+      into v_after from jsonb_each(v_after) e;
   end if;
 
   insert into public.audit_log (actor_id, actor_type, action, entity, entity_id, before, after, reason, request_id)

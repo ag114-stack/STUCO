@@ -24,6 +24,11 @@ grant usage on schema private to anon, authenticated, service_role;
 -- Objects created later in "private" (by the migration role):
 alter default privileges in schema private revoke all on tables    from public, anon, authenticated;
 alter default privileges in schema private revoke all on sequences from public, anon, authenticated;
+-- Note: this per-schema REVOKE cannot remove the global default that grants EXECUTE
+-- on new functions to PUBLIC (per-schema defaults only add to the global ones). A
+-- global revoke would also strip PUBLIC EXECUTE from extension and test functions,
+-- so instead 0017 §12 revokes client EXECUTE from every private SECURITY DEFINER
+-- function not explicitly granted, and 01_structure.test.sql checks it.
 alter default privileges in schema private revoke execute on functions from public;
 alter default privileges in schema private grant all on tables    to service_role;
 alter default privileges in schema private grant all on sequences to service_role;
@@ -63,7 +68,8 @@ create type public.case_status          as enum (
 create type public.case_outcome         as enum ('business_fixed','info_corrected','not_upheld','duplicate');
 create type public.partner_type         as enum ('society','ambassador','individual','brand');
 create type public.partner_status       as enum ('applied','active','paused','suspended','rejected');
-create type public.earning_status       as enum ('pending','held','available','paid','rejected');
+create type public.earning_status       as enum ('pending','held','available','paid','rejected',
+  'expired_converted');  -- D39: budget-queued cash expired after 12 months → priority non-cash reward
 create type public.payout_status        as enum ('due','paid','failed');
 create type public.subscription_status  as enum ('active','past_due','cancelled','free');
 create type public.admin_role           as enum ('super_admin','moderator','support','sales','finance');
@@ -106,13 +112,15 @@ begin
 end $$;
 
 -- Attach the generic audit trigger. private.tg_audit() is defined in 0009;
--- only call this helper from 0009 onwards.
-create or replace function private.attach_audit(tbl regclass)
+-- only call this helper from 0009 onwards. p_redact lists columns whose values
+-- must never be copied into audit_log (personal data / free text); the audit
+-- row records that they were set or changed, as '[redacted]', but not what to.
+create or replace function private.attach_audit(tbl regclass, p_redact text[] default '{}')
 returns void language plpgsql as $$
 begin
   execute format(
-    'create trigger audit after insert or update or delete on %s for each row execute function private.tg_audit()',
-    tbl);
+    'create trigger audit after insert or update or delete on %s for each row execute function private.tg_audit(%s)',
+    tbl, (select coalesce(string_agg(quote_literal(c), ', '), '') from unnest(p_redact) c));
 end $$;
 
 -- ---------- C5: accent-insensitive text ----------

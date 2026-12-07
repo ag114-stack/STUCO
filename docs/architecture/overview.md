@@ -20,10 +20,10 @@
 | ----- | ----- | ----- |
 | P1 | **Lean** | Managed services only, with no servers to run. One code repository, one web app, one database. Stay on free or cheap tiers until there's revenue. |
 | P2 | **The server decides** | The apps never decide whether a redemption, stamp, limit, quantity, cooldown or permission is allowed. Every check happens in Postgres functions or Edge Functions. The apps only display the result. |
-| P3 | **Privacy first** | Location is used per request and never saved against a user. Raw coordinates are kept for 24 h at most, only for fraud checks. Staff see a student's first name, tier and university, nothing more. Analytics contain no personal data. Everything is hosted in the UK or EU. |
+| P3 | **Privacy first** | Location is used per request and never saved against a user. Raw coordinates are kept for 24 h at most (hard-capped, purged every 5 minutes), only for fraud checks. Staff see a student's first name, tier and university, nothing more. Analytics are strict opt-in (D59), identified only by a random `analytics_id`, and contain no directly identifying data. Everything is hosted in the UK or EU. |
 | P4 | **Works with poor signal** | The ID QR and Offer QR are generated **offline** on the phone from a **per-device secret**. Offers already seen are cached. When there's no signal, the app suggests something that still works ("show your ID"). Shops often have weak signal, so this is a design requirement. |
 | P5 | **Switchable features** | Anything not needed at launch (push, business messaging, Boost, events in P1, ID-photo verification) is built behind **feature flags**. Flags can be set per city, per platform and per notification type. |
-| P6 | **One source of truth** | Business rules live in `packages/core` (TypeScript with shared zod schemas) and in SQL functions. Adjustable values (D01–D55) live in the `settings` table, not in code. |
+| P6 | **One source of truth** | Business rules live in `packages/core` (TypeScript with shared zod schemas) and in SQL functions. Adjustable values (D01–D62 + D38a) live in the `settings` table, not in code. |
 | P7 | **Database permissions are the real guard** | Every table has RLS. Hiding things in the app or in middleware is only for user experience. RLS checks the tables, not token claims, so role changes take effect immediately. |
 | P8 | **Safe to retry** | Every state-changing request carries an idempotency key, so retries on poor signal never cause double redemptions, double stamps or double charges. |
 | P9 | **Every change is logged** | Admin and business edits create versioned records and audit log entries. |
@@ -113,7 +113,7 @@ flowchart TB
   EF -->|sign uploads| CLOUD[Cloudinary]
   SA & BA & WEB -->|upload with signature| CLOUD
   EF --> GP[Google Places]
-  SA & BA & WEB --> PH[PostHog EU]
+  SA & BA & WEB -->|after opt-in only| PH[PostHog EU]
   SA & BA & WEB & EF --> SEN[Sentry]
   CRON[pg_cron] --> DB
   CRON -->|pg_net HTTP calls| EF
@@ -173,7 +173,7 @@ stuco/
 │  │  ├─ i18n/                  # en.json (later hi, de, fr), i18next config
 │  │  ├─ analytics/             # typed event catalogue
 │  │  ├─ flags/                 # feature flag keys and defaults
-│  │  └─ constants/             # setting keys (D01–D55), error codes
+│  │  └─ constants/             # setting keys (D01–D62 + D38a), error codes
 │  ├─ api/                      # typed data access
 │  │  ├─ supabase/              # clients for RN / browser / server; generated DB types
 │  │  ├─ queries/               # TanStack Query hooks and query keys

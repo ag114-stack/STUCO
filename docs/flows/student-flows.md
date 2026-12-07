@@ -5,8 +5,8 @@
 ## Flow 1: Student sign-up
 
 **What it does:** gets a new student into the app in under 60 seconds and records whether they're a student, without forcing them to verify.
-**Spec / PRQ:** F01 · STU-01–07, 77, 78 · D01, D06, D08, D09
-**Entry points:** first app launch · partner link (`stuco.app/r/{code}`) · "Sign up to redeem" from a deal page as a guest · student web sign-up
+**Spec / PRQ:** F01 · STU-01–07, 77, 78, 83 · INF-34 · D01, D06, D08, D09, D38a, D57, D59
+**Entry points:** first app launch · partner link (`stuco.app/r/{code}`, which passes `?ref={code}` straight into sign-up through the URL or session; no cookie) · "Sign up to redeem" from a deal page as a guest · student web sign-up
 **Screens:** `(auth)/welcome` → `email` → `code` → `about-you` → `student-intent` → `location` → `verify-prompt` → Discover
 
 ```mermaid
@@ -17,9 +17,10 @@ flowchart TD
   classDef jump fill:#e8eefc,stroke:#4a6cd4,color:#13265c;
 
   A([Open app or partner link]) --> B{Came from a partner link?}
-  B -->|Yes| B1[Referral code pre-filled]
+  B -->|Yes| B1["Referral code pre-filled: ?ref= from the link URL or session on web, install referrer or paste in the app. No cookie"]
   B -->|No| C
-  B1 --> C["Welcome: Apple, Google, Email, 'Got a code?'"]
+  B1 --> B2["Attribution notice: 'You're joining through {partner}'"]
+  B2 --> C["Welcome: Apple, Google, Email, 'Got a code?'"]
   C -->|Apple or Google| D{Provider login succeeded?}
   D -->|No| D1["Login didn't work. Try email instead"]:::fail
   D1 --> E
@@ -32,15 +33,19 @@ flowchart TD
   E2 -->|5 wrong| E4["Too many attempts. Try again in 15 min"]:::fail
   E2 -->|Correct| F
   F -->|Yes, profile exists| Z([Discover tab]):::ok
-  F -->|No profile yet| G["About you: first name, last name, date of birth, accept terms, marketing box unticked"]
+  F -->|No profile yet| G["About you: first name, last name, date of birth, accept terms, marketing box unticked, app analytics box unticked"]
   G --> H{Age 16 or over?}
   H -->|No| H1(["You need to be 16 or over. No account created"]):::fail
   H -->|Yes| I{"Are you a student?"}
   I -->|Yes| I1[student_intent = yes]
   I -->|No| I2["student_intent = no, student-only offers hidden"]
-  I1 --> P[Create profile]
+  I1 --> P["Create profile, save consents: terms, marketing, analytics"]
   I2 --> P
-  P --> P1{Phone limit: max 2 new accounts in 30 days}
+  P --> P0{"App analytics box ticked?"}
+  P0 -->|"No, the default"| P0a["PostHog never starts. Nothing captured"]
+  P0 -->|Yes| P0b["PostHog starts, identified only by analytics_id"]
+  P0a --> P1
+  P0b --> P1{"Phone limit: max 2 new student accounts in 30 days"}
   P1 -->|Over limit| P2["Too many new accounts on this phone. Contact support"]:::fail
   P1 -->|OK| P3{Referral code valid?}
   P3 -->|No| P4["Code not recognised. Carrying on without it"]:::warn
@@ -57,7 +62,7 @@ flowchart TD
   M -->|Verify now| V[[Flow 3: University verification]]:::jump
 ```
 
-**Success:** profile created, consents saved, Discover opens. Students who chose "Later" see student-only offers locked with "Verify to unlock".
+**Success:** profile created, consents saved (terms, marketing, app analytics, each in `consent_records`), Discover opens. Students who chose "Later" see student-only offers locked with "Verify to unlock".
 **Failures:** under 16 · phone sign-up limit · repeated wrong codes.
 **Edge cases**
 
@@ -68,6 +73,11 @@ flowchart TD
 | App closed halfway | Re-opening resumes at the last unfinished step |
 | Name and date of birth from Apple or Google | Pre-filled where provided. The student can still edit them |
 | Partner code typed wrong | Shown as a warning. Sign-up never blocks on it |
+| Partner link opened in a browser | `stuco.app/r/{code}` passes `?ref={code}` straight into web sign-up through the URL or session. No referral cookie is ever set (D57). The attribution notice tells the student which partner they're joining through |
+| Partner link, app path | Android reads the Play Install Referrer and iOS offers to paste the code. If neither works, the student types the code under "Got a code?". There is no web cookie fallback |
+| Student already has a referral | A student only ever has one referral. A second code can never be added, even later (D38a, `referral_recorded_at`) |
+| App analytics box | Unticked by default. PostHog only initialises after the box is ticked, and identifies the student by the random `analytics_id`, never their user ID (D59). They can change it at any time in Settings → Privacy → App analytics (STU-83); switching it off stops capture immediately |
+| Phone limit check | Uses a salted installation hash, deleted after 31 days (D06) |
 | Location refused at system level | City picker. The app works fully. Never ask again in the same session |
 
 ---
@@ -198,7 +208,7 @@ flowchart TD
 ## Flow 5: Discovery (feed → deal → redeem)
 
 **What it does:** shows what's worth it nearby without searching, then sends the student to the right redemption method.
-**Spec / PRQ:** F03, F04, F35 · STU-23–32, 34, 38, 39, 40, 71, 72
+**Spec / PRQ:** F03, F04, F16, F35 · STU-23–32, 34, 38, 39, 40, 71, 72, 84 · D60, D61
 **Entry points:** Discover tab · Browse map · search · shared link · "You're here" card
 **Screens:** `discover` · `browse` · `search` · `b/[brand]/[branch]` · `offer/[id]`
 
@@ -219,6 +229,7 @@ flowchart TD
   E -->|Yes| E1["'You're here' card at top: offers and card progress"]
   E -->|No| F
   E1 --> F["Rows: Going fast, Starting soon, First visits, Top picks, Brands and Online, Your punch cards"]
+  F -.-> F0["Limited counts and countdowns show 'Live count — not reserved; first N to redeem in store'. Brands and Online header shows the affiliate disclosure"]
   F --> G{How do they browse?}
   G -->|Tap offer card| J
   G -->|Map pin| H[Branch page] --> J
@@ -233,16 +244,22 @@ flowchart TD
   L -->|A Swipe| R6
   L -->|B Offer QR| R7[[Flow 7]]:::jump
   L -->|C Till code| R8[[Flow 8]]:::jump
-  L -->|Online| R9["Go to site: tracked link opens in system browser"]:::ok
+  L -->|Online| R8a["'Online' badge, and above the button: 'Ad · Affiliate link — STUCO may earn a commission at no extra cost to you'"]
+  R8a --> R9["Go to site: tracked link opens in system browser"]:::ok
 ```
 
 **Greyed button wording** (from F04): "Available Mon–Thu from 14:00" · "Available again in 4 min" · "Used ✓" · "All gone today" · "All gone at this branch".
+
+**Mandatory upfront copy** (D61, STU-84). It is always visible on the card or page itself, never hidden behind a tap:
+
+* Next to every limited count or countdown: **"Live count — not reserved; first N to redeem in store"**. The count comes from real server data, never a client-side or invented number.
+* In the Brands and Online row header and above every online offer button: **"Ad · Affiliate link — STUCO may earn a commission at no extra cost to you"**. The existing "Online" badge stays on the offer alongside it.
 **Edge cases**
 
 | Situation | What happens |
 | ----- | ----- |
 | Non-student | Student-only offers aren't in the feed at all, unless they've turned the toggle on |
-| Under 18 | 18+ offers hidden everywhere |
+| Under 18 | 18+ offers (including alcohol) hidden everywhere, gated on date of birth (D60) |
 | No signal | Cached feed shown with "Last updated 10:42" |
 | Student moves more than 300 m | Feed refreshes when the app comes back to the foreground |
 | Single-location business | Brand page and branch page are combined. The word "branch" never appears |
@@ -272,9 +289,9 @@ flowchart TD
   C -->|Yes| D{Location fix less than 60 s old?}
   D -->|No| D1["Your location is out of date. Try again"]:::warn --> B
   D -->|Yes| E{Distance to branch}
-  E -->|Too far| E1["You need to be at the branch to redeem"]:::fail
-  E -->|Within radius, good accuracy| G
-  E -->|Accuracy poor or mocked location| F{Business allows unconfirmed location?}
+  E -->|"too_far: beyond radius + min(accuracy, 200 m)"| E1["You need to be at the branch to redeem"]:::fail
+  E -->|"confirmed: accuracy ≤ 50 m, not mocked, within radius + min(accuracy, 20 m)"| G
+  E -->|"unconfirmed: otherwise within radius + min(accuracy, 200 m)"| F{Business allows unconfirmed location?}
   F -->|No| F1["We can't confirm your location. Ask staff to scan your offer QR"]:::fail
   F1 --> C2
   F -->|Yes| G{"Offer rules: tier, valid times, frequency, cooldown, limits, quantity"}
@@ -297,6 +314,8 @@ flowchart TD
 | Phone clock wrong | The clock uses server time, so it's still correct |
 | Business switched off swipe for this offer | The deal page shows the Offer QR (method B) instead of the slider |
 | Indoors, e.g. shopping centre | This is when the amber label or the method B fallback appears most. Design the fallback button prominently |
+| Worked example of the server rule | Radius 15 m, student 36 m away at 25 m accuracy: not `confirmed` (36 m is more than 15 + 20 = 35 m) but `unconfirmed` (36 m is within 15 + 25 = 40 m). No accuracy reported counts as 200 m |
+| Raw GPS | Stored only in `private.location_samples` and purged within 24 hours (the purge runs every 5 minutes, and the 24-hour cap is enforced in SQL) |
 
 **Design note:** keep the confirmation screen readable from about 1 m away by a busy barista. Big tick, big time, big code, brightness raised.
 
@@ -388,7 +407,7 @@ flowchart TD
 ## Flow 9: First-visit and limited offer sold-out paths
 
 **What it does:** shows how "first visit only" and "first N to redeem" behave, including when they've run out. There's no claiming or reserving.
-**Spec / PRQ:** F06 · STU-45, 46 · BP-35, 92 · D20, D21, D24
+**Spec / PRQ:** F06 · STU-45, 46, 84 · BP-35, 92 · D20, D21, D24, D61
 **Entry points:** "Going fast" and "First visits" rows · any deal page · staff scan results
 
 ```mermaid
@@ -401,7 +420,7 @@ flowchart TD
   B -->|First visit only| C{"Has this person redeemed anything at this business before?"}
   C -->|Yes| C1["Used ✓. Staff see: Already used their first-visit offer"]:::fail
   C -->|No| R
-  B -->|Limited: first N| D["Badge: X left at this branch, live"]
+  B -->|Limited: first N| D["Badge: 'X left at this branch' with 'Live count — not reserved; first N to redeem in store' next to it"]
   D --> D1{20% or less left?}
   D1 -->|Yes| D2["Running low"]:::warn --> E
   D1 -->|No| E{Units left at this branch?}
@@ -419,20 +438,21 @@ flowchart TD
 
 | Situation | What happens |
 | ----- | ----- |
-| Sold out while the student walks to the shop | Live count shows the risk. This urgency is intended |
+| Sold out while the student walks to the shop | Live count shows the risk, and the upfront "not reserved" copy makes it clear. This urgency is intended |
+| Where the count comes from | Always the real server count for that branch or offer. Never a client-side estimate, a rounded-down figure or a fake "only a few left" |
 | Offer ends before quantity runs out | It simply ends. Nothing is left "claimed but unused" |
 | Shared quantity across branches | One number for the whole business. Running out anywhere means "All gone" everywhere |
 | Business raises the quantity later | The offer re-opens automatically |
 | Undo by staff | The unit goes back and the count rises again |
 
-**Design note:** never use wording like "Claim" or "Reserve". Use "X left" and "Redeem in store".
+**Design note:** never use wording like "Claim" or "Reserve". Use "X left" and "Redeem in store". The D61 line **"Live count — not reserved; first N to redeem in store"** sits next to every limited count or countdown and is never hidden behind a tap (STU-84).
 
 ---
 
 ## Flow 10: Scheduled offer countdown
 
 **What it does:** shows a future offer with a countdown so launch-week offers build excitement. It goes live automatically.
-**Spec / PRQ:** F06 · STU-76 · BP-36 · ADM-65 · D23
+**Spec / PRQ:** F06 · STU-76, 84 · BP-36 · ADM-65 · D23, D61
 **Entry points:** "Starting soon" row · shared link · admin launch schedule
 
 ```mermaid
@@ -464,7 +484,7 @@ flowchart TD
 | Student taps Redeem the second it goes live | Allowed even if the background job hasn't flipped the status yet |
 | Phone clock wrong | Countdown uses server time |
 | Admin moves the start time | Countdown updates the next time the page loads |
-| Limited and scheduled together | Countdown first, then "X left". Expect a rush at the start time |
+| Limited and scheduled together | Countdown first, then "X left". Both carry "Live count — not reserved; first N to redeem in store" next to them (D61). Expect a rush at the start time |
 | Notifications | None at launch. Awareness comes from the "Starting soon" row, posters and societies |
 
 ---
@@ -472,7 +492,7 @@ flowchart TD
 ## Flow 11: Punch card stamp and reward
 
 **What it does:** staff add stamps by scanning the student's ID QR. The student's card updates instantly. Rewards are only claimed by staff scan.
-**Spec / PRQ:** F07 · STU-52, 53 · BA-12–14, 31 · D14–D17
+**Spec / PRQ:** F07 · STU-52, 53 · BA-12–14, 31 · BP-100 · D14–D17, D31
 **Entry points:** student shows ID QR from the ID & Wallet tab · staff scan screen
 **Screens:** student `wallet` · business `(staff)/scan` → `(staff)/result`
 
@@ -486,7 +506,10 @@ flowchart TD
   B --> C{Scan valid and device linked to this branch?}
   C -->|No| C1["Code expired, or device removed"]:::fail
   C -->|Yes| D{Business has punch cards on?}
-  D -->|No| D1["Punch cards are switched off"]:::fail
+  D -->|"No, Loyalty switched off"| D2{"Card was 'Reward ready' when frozen and still inside its 30-day grace?"}
+  D2 -->|No| D1["Punch cards are switched off"]:::fail
+  D2 -->|Yes| D3["Result shows the frozen 'Reward ready' card only. No stamps can be added"]
+  D3 --> N2(["Staff tap Redeem reward: reward given, card completed. No new card while punch cards are off"]):::ok
   D -->|Yes| E["Result: first name, tier, cards valid here with progress"]
   E --> F{What do staff do?}
   F -->|Add stamps| G["Tap +1, +2 or +3"]
@@ -515,7 +538,9 @@ flowchart TD
 | Redeem an offer and add a stamp in one visit | Both from one scan, within the 2-minute session |
 | Back-to-back coffees | Allowed by default (0 min gap). The owner can set a gap |
 | Manager corrects stamps | Done in the portal with a reason (in-app corrections come later) |
-| Business switches punch cards off | Cards show greyed: "Paused by the business. Your stamps are kept for 12 months" |
+| Business switches punch cards off | Incomplete cards show greyed: "Paused by the business. Your stamps are kept for 12 months". They're restored if Loyalty comes back on within 12 months (D31) |
+| Card already "Reward ready" when punch cards are switched off | The reward must be honoured for 30 days. Staff can still redeem it by scan until `reward_grace_until`; no new stamps can be added. The student sees "Reward still available until {date}". After that date it stays frozen with the others, and comes back as "Reward ready" if Loyalty is switched on again within 12 months (BA-13) |
+| Business closes its STUCO account | All stamps and unclaimed rewards expire immediately (D31). Cards show "Expired: this business has left STUCO" and staff can no longer redeem them |
 | Undo after newer stamps | "Undo the newer stamps first" |
 
 ---
@@ -523,7 +548,7 @@ flowchart TD
 ## Flow 12: Report "Store wouldn't accept this"
 
 **What it does:** lets a student report a refused offer in 2 taps while still in the shop, and makes sure the business and STUCO resolve it.
-**Spec / PRQ:** F08 · STU-58–60 · BP-44, 45 · ADM-18–21 · D47, D48
+**Spec / PRQ:** F08 · STU-58–60 · BP-44, 45, 104 · ADM-18–21, 74 · D47, D48
 **Entry points:** button on the deal page · on any redemption error · on the confirmation screen · history entry (later)
 
 ```mermaid
@@ -553,6 +578,8 @@ flowchart TD
   I -->|Not upheld| J
   I2 -->|No| J
   I3 --> J(["Student told the outcome in inbox"]):::ok
+  I1 -.-> AP[[Flow 20: business may appeal within 14 days]]:::jump
+  I3 -.-> AP
 ```
 
 **Edge cases**
@@ -565,3 +592,4 @@ flowchart TD
 | Location data | Never attached to the report |
 | Rate limit | 10 reports a day per student |
 | Offer given back | The student can redeem again, even if it was first-visit only |
+| Business appeals the outcome | The business has 14 days to appeal an upheld report, strike or automatic pause (D47, BP-104). If the appeal succeeds the strike or pause is reversed. The student isn't asked to do anything, and the offer given back stays theirs |

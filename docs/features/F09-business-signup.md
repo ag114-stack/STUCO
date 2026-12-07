@@ -3,7 +3,7 @@
 > Source: STUCO Feature Specification v3.0 / PRQ v10 — F09.
 
 **Purpose:** Get a business live in under 5 minutes, or let it claim a profile that STUCO has already set up.
-**PRQ:** BP-01–19, 21, 23, 102 · ADM-26, 27
+**PRQ:** BP-01–19, 21, 23, 102, 103 · ADM-26, 27
 
 **Sign-up steps:**
 
@@ -12,7 +12,7 @@
 3. **Branding:** logo and banner, with a cropping tool, or use the photo from Google.
 4. **How will your staff check STUCO offers?** Options A, B or C, with **A recommended** and a short explanation of each. They also set the default time between punch card stamps.
 5. **First offer with Quick Create (F36):** the app suggests a first-visit offer and an optional limited-quantity freebie.
-6. **Choose a plan:** **Free** or **Founding Partner**. If they choose Founding Partner, Stripe checkout opens. Then they accept the terms → install the Business app if they're using method B, or add staff → submit for review.
+6. **Choose a plan:** **Free** or **Founding Partner**. If they choose Founding Partner, Stripe Checkout opens for a **one-off Year 1 payment** that also saves the card for renewal (F13, F24). Then they accept the terms, including the **licences and insurance warranty** → install the Business app if they're using method B, or add staff → submit for review.
 
 **Go-live checklist:** logo · first offer · first-visit offer · opening hours · check method · staff set up · window sticker. Shown as a % complete.
 
@@ -22,3 +22,7 @@
 
 * If the Google place is already on STUCO, the business is offered **"Request access"** instead of creating a duplicate.
 * Nothing is published until the email address is confirmed.
+* **Licences and insurance:** when accepting the Business Terms, the business confirms it holds every licence (for example a premises licence for alcohol) and the insurance its offers need. This is a warranty in the terms; **no documents are uploaded**.
+* **Marketing opt-out (BP-103):** in portal Settings, the owner can opt out of STUCO featuring the business in its own promotional campaigns and kits. It applies to **future campaigns only**; materials already printed are not recalled. The server records when it was set (`marketing_opt_out_at`). It doesn't affect the business's own marketing kit (F22).
+
+**Track:** marketing_opt_out_changed (on/off)

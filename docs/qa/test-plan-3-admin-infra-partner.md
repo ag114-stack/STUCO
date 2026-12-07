@@ -11,7 +11,7 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | # | Gap | Affects | Suggested fix |
 | ----- | ----- | ----- | ----- |
 | G5 | The architecture mentions a **nightly check comparing Stripe with `businesses.plan`**, but no database job or Edge Function exists for it | SC-12, SC-13 | Add a `billing_reconcile` job to `cron-dispatch`: lists active Stripe subscriptions, compares with `subscriptions` and `businesses`, writes mismatches to `audit_log` and alerts |
-| G6 | **How the Student Guarantee is applied in Stripe** is still an open decision (extend the period vs. a free phase) | TC-ADM-31-3, SC-13 | Decide in week 1 using Stripe test clocks. The test case is written for "extend period" and needs updating if you choose otherwise |
+| G6 | **How the Student Guarantee is applied in Stripe** is decided: push the renewal Subscription Schedule's start date back 6 months (B3, ADR-012), only for Founding Partners eligible under D29. Only verification with Stripe test clocks remains (OQ-ARCH-05) | TC-ADM-31-3, TC-ADM-31-3a, SC-13 | Verify in week 1 using Stripe test clocks |
 | G7 | There's no **admin screen or function to change a city's status** beyond direct table edits through RLS (`cities_write`) | TC-ADM-31-1 | Fine for P1 (RLS allows `super_admin` and `sales`). Make sure the change goes through the audit trigger, which it does (0010) |
 | G8 | **Daylight saving changes:** cron runs in UTC, and offer valid times use the branch time zone. Nothing tests the October and March switch | SC-16 | Added as a special case below |
 
@@ -70,6 +70,13 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-ADM-21-3 | Third upheld strike on the same offer within 30 days | Offer paused by the system, business standing "At risk" | DB✓ | T0 |
 | TC-ADM-21-4 | Second automatic pause within 90 days | Standing "Restricted", account review note created | DB | T1 |
 | TC-ADM-21-5 | Support tries to suspend a business | Refused (moderator or super admin only) | DB | T0 |
+| TC-ADM-74-1 | Open the appeals queue after TC-BP-104-1 and TC-PTR-15-1 | Business and partner appeals listed together, oldest first, with type, subject, decision date and a "reply due" timer (10 working days, `appeals.reply_working_days`) (D38, D47) | W + DB | T1 |
+| TC-ADM-74-2 | The admin who made the original decision opens the appeal | Warning that a different reviewer should take it where possible. Another admin can assign it to themself. Reviewer recorded in `reviewer_id` | W | T1 |
+| TC-ADM-74-3 | Reviewer overturns a business strike appeal | Strike removed, standing recalculated, any auto-pause it caused lifted. Written reply required and sent to the business. Status `overturned`, `decided_at` set. Audited | DB + W | T0 |
+| TC-ADM-74-4 | Reviewer upholds an appeal without writing a reply | Refused: reasoned written reply required | DB | T1 |
+| TC-ADM-74-5 | Overturn a partner's rejected earning, and separately a partner suspension | Earning goes back into the normal hold and payout flow. Partner reactivated. Written reply sent to the partner lead | DB + W | T0 |
+| TC-ADM-74-6 | Leave an appeal undecided past `reply_due_at` | Flagged as overdue in the queue and on the admin dashboard | DB + W | T1 |
+| TC-ADM-74-7 | Finance or another role outside the appeals permission reads or decides appeals | Allowed or refused as listed in the role table. Record the result | DB | T0 |
 
 ### 10.4 Users and businesses (F17, F09, F37)
 
@@ -92,7 +99,8 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-ADM-30-1 | Change a market setting (Founding Partner extra-location price) | Used by the next checkout. Change in audit log | DB + W | T0 |
 | TC-ADM-31-1 | Set Test City from pre-launch to live | Audited. City page updates | DB | T1 |
 | TC-ADM-31-2 | Set Founding Partner places to 2 | "Places left" shows the new number | DB | T0 |
-| TC-ADM-31-3 | Guarantee deadline passed, verified students below target → run `guarantee_check` | City marked checked. `cron-dispatch` extends each Founding Partner's period by 6 months in Stripe (G6). Owners notified. Running again does nothing | DB + I | T0 |
+| TC-ADM-31-3 | Guarantee deadline passed, verified students below target → run `guarantee_check` | City marked checked. For each Founding Partner that is active, paid-up and in Good Standing on the Guarantee Date, `cron-dispatch` pushes the renewal schedule start back 6 months in Stripe (B3, D29) and sets `guarantee_extended_at`. Owners notified. Running again does nothing | DB + I | T0 |
+| TC-ADM-31-3a | Same as TC-ADM-31-3, with one Founding Partner `past_due`, one suspended and one moved to Free on the Guarantee Date | Those three are not extended: schedule start unchanged, no `guarantee_extended_at`, no cash refund. Eligible Founding Partners are extended as in TC-ADM-31-3 | DB + I | T0 |
 | TC-ADM-31-4 | Same, but target met | City marked checked, no extension | DB | T0 |
 | TC-ADM-35-1 | Add a university with two domains and a campus | Students with either domain verify into it | DB | T1 |
 | TC-ADM-36-1 | Mark a staff-only domain (`is_student = false`) | Addresses on it rejected for verification | DB | T0 |
@@ -107,6 +115,10 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-ADM-41-1 | Change Test Barber to Founding Partner manually as an exception | Plan changed, Stripe updated, audited | DB + I | T0 |
 | TC-ADM-41-2 | Sales tries to change a plan | Allowed or refused as per the role table. Record the decision | DB | T0 |
 | TC-ADM-45-1 | Change the Founding Partner discount for one business | Used at that business's renewal | DB | T0 |
+| TC-ADM-75-1 | Open a refund request from TC-BP-105-1 → "Refund Year 1" | Server re-checks eligibility (launch more than 60 days after `published_launch_at_purchase`). Full Year 1 payment refunded through Stripe, including extra locations and VAT. Subscription Schedule cancelled. Business notified. Audited (D28) | I + W | T0 |
+| TC-ADM-75-2 | Try the tool on a business whose launch slipped 60 days or less | Refused by the server, whatever the admin screen shows | I | T0 |
+| TC-ADM-75-3 | Click "Refund" twice, or replay the request with the same idempotency key | One refund in Stripe | I | T0 |
+| TC-ADM-75-4 | Moderator or support tries to issue the refund | Refused (billing roles only, per the role table) | DB + I | T0 |
 | TC-ADM-46-1 | Create a Freshers package invoice (£500) in Stripe Invoicing, mark paid | Invoice row created with the city. Counts towards the city's partner budget once paid (J2) | I | T0 |
 | TC-ADM-48-1 | Approve Pip's partner application | Partner active, code works at sign-up | W + DB | T1 |
 | TC-ADM-49-1 | Set a campaign rate of 20p for 2 weeks | Earnings in that window use 20p (split 10p + 10p). After the end date, back to 10p | DB | T0 |
@@ -121,6 +133,13 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-ADM-67-2 | Read `get_client_settings()` as a guest | Only client-visible keys returned (no partner budget, no pricing internals) | DB | T0 |
 | TC-ADM-57-1 | Open platform statistics | Verified students, businesses, redemptions, active users match a manual SQL count | W + X | T1 |
 | TC-ADM-62-1 | Publish a new privacy policy version | Students and businesses asked to accept it at next login. Acceptance recorded | W + M | T0 |
+| TC-ADM-73-1 | Open the privacy complaints register after TC-INF-46-1 | Complaint listed with status `received`, submitted date and acknowledgement deadline (30 days, `privacy_complaints.ack_days`) (D58) | W + DB | T0 |
+| TC-ADM-73-2 | Move time to day 21 with the complaint still unacknowledged, run `job_privacy_complaint_alerts` | One admin alert raised. Running the job again the next day doesn't raise a second alert for the same complaint | DB | T0 |
+| TC-ADM-73-3 | Acknowledge the complaint | `acknowledged_at` set, status `acknowledged`. Complainant gets the acknowledgement. No further day-21 alert | DB + I | T0 |
+| TC-ADM-73-4 | Move to investigating, then resolve with a written outcome, then close | Outcome text required. `resolved_at` and `handled_by` set. Complainant receives the written outcome. Each step audited | DB + W | T0 |
+| TC-ADM-73-5 | Moderator, sales and finance try to read the register through the API | Refused or empty (super admin and support only) | DB | T0 |
+| TC-ADM-73-6 | Record a complaint that arrived by email | Admin can add it to the register with the same deadlines | W | T1 |
+| TC-ADM-73-7 | Closed complaint 24 months after closure, and an open complaint older than that; run the retention job | Closed one deleted. Open one kept (D50, `retention.privacy_complaints_months`) | DB | T0 |
 
 ---
 
@@ -140,14 +159,22 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-INF-08-1 | View an offer 5 times in an hour as the same person | Counted once | DB | T2 |
 | TC-INF-10-1 | Affiliate click → check the redirect URL | Contains a `stc_` click ID, no personal data | I | T1 |
 | TC-INF-11-1 | Scroll a list of 100 offers | Loads 30 at a time | M | T2 |
-| TC-INF-12-1 | Complete GP-1, check the staging PostHog project | Events and properties match the Analytics Event Dictionary. Privacy checklist passes | X | T0 |
+| TC-INF-12-1 | Complete GP-1 **with App analytics switched on**, check the staging project. Repeat with it left Off | On: events and properties match the Analytics Event Dictionary, identified by `analytics_id` only, privacy checklist passes. Off (default): no events at all (D59) | X | T0 |
 | TC-INF-13-1 | Change an offer 3 times | 3 versions saved | DB✓ | T1 |
 | TC-INF-15-1 | Check `private.job_heartbeats` after 24 h on staging | Every job ran at its schedule with status ok | DB + X | T1 |
 | TC-INF-15-2 | Break one job on purpose | Heartbeat shows error. Other jobs carry on. Alert fires | DB + X | T1 |
 | TC-INF-16-1 | Tap a shared offer link with the app installed, and without | Opens the app / opens the web page with store badges | X | T1 |
-| TC-INF-17-1 | Visit `stuco.app` fresh, decline cookies | No PostHog requests at all. Accept → events start | W | T0 |
+| TC-INF-17-1 | Visit `stuco.app` fresh and **don't touch the banner**, then browse three pages | Only Strictly Necessary cookies set. PostHog never initialised: **no PostHog requests at all** before a choice is made (D57, D59) | W | T0 |
+| TC-INF-17-2 | Choose "Reject all" | Still no PostHog requests. Preferences and Analytics stay Off | W | T0 |
+| TC-INF-17-3 | Choose "Customise" | Preferences and Analytics shown **Off by default**. Turning Analytics on starts capture. Turning it off again from the footer "Cookie settings" link stops capture immediately | W | T0 |
+| TC-INF-17-4 | Check the banner | Accept all, Reject all and Customise have equal weight (same size, style and level). No pre-ticked boxes | W + X | T0 |
+| TC-INF-17-5 | List every cookie and storage entry after Accept all | No marketing cookies and **no referral cookie**, even after visiting `stuco.app/r/BATHSKI` (TC-STU-05-5) | W | T0 |
+| TC-INF-17-6 | Accept, then move the clock forward 12 months | Banner shown again (`cookies.reprompt_months`) | W | T1 |
 | TC-INF-18-1 | Find the privacy policy from every app and web screen footer or Settings | Always reachable within 2 taps or clicks | X | T1 |
 | TC-INF-19-1 | Do 3 swipes, then check `private.location_samples` 25 h later (or adjust times and run the purge) | Rows deleted | DB✓ | T0 |
+| TC-INF-19-2 | Super admin sets `retention.location_hours` to 48, then to 0 | Both refused by the database (allowed range 1–24 h, `location_hours_cap`) | DB | T0 |
+| TC-INF-19-3 | Set `retention.location_hours` to 2, add a sample 3 h old, run `job_purge_ephemeral` | Deleted. With the setting at 24, a 25 h old sample is deleted. The job never keeps samples longer than 24 h whatever the setting holds | DB | T0 |
+| TC-INF-19-4 | Check the cron schedule for the purge job | Runs every 5 minutes (not hourly). Heartbeat green | DB + X | T1 |
 | TC-INF-20-1 | Data export request | Delivered within the target. Contents as TC-ADM-24-4 | I | T0 |
 | TC-INF-21-1 | Check the UK GDPR items in the legal pack (privacy notice, ROPA, DPIA) exist and match what the app does | Signed off by the founder (legal review is outside QA) | X | T0 |
 | TC-INF-24-1 | Upload a HEIC photo from an iPhone | Converted and served as WebP or JPEG via the CDN | X | T2 |
@@ -158,13 +185,30 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-INF-32-1 | Set `min_supported_version` above the installed version | Blocking "Update required" screen | M | T1 |
 | TC-INF-32-2 | Turn on maintenance mode | Full-screen message in apps. Edge Functions return 503 | M + I | T1 |
 | TC-INF-33-1 | Tag a release, run the mobile build workflow | TestFlight and Play internal builds appear. Source maps uploaded to Sentry | X | T1 |
-| TC-INF-34-1 | Student signs up with BATHSKI | One referral row, permanent. Partner earns nothing until verification | DB✓ | T0 |
+| TC-INF-34-1 | Student signs up with BATHSKI | One referral row. `profiles.referral_recorded_at` set. Partner earns nothing until verification. The link to the student is cleared later by the decoupling job (TC-INF-47-\*, D38a) | DB✓ | T0 |
 | TC-INF-35-1 | 60 referral sign-ups for one partner within an hour | Flagged. Their earnings held for fraud review | DB | T0 |
 | TC-INF-36-1 | See Part 4, accessibility | — | — | T1 |
 | TC-INF-38-1 | See TC-STU-26-\* | — | — | T1 |
 | TC-INF-42-1 | Lint: call `track()` with an event name not in the catalogue | Build fails | U | T1 |
 | TC-INF-43-1 | See SC-2 (geofence) | — | — | T0 |
 | TC-INF-45-1 | See TC-STU-77-\* | — | — | T0 |
+| TC-INF-46-1 | Logged out, open `/legal/privacy-complaint` from the privacy notice, the cookie policy and the app's Settings → Privacy | Form reachable from all three. Wording plain enough for a 16-year-old. Email route also shown. Accessible (A11Y-20) (D58) | W + M + X | T0 |
+| TC-INF-46-2 | Submit a complaint | `privacy_complaints` row: status `received`, `ack_due_at` 30 days after `submitted_at`. Confirmation shown and emailed. Appears in the register (TC-ADM-73-1) | I + DB | T0 |
+| TC-INF-46-3 | Submit an empty body and a body over 10,000 characters | Both refused with a clear message | DB + W | T1 |
+| TC-INF-46-4 | Read `privacy_complaints` as a student, a business owner and a guest through the API | Nothing returned, including the complainant's own row (admins only) | DB | T0 |
+| TC-INF-46-5 | Check logs, Sentry and PostHog after TC-INF-46-2 | No complaint text, name or email anywhere | X | T0 |
+| TC-INF-47-1 | Referred student whose verification and first-redemption earnings are both past the 14-day hold (`available` or `paid`), no fraud flag. Run `job_partner_referral_decouple` | `referrals.user_id` cleared, `decoupled_at` set, `profiles.partner_id` cleared. Partner's sign-up counts, bonuses and payout records unchanged (D38a) | DB | T0 |
+| TC-INF-47-2 | Same, but the first-redemption earning is still `held` | Not decoupled yet | DB | T0 |
+| TC-INF-47-3 | Referral with a fraud flag, both earnings settled, signed up 6 months ago | Not decoupled. Decoupled once 12 months after sign-up have passed (`partner.decouple_max_months`) | DB | T0 |
+| TC-INF-47-4 | Student signed up 12 months and 1 day ago, never redeemed | Decoupled | DB | T0 |
+| TC-INF-47-5 | Student signed up 13 months ago redeems for the first time (before or after decoupling) | **No** second 5p earning created | DB | T0 |
+| TC-INF-47-6 | Run the job twice | Second run changes nothing | DB | T1 |
+| TC-INF-47-7 | Check the cron schedule | `partner_referral_decouple` scheduled nightly at 04:15 UTC. Heartbeat green | DB + X | T1 |
+| TC-INF-48-1 | Earning held for `budget` with `hold_until` 12 months and 1 day ago. Run `job_partner_budget_expiry` | Status `expired_converted`, `converted_at` set. Partner's `priority_noncash_reward = true`. No cash payout created (D39) | DB | T0 |
+| TC-INF-48-2 | Budget-held earning with `hold_until` 12 months minus 1 day ago | Still `held` | DB | T0 |
+| TC-INF-48-3 | Earning held for fraud review for over 12 months | Not touched by this job | DB | T0 |
+| TC-INF-48-4 | Monthly statement after TC-INF-48-1 | Shows whether the city budget is funded, and the converted earnings as non-cash eligibility | I + X | T1 |
+| TC-INF-48-5 | Run the job twice; check the cron schedule | Second run changes nothing. `partner_budget_expiry` scheduled nightly at 04:30 UTC | DB | T1 |
 
 ---
 
@@ -172,7 +216,7 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 
 | TC | Steps | Expected | Layer | Tier |
 | ----- | ----- | ----- | ----- | ----- |
-| TC-PTR-01-1 | Apply on `/partner/apply` with a code that's already taken | Refused (`code_taken`). With a free code: application created as `applied` | I + W | T1 |
+| TC-PTR-01-1 | Apply on `/partner/apply` with a code that's already taken | Refused (`code_taken`). With a free code and the 18+ confirmation ticked: application created as `applied` | I + W | T1 |
 | TC-PTR-02-1 | Pip accepts partner terms and enters bank details | Consent recorded. Details stored encrypted. **No API path returns them** except the finance export | DB + I | T0 |
 | TC-PTR-03-1 | Admin pauses BATHSKI, a student tries the code | Rejected as invalid | DB | T1 |
 | TC-PTR-04-1 | Referred student verifies | One 5p earning, held 14 days | DB✓ | T0 |
@@ -183,6 +227,16 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-PTR-04-6 | Partner tries to see student names or emails | Only opaque IDs and counts visible | DB✓ | T0 |
 | TC-PTR-12-1 | Admin records a non-cash reward (featured event) | Shown on the partner record | W | T2 |
 | TC-PTR-13-1 | Month end | Statement email sent to each partner lead with sign-ups, earnings and status | I + X | T1 |
+| TC-PTR-14-1 | Apply without ticking "I'm 18 or over" | Form can't be submitted. Calling `svc_partner_apply` directly without the confirmation is refused with the under-18 error code listed in the migrations README error catalogue (D36) | I + W | T0 |
+| TC-PTR-14-2 | Insert a `partners` row with `age_18_confirmed = false` as the service role | Refused by the check constraint | DB | T0 |
+| TC-PTR-14-3 | Apply as a non-cash partner (society choosing rewards only) without the 18+ confirmation | Refused: 18+ applies to every Partner account, cash or non-cash | I | T0 |
+| TC-PTR-14-4 | Open every partner template and kit asset | Prominent "Ad" or "#ad" **at the start** of each post. "Partner of STUCO" on its own is never the only label | X | T0 |
+| TC-PTR-14-5 | Check the partner kit and templates for alcohol or other 18+ offers | None included (D60) | X | T0 |
+| TC-PTR-15-1 | Pip's earning has been held past 14 days for fraud review. Pip appeals in writing within 14 days | `appeals` row: `appellant_type = partner`, `subject_type = earning`, `reply_due_at` 10 working days later. Acknowledgement sent (D38) | I + DB | T0 |
+| TC-PTR-15-2 | Appeal a rejected earning, and separately a suspension (`partner_suspension`) | Both accepted within 14 days | I + DB | T0 |
+| TC-PTR-15-3 | Appeal on day 15 after the decision | Refused (window closed; database `within_window` check) | DB + I | T0 |
+| TC-PTR-15-4 | Pip reads appeals through the API; another partner reads them | Pip sees only BATHSKI's appeals and outcomes. The other partner sees none | DB | T0 |
+| TC-PTR-15-5 | Decision made (TC-ADM-74-5) | Human reviewer recorded. Reasoned written reply sent to the partner lead within 10 working days | W + I | T1 |
 
 ---
 
@@ -236,10 +290,12 @@ Each special case is a group of focused tests on the riskiest behaviour. **All a
 
 ### SC-2: Geofence edges (method A)
 
+Rule (from the SQL, OQ-IMP-05): **Confirmed** if accuracy ≤ 50 m, not mocked and distance ≤ radius + min(accuracy, 20 m). Otherwise **Unconfirmed** if distance ≤ radius + min(accuracy, 200 m), with a null accuracy counted as 200 m. Otherwise **Too far**. Whether an unconfirmed result is accepted (amber label) or refused ("ask staff to scan") depends on the business setting; it never turns into "Too far".
+
 | TC | Location set to | Accuracy | Business allows unconfirmed? | Expected |
 | ----- | ----- | ----- | ----- | ----- |
 | SC-2-1 | 5 m from branch | 10 m | Either | Confirmed |
-| SC-2-2 | 30 m (radius 15) | 10 m | Either | Confirmed (15 + allowance of 10 = 25 m)? **No:** 30 \> 25 → too far. Check the boundary exactly at 25 m and 26 m |
+| SC-2-2 | 30 m (radius 15) | 10 m | Either | **Too far**: both the confirmed and the unconfirmed limit are 15 + 10 = 25 m. Exact boundaries, including 36 m at 25 m accuracy (**Unconfirmed**, not Too far) and 41 m at 25 m (**Too far**), are SC-2-2a to SC-2-2h in [test plan 4](test-plan-4-nonfunctional-and-release.md) |
 | SC-2-3 | 15 m | 60 m (poor) | Yes | Unconfirmed, amber label |
 | SC-2-4 | 15 m | 60 m | No | Refused, "ask staff to scan" |
 | SC-2-5 | 150 m | 300 m (very poor) | Yes | Unconfirmed (within the 200 m cap) |
@@ -250,7 +306,7 @@ Each special case is a group of focused tests on the riskiest behaviour. **All a
 | SC-2-10 | Location permission denied, try to swipe | — | — | Prompt to allow location, or fall back to staff scan |
 | SC-2-11 | Till code with "reveal only at branch", outside the radius | — | — | Refused |
 
-Layer: DB (exact boundaries with `svc_geofence_result`), M (mocked GPS), X (real shops). Write SC-2-2 as an exact boundary test in pgTAP.
+Layer: DB (exact boundaries with `svc_geofence_result`), M (mocked GPS), X (real shops). Write SC-2-2a to SC-2-2h as exact boundary tests in pgTAP (`11_stage_c.test.sql`).
 
 ### SC-3: Offline QR
 
@@ -394,9 +450,9 @@ Use **Stripe test clocks** to move a Founding Partner subscription through its f
 | SC-13-3 | Owner keeps Loyalty on, clock passes renewal | Invoice for Pro + Loyalty at 30% off. Plan `pro`, Loyalty on |
 | SC-13-4 | Owner switched Loyalty off before renewal | Invoice for Pro only at 30% off. Cards frozen |
 | SC-13-5 | 2 extra locations | Extra locations at £79 × 0.7 each |
-| SC-13-6 | Owner chose Free before renewal | No invoice. Plan Free at period end. Offers above the limit paused |
+| SC-13-6 | Owner chose Free before renewal | No invoice. Plan Free at period end. Offers above the limit paused. 30% discount ends permanently (`discount_pct` 0, D30) |
 | SC-13-7 | Renewal payment fails, card updated on day 5 | Payment recovered, plan stays Pro |
-| SC-13-8 | Payment never recovered (past the retry period) | Free plan, offers paused, cards frozen. Restoring within 12 months brings stamps back |
+| SC-13-8 | Payment never recovered (past the 14-day retry period) | Free plan, offers paused, cards frozen. Restoring within 12 months brings stamps back. 30% discount ends permanently and isn't restored on re-subscribing (D30) |
 | SC-13-9 | Student Guarantee applied in year 1 | Renewal date moved 6 months later. Reminders follow the new date (G6) |
 | SC-13-10 | After renewal, check reminders reset | Next year's 30 and 7-day reminders will fire again |
 
@@ -414,6 +470,11 @@ Use **Stripe test clocks** to move a Founding Partner subscription through its f
 | SC-14-8 | Business closed, 31 days later (G1) | Owner's and managers' personal data deleted unless they're also students, admins or partners |
 | SC-14-9 | Redemption older than 36 months | Anonymised (no user, no code, no distance) |
 | SC-14-10 | Closed case older than 24 months | Deleted after its photos are gone |
+| SC-14-11 | Olive is the only owner of Test Café (not closed) and requests account deletion (`svc_request_account_deletion`, `svc_prepare_account_deletion`) | Refused with `last_owner` and the hint "Transfer ownership or close the business first". Nothing marked for deletion |
+| SC-14-12 | Test Café has a second owner with an accepted, non-removed membership. Olive requests deletion | Allowed |
+| SC-14-13 | The only other owner row is removed (`removed_at` set) or an unaccepted invite (`user_id` null) | Still refused (`last_owner`) |
+| SC-14-14 | Olive's business is already closed (`deleted_at` set) | Deletion allowed |
+| SC-14-15 | Olive's deletion is pending, then she becomes the last owner (co-owner removed). Move past day 7 and run `job_account_deletion_finalise` | Olive **skipped**, not deleted, and the job doesn't fail. Other pending users in the same run are deleted. After she closes the business, the next run deletes her |
 
 ### SC-15: Feature flags and phase boundaries
 

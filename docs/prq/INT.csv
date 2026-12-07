@@ -1,0 +1,21 @@
+ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
+INT-01,"F05, F28",Codes,List of redemption methods,Backend,Must,P1,Not Started,"• A, B, C, online • New methods can be added"
+INT-02,"F05, F16",Codes,Till codes and online codes,App+Backend,Must,P1,Not Started,• Every reveal recorded
+INT-03,F28,Codes,Unique code lists,Backend,Should,P2,Not Started,• One per student
+INT-04,F28,Codes,Barcodes,App,Should,P2,Not Started,"• QR, Code 128, EAN-13, UPC-A"
+INT-05,F28,Codes,Codes created live by the brand,Backend,Could,P3,Not Started,• Requested when the code is shown
+INT-06,F28,Codes,Wallet passes,App,Could,P3,Not Started,• Apple and Google
+INT-07,F28,API,API keys,Backend,Should,P2,Not Started,• Test environment
+INT-08,F28,API,Offers and branches via API,Backend,Should,P2,Not Started,• Bulk updates
+INT-09,F28,API,Code lists via API,Backend,Should,P2,Not Started,• Top up stock
+INT-10,F28,API,Updates sent to brands,Backend,Should,P2,Not Started,"• Code revealed, redeemed, expired"
+INT-11,F28,API,Student check at the till,Backend,Should,P2,Not Started,"• Valid or invalid, plus tier only"
+INT-12,F28,API,Matching brand records,Backend+Admin,Should,P2,Not Started,"• Spreadsheet, secure file transfer or API"
+INT-13,F28,API,Developer documentation,Web,Should,P2,Not Started,• Integration guide
+INT-14,F28,API,API limits and status page,Backend,Should,P2,Not Started,• Monitoring
+INT-15,F28,Tills,Till connector framework,Backend,Could,P3,Not Started,• Works with any till provider
+INT-16,F28,Tills,First till connectors,Backend,Could,P3,Not Started,• Built when a brand asks
+INT-17,F28,Tills,Connection status,Admin,Could,P3,Not Started,• Errors shown
+INT-18,F28,Tills,Brand settings,Portal,Should,P2,Not Started,• Keys and testing tools
+INT-19,F28,Reporting,Brand reports,Portal,Should,P2,Not Started,• Code reveals vs confirmed redemptions
+INT-20,F28,Reporting,Usage-based billing,Backend,Could,P3,Not Started,• Charged per redemption or per code reveal

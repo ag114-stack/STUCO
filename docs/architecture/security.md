@@ -55,7 +55,7 @@ S1.{t}.{d}.{w}.{o}.{n}.{mac}
 | ----- | ----- |
 | Verified Student: max 2 active devices (D07) | `device-register` revokes the oldest active device, deletes its secret, and broadcasts `device:{id} revoked` so it signs out |
 | Members | Soft limit of 5 devices (abuse prevention only) |
-| Max 2 new student accounts per phone in 30 days (D06) | `installation_id` is stored in the **iOS Keychain**, which survives reinstalling. On Android, it's in secure storage plus `Settings.Secure.ANDROID_ID` hashed with a salt. Sign-ups are counted per hashed ID |
+| Max 2 new student accounts per phone in 30 days (D06) | `installation_id` is stored in the **iOS Keychain**, which survives reinstalling. On Android, it's in secure storage plus `Settings.Secure.ANDROID_ID` hashed with a salt. Sign-ups are counted per hashed ID. The salted hash is purged after **31 days** (`device.install_hash_retention_days`, D06, D50) |
 | Staff devices | One branch per device. Revoking takes effect instantly (row check + deleting the auth user) |
 | Device attestation | **P1b option:** Apple App Attest and Google Play Integrity for `redeem-swipe` and `device-register` (⚠️ verify Expo module support and costs) |
 
@@ -76,10 +76,12 @@ S1.{t}.{d}.{w}.{o}.{n}.{mac}
 | `business-signup` | 5 per hour per IP + CAPTCHA |
 | `places-proxy` | 60 per hour per user |
 | `affiliate-click` | 30 per minute per user |
+| `privacy-complaint-submit` (planned) | ⚠️ To set. CAPTCHA on web; must never block a genuine complaint (D58) |
+| `appeal-submit` (planned) | ⚠️ To set |
 
 Going over a limit returns **429** with `retry_after`, and the event is logged so it can feed into fraud flags.
 
-**CAPTCHA:** Cloudflare Turnstile (supported by Supabase Auth, ⚠️ verify) on web sign-up forms, the partner application and anonymous sign-in for staff devices.
+**CAPTCHA:** Cloudflare Turnstile (supported by Supabase Auth, ⚠️ verify) on web sign-up forms, the partner application, the privacy complaint form and anonymous sign-in for staff devices.
 
 ### 8.4 Secrets management
 
@@ -108,11 +110,11 @@ Going over a limit returns **429** with `retry_after`, and the event is logged s
 
 | What's logged | Fields |
 | ----- | ----- |
-| Every admin action, every change to settings and flags, plan and billing changes, moderation decisions, content edits, branch moves and merges, ownership transfers, device links and revocations, manual stamp corrections, data exports and deletions, case outcomes, partner payouts | `id, at, actor_id, actor_type (student, business_user, staff_device, admin, system), action, entity, entity_id, before (jsonb, minimal), after (jsonb, minimal), reason, ip_hash, request_id` |
+| Every admin action, every change to settings and flags, plan and billing changes, moderation decisions, content edits, branch moves and merges, ownership transfers, device links and revocations, manual stamp corrections, data exports and deletions, case outcomes, partner payouts, appeal decisions, privacy complaint handling, delayed-launch refunds, business closures (`business.close`) | `id, at, actor_id, actor_type (student, business_user, staff_device, admin, system), action, entity, entity_id, before (jsonb, minimal), after (jsonb, minimal), reason, ip_hash, request_id` |
 
 * **Append-only:** no update or delete grants for anyone except the retention job (service role). A trigger rejects updates.
 * **Minimal personal data:** IDs rather than names, and hashed IPs.
-* **Retention:** 24 months (proposed. Add as a new D-setting and check against the privacy notice).
+* **Retention:** 24 months (**decided in D50**, setting `retention.audit_months`). Deleted only by `job_retention` with the retention flag set.
 * Viewed in `/admin/audit`, filterable by entity and actor.
 
 ### 8.7 OWASP mapping

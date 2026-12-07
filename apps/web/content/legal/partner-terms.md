@@ -145,7 +145,7 @@ publishable: false
 
 ## 11. Non-cash rewards
 
-11.1 STUCO may offer non-cash rewards — such as promoting your society's events on STUCO, member-only local offers, a "STUCO Society Partner" badge or a featured listing. Non-cash rewards are offered at our discretion, subject to availability and our Content Guidelines, have no cash value, and cannot be exchanged for money.
+11.1 STUCO may offer non-cash rewards — such as promoting your society's events on STUCO, member-only local offers, a "STUCO Society Partner" badge or a featured listing. Non-cash rewards are offered at our discretion, subject to availability and our Content Guidelines, have no cash value, and cannot be exchanged for money. A "STUCO Society Partner" badge or similar label is **not** an advertising disclosure: the prominent Ad / #ad label required by clause 10.1 still applies whenever you promote STUCO.
 
 11.2 Non-cash rewards continue to be available even when the City budget for cash payouts is paused or exhausted.
 
@@ -155,7 +155,7 @@ publishable: false
 
 12.2 **Suspension and termination by STUCO.** We may pause your Code, withhold Earnings, or suspend or terminate your Partner account if we reasonably believe you have breached these terms, breached advertising or university rules, or engaged in fraud. Unless prevented by law or an active fraud investigation, we will tell you why.
 
-12.2A **Appeals (14-day window).** If an Earning is held past 14 days for fraud review, rejected, or your Partner account is suspended, you may appeal in writing to [PLACEHOLDER: partners email] within **14 days**, providing any relevant context (such as a Freshers Fair sign-up event explaining a spike). A human reviewer at STUCO will inspect the logged sign-up and verification records and send you a reasoned written decision within **10 working days**.
+12.2A **Appeals (14-day window).** If an Earning is held past 14 days for fraud review, rejected, or your Partner account is suspended, you may appeal in writing to [PLACEHOLDER: partners email] within **14 days**, providing any relevant context (such as a Freshers Fair sign-up event explaining a spike). A human reviewer at STUCO will inspect the logged sign-up and verification records and send you a reasoned written decision within **10 working days**. Where possible, the appeal is reviewed by a different STUCO reviewer from the one who made the original decision. In line with Article 22C UK GDPR, you may make representations about any decision, obtain human intervention from STUCO, and contest the decision; no Earning is rejected and no Partner account is suspended on the basis of automated processing alone.
 
 12.3 **Ending participation by you.** You may leave the Partner Programme at any time by emailing [PLACEHOLDER: partners email].
 
@@ -183,7 +183,7 @@ publishable: false
 
 14.3 **Automatic unlinking (privacy by design).** To protect student privacy — including preventing any long-term record linking an individual student to a faith, cultural or political society — STUCO automatically removes the link between each Referred Student's account ID and your Partner ID once both 5p milestones clear the 14-day hold (and any fraud review), or at **12 months** from sign-up, whichever comes first. Aggregate counts, milestone bonuses and 6-year payout/accounting records are unaffected.
 
-14.4 **Your data and complaints.** STUCO processes your contact details, committee contact information and encrypted payout details as an independent data controller as explained in our **Privacy Notice** (which also sets out your right to make a data protection complaint under section 164A of the Data Protection Act 2018 via [PLACEHOLDER: stuco.app/privacy-complaint]).
+14.4 **Your data and complaints.** STUCO processes your contact details, committee contact information and encrypted payout details as an independent data controller as explained in our **Privacy Notice** (which also sets out your right to make a data protection complaint under section 164A of the Data Protection Act 2018 via [PLACEHOLDER: stuco.app/legal/privacy-complaint]).
 ⚠️ Lawyer: confirm no controller-to-controller data sharing agreement is needed since Partners never receive student personal data and do not pass student data to STUCO.
 
 ## 15. STUCO's name and materials

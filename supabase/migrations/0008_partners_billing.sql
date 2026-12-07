@@ -18,6 +18,12 @@ create table public.partners (
   expected_reach  text,
   payout_method   text check (payout_method in ('bank', 'paypal', 'students_union')),
   terms_version   text,
+  -- D36 / PTR-14: every Partner account (cash and non-cash) is 18+. The
+  -- applicant confirms this at application; the row cannot exist without it.
+  age_18_confirmed         boolean not null check (age_18_confirmed),
+  -- D39: set when budget-queued cash earnings expire (expired_converted);
+  -- the partner gets priority for non-cash rewards instead.
+  priority_noncash_reward  boolean not null default false,
   approved_by     uuid references auth.users(id) on delete set null,
   approved_at     timestamptz,
   created_at      timestamptz not null default now(),
@@ -47,7 +53,12 @@ create table private.partner_payout_details (
 alter table public.profiles
   add constraint profiles_partner_fk foreign key (partner_id) references public.partners(id) on delete set null;
 
--- One referral per student, permanent (INF-34).
+-- One referral per student (INF-34), recorded once via
+-- profiles.referral_recorded_at, so a second code can never be added. The
+-- user link (user_id, and profiles.partner_id) is cleared by the D38a job
+-- private.job_partner_referral_decouple() once both 5p milestones settle past
+-- the 14-day hold (no fraud flag) or 12 months after sign-up, whichever comes
+-- first (INF-47). Aggregate counts and payout records stay intact.
 create table public.referrals (
   id                   uuid primary key default gen_random_uuid(),
   partner_id           uuid not null references public.partners(id) on delete cascade,
@@ -58,9 +69,12 @@ create table public.referrals (
   first_redemption_at  timestamptz,
   fraud_flag           boolean not null default false,
   fraud_reason         text,
+  decoupled_at         timestamptz,       -- D38a: when user_id was cleared
   created_at           timestamptz not null default now()
 );
 create index on public.referrals (partner_id, verified_at);
+-- D38a job scan: referrals still linked to a student.
+create index on public.referrals (signed_up_at) where user_id is not null;
 
 -- Time-boxed partner campaigns with their own rates (ADM-53).
 create table public.partner_campaigns (
@@ -103,6 +117,7 @@ create table public.partner_earnings (
   hold_until    timestamptz not null default (now() + interval '14 days'),
   held_reason   text check (held_reason in ('fraud_review', 'budget', 'manual')),
   released_at   timestamptz,
+  converted_at  timestamptz,      -- D39: when status became expired_converted
   payout_id     uuid references public.partner_payouts(id) on delete set null,
   created_at    timestamptz not null default now(),
   constraint positive_unless_adjustment check (kind = 'adjustment' or amount_minor > 0)
@@ -132,6 +147,13 @@ create table public.subscriptions (
   current_period_end       timestamptz,
   cancel_at_period_end     boolean not null default false,
   guarantee_extended_at    timestamptz,               -- Student Guarantee +6 months applied (D29)
+  -- D28: Founding Partner Year 1 runs 12 months from the city's published
+  -- launch date (cities.launch_at); a launch delay shifts both ends.
+  year1_start_at           timestamptz,
+  year1_end_at             timestamptz,
+  -- D28: launch date published when the FP payment was taken. A delay of more
+  -- than fp.launch_delay_refund_days past this entitles a full pre-launch refund.
+  published_launch_at_purchase timestamptz,
   renewal_reminded_30d_at  timestamptz,
   renewal_reminded_7d_at   timestamptz,
   created_at               timestamptz not null default now(),

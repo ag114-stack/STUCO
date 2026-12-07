@@ -57,7 +57,8 @@ This builds on the Technical Architecture §8 and §12, the database design (RLS
 | ----- | ----- | ----- |
 | Student personal data (name, email, date of birth, university, redemption history) | Privacy law, trust | `profiles`, `verifications`, `redemptions` |
 | University email and verification status | Stops student-only offers being abused | `verifications`, `private.verification_codes` |
-| Location (swipe coordinates) | Sensitive. Kept 24 h only | `private.location_samples` |
+| Location (swipe coordinates) | Sensitive. Kept 24 h at most (hard cap in SQL), purged every 5 minutes | `private.location_samples` |
+| Privacy complaints and appeals | Personal data and free text; legal deadlines (s. 164A DPA 2018, D47, D38) | `privacy_complaints`, `appeals` (admin-only write) |
 | Device QR secrets | Forge these and you can redeem as anyone | `private.device_secrets`, Vault `qr_master_key` |
 | Business accounts and offers | A hijacked café account can publish fake offers | `businesses`, `team_members`, `offers` |
 | Offer quantities and punch cards | Real money for the business | `offers`, `offer_branches`, `punch_cards`, `stamps` |
@@ -80,9 +81,9 @@ Likelihood (L) and impact (I): **H**igh, **M**edium, **L**ow. "Residual" is the 
 | STRIDE | Threat | L / I | Controls | Residual |
 | ----- | ----- | ----- | ----- | ----- |
 | S | Non-student uses a friend's verified account | M / M | Max 2 devices per verified account (D07), oldest revoked; account-sharing flag (two cities within 60 min) | M. Friends sharing in the same city isn't detectable. Accepted |
-| S | Someone creates many accounts on one phone to farm first-visit offers or partner money | M / M | Max 2 new accounts per phone in 30 days (D06), installation hash survives reinstall on iOS; partner earnings only after verification | L |
+| S | Someone creates many accounts on one phone to farm first-visit offers or partner money | M / M | Max 2 new accounts per phone in 30 days (D06), salted installation hash survives reinstall on iOS and is purged after 31 days; partner earnings only after verification; one referral code per student, ever (D38a) | L |
 | S | Fake university verification (someone else's university inbox) | L / M | Code sent to the university address, 10 min expiry, 5 attempts; one account per university email | L |
-| T | Fake GPS to swipe from home | M / M | Mock-location flag → "unconfirmed" + fraud flag; staff must see the live confirmation screen; business can disallow unconfirmed swipes | M. Staff checking the screen is the real control |
+| T | Fake GPS to swipe from home | M / M | Mock-location flag → never "confirmed", at best "unconfirmed" + fraud flag (OQ-IMP-05 rule); staff must see the live confirmation screen; business can disallow unconfirmed swipes | M. Staff checking the screen is the real control |
 | T | Screenshot of the confirmation screen shown later | M / L | Live ticking clock, one-time 4-digit code, animation; redemption already counted | L |
 | T | Forged or replayed QR token | L / H | HMAC per device secret, 30 s windows (±1), single use (`used_qr_tokens`) | L. ~90 s screenshot window accepted |
 | R | Student claims "I never redeemed that" | L / L | Redemption row with method, branch, device, time, location result | L |
@@ -109,7 +110,7 @@ Likelihood (L) and impact (I): **H**igh, **M**edium, **L**ow. "Residual" is the 
 
 | STRIDE | Threat | L / I | Controls | Residual |
 | ----- | ----- | ----- | ----- | ----- |
-| E | RLS mistake exposes another business's or student's data | M / H | RLS on every table (migration fails otherwise); helpers check tables, not claims; pgTAP role tests in CI; Security Advisor before release | M. Biggest technical risk; tests are the main defence |
+| E | RLS mistake exposes another business's or student's data | M / H | RLS on every table (migration fails otherwise); no `for all` policies, one policy per command (OQ-IMP-01); default privileges revoked from `anon` and `authenticated` (OQ-IMP-02); helpers check tables, not claims; pgTAP role tests in CI; Security Advisor before release | M. Biggest technical risk; tests are the main defence |
 | E | `SECURITY DEFINER` function abused through search_path tricks | L / H | `search_path = ''` on every function; service-only functions revoked from clients | L |
 | T | Race condition oversells limited offers | M / M | Atomic conditional updates, consistent lock order, load test SC-1 | L |
 | T | Webhook forgery (fake "paid" event) | L / H | Stripe signature check; event stored once; re-fetch subscription from Stripe | L |
@@ -172,7 +173,11 @@ Where each control lives, so anyone can check it's really there.
 | Audit log (append-only) | R | `audit_log` + immutability trigger | ADM-63, INF-13 | `07_jobs_retention` |
 | Content versions | R, T | `content_versions` | ADM-07 | `05_workflow` |
 | Encryption of secrets | I | Vault + `pgp_sym_encrypt` | INF-22 | SEC-A02-2 |
-| Location purge | I | `job_purge_ephemeral` | INF-19, D50 | TC-INF-19-1 |
+| No `for all` policies | E | Split policies in `0012_rls.sql`; pgTAP asserts zero `pg_policies` rows with `cmd = 'ALL'` | OQ-IMP-01 | pgTAP `10_policies` |
+| Location purge | I | `job_purge_ephemeral` every 5 min; `retention.location_hours` capped at 24 by a CHECK and in the job | INF-19, D50, OQ-IMP-03/04 | TC-INF-19-1 |
+| Referral decoupling | I | `job_partner_referral_decouple` (daily 04:15) | INF-47, D38a | pgTAP `11_stage_c` |
+| Partner 18+ gate | S | `partners.age_18_confirmed` CHECK; `partner-apply` returns `age_confirmation_required` | PTR-14, D36 | Contract test |
+| Appeals and complaint deadlines | R | `appeals` 14-day window CHECK; `privacy_complaint_alerts` day-21 alert | BP-104, PTR-15, ADM-73/74, INF-46 | pgTAP `11_stage_c` |
 | Retention and deletion | I | `job_retention`, deletion ledger | INF-20, INF-23, D05 | SC-14 |
 | Webhook verification | T, S | `stripe-webhook` | INF-27 | SC-12 |
 | Fraud flags | T, S | `job_fraud_flags` | INF-35, INF-44 | §12 rules |
@@ -325,12 +330,13 @@ Every recovery action is logged with an `internal_notes` entry describing the ev
 
 | Log | Contents | Where | Retention | Who can read |
 | ----- | ----- | ----- | ----- | ----- |
-| **Audit log** | Admin actions, settings and flag changes, plan changes, moderation, edits, ownership and device changes, stamp corrections, exports, deletions, case outcomes, payouts, fraud flags | `public.audit_log` (append-only) | 24 months (proposed) | Super admin, finance; moderators and support see their own actions |
+| **Audit log** | Admin actions, settings and flag changes, plan changes, moderation, edits, ownership and device changes, stamp corrections, exports, deletions, case outcomes, payouts, fraud flags | `public.audit_log` (append-only) | 24 months (D50) | Super admin, finance; moderators and support see their own actions |
 | Content versions | Full before/after of offers, businesses, branches, templates, events | `content_versions` | While the content exists | Business members (own), admins |
 | Edge Function logs | Request ID, function, user type, entity, outcome, duration, error code. **No emails, tokens, coordinates** | Supabase logs | ⚠️ Plan-dependent (SG4) | Founder, developer |
 | Database logs | Slow queries, errors | Supabase | Plan-dependent | Founder, developer |
 | Auth logs | Sign-ins, failed sign-ins, MFA events | Supabase Auth | Plan-dependent | Founder |
 | Message log | Every notification sent or held back, with reason | `private.message_log` | 24 months | Service role (admin view later) |
+| Privacy complaints register | s. 164A complaints, acknowledgement, written outcome | `public.privacy_complaints` | 24 months after closure (D50) | Super admin, support |
 | Cron heartbeats | Last run and status per job | `private.job_heartbeats` | Current only | Founder, developer |
 | Stripe events | Event ID, type, processed, error | `private.stripe_events` + Stripe dashboard | Indefinite (small) | Founder, finance |
 | Errors | App and Edge Function errors, scrubbed | Sentry | Plan-dependent | Founder, developer |
@@ -342,7 +348,7 @@ Every recovery action is logged with an `internal_notes` entry describing the ev
 
 1. IDs, never names or emails, in technical logs and the audit log.
 2. No QR tokens, codes, passwords or secrets anywhere, ever.
-3. No coordinates outside `private.location_samples` (24 h).
+3. No coordinates outside `private.location_samples` (24 h at most).
 4. IP addresses hashed where kept.
 5. Sentry scrubbing on; spot-check 20 random events each quarter.
 

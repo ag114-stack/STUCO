@@ -48,6 +48,8 @@ never cost a student a redemption or charge a business twice.
 
 - **Zero PII** in logs, Sentry events, or PostHog events — no names, emails, phone
   numbers, precise coordinates, or free-text user content.
+- **Analytics is strict opt-in** (D57, D59): PostHog and non-essential cookies stay off
+  until consent, and PostHog identifies people only by `analytics_id`, never the user ID.
 - **No secrets in apps.** Mobile and web bundles ship publishable keys only.
 - **No service-role key in `apps/web`**, ever. Privileged work happens in Edge Functions.
 - **No direct Resend or Expo Push calls** outside `supabase/functions/notify`.

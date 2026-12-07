@@ -132,6 +132,36 @@ returns setof uuid language sql stable security definer set search_path = '' as 
   join private.deletion_ledger l on l.subject_hash = private.subject_hash(u.id)
 $$;
 
+-- ---------- Last-owner guard (F37, BP-23) ----------
+-- True when p_user is the only remaining owner of at least one open business.
+-- Such an account must transfer ownership or close the business before it can be
+-- deleted. private.job_account_deletion_finalise (0015) uses this helper to SKIP
+-- those users; its plpgsql body resolves the call at run time, after 0016 exists.
+create or replace function private.is_last_owner(p_user uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.team_members tm
+      join public.businesses b on b.id = tm.business_id and b.deleted_at is null
+     where tm.user_id = p_user and tm.role = 'owner' and tm.removed_at is null
+       and not exists (
+         select 1 from public.team_members t2
+          where t2.business_id = tm.business_id and t2.role = 'owner'
+            and t2.removed_at is null and t2.user_id is not null and t2.user_id <> p_user))
+$$;
+
+-- Raises the mapped error 'last_owner' (SQLSTATE P0001, same convention as private.fail).
+create or replace function private.assert_not_last_owner(p_user uuid)
+returns void language plpgsql stable security definer set search_path = '' as $$
+begin
+  if private.is_last_owner(p_user) then
+    raise exception using message = 'last_owner', errcode = 'P0001',
+      hint = 'Transfer ownership or close the business first';
+  end if;
+end $$;
+
+revoke execute on function private.is_last_owner(uuid), private.assert_not_last_owner(uuid)
+from public, anon, authenticated;
+
 -- ---------- Account deletion preparation (D05) ----------
 -- Called by account-delete / cron-dispatch BEFORE deleting the auth user.
 -- Returns storage paths that the Edge Function must delete.
@@ -139,6 +169,8 @@ create or replace function public.svc_prepare_account_deletion(p_user uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare v_paths text[];
 begin
+  -- Never orphan a business: the last owner must transfer ownership or close it first.
+  perform private.assert_not_last_owner(p_user);
   perform set_config('stuco.actor_type', 'system', true);
 
   -- Files to delete: report photos and ID photos (P2).
@@ -199,6 +231,12 @@ returns jsonb language sql stable security definer set search_path = '' as $$
                       from public.case_messages m
                       where m.visible_to in ('student', 'both')
                         and m.case_id in (select case_id from public.reports where reporter_id = p_user)),
+    -- D58 / INF-46: the requester's own s. 164A privacy complaints (admin handler omitted).
+    'privacy_complaints', (select coalesce(jsonb_agg(jsonb_build_object('submitted_at', pc.submitted_at, 'email', pc.email,
+                       'subject', pc.subject, 'body', pc.body, 'status', pc.status,
+                       'acknowledged_at', pc.acknowledged_at, 'outcome', pc.outcome,
+                       'resolved_at', pc.resolved_at) order by pc.submitted_at), '[]')
+                           from public.privacy_complaints pc where pc.user_id = p_user),
     'favourites', (select coalesce(jsonb_agg(jsonb_build_object('offer_id', f.offer_id, 'event_id', f.event_id, 'at', f.created_at)), '[]')
                    from public.favourites f where f.user_id = p_user),
     'follows', (select coalesce(jsonb_agg(jsonb_build_object('business', b.display_name, 'at', f.created_at)), '[]')

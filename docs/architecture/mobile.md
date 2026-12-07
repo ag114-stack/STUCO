@@ -8,13 +8,13 @@
 
 ```
 app/
-├─ _layout.tsx                    # providers: QueryClient, session, theme, i18n, PostHog, Sentry, flags, app_config check
+├─ _layout.tsx                    # providers: QueryClient, session, theme, i18n, Sentry, flags, app_config check; PostHog only after analytics opt-in (D59)
 ├─ index.tsx                      # redirect: has profile? → (tabs) : (auth)/welcome
 ├─ (auth)/                        # stack, no tabs
 │  ├─ welcome.tsx                 # Apple · Google · Email · "Got a code?"
 │  ├─ email.tsx                   # enter email
 │  ├─ code.tsx                    # 6-digit code
-│  ├─ about-you.tsx               # name, date of birth, terms, marketing opt-in
+│  ├─ about-you.tsx               # name, date of birth, terms, marketing opt-in, app analytics opt-in (both unticked)
 │  ├─ student-intent.tsx          # "Are you a student?"
 │  ├─ location.tsx                # explain → permission / choose city
 │  └─ verify-prompt.tsx           # verify now / later (only if intent = yes)
@@ -53,6 +53,7 @@ app/
 │  ├─ student-status.tsx          # verify / "I've started studying" / show student offers toggle
 │  ├─ devices.tsx                 # active devices (max 2 while verified)
 │  ├─ email-prefs.tsx             # only types the registry marks as user-controllable
+│  ├─ privacy.tsx                 # App analytics toggle, default Off (STU-83, D59); privacy complaint link (D58)
 │  ├─ reports.tsx                 # My reports list
 │  ├─ legal.tsx
 │  └─ delete-account.tsx
@@ -70,7 +71,7 @@ app/
 | `stuco.app/o/{offerId}` | `offer/[offerId]` |
 | `stuco.app/{brand}` | `b/[brandSlug]` |
 | `stuco.app/{brand}/{branch}` | `b/[brandSlug]/[branchSlug]` |
-| `stuco.app/r/{code}` | Saves the referral code, then `(auth)/welcome?ref=code` |
+| `stuco.app/r/{code}` | Opens `(auth)/welcome?ref=code`; the code is held in memory for sign-up only (no persistent storage, D57) |
 
 ### 4.2 Business app: Expo Router navigation tree
 
@@ -85,7 +86,7 @@ app/
 │  └─ join-staff.tsx              # anonymous sign-in (CAPTCHA) → camera → scan device-link QR
 ├─ (staff)/                       # staff mode: single stack, no tabs
 │  ├─ scan.tsx                    # camera; backup-code entry after 4 s
-│  ├─ result.tsx                  # Offer QR confirm, or ID scan options (+1/+2/+3, redeem reward)
+│  ├─ result.tsx                  # Offer QR confirm, or ID scan options (+1/+2/+3, redeem reward; BA-13)
 │  ├─ today.tsx
 │  ├─ training.tsx
 │  └─ help.tsx
@@ -104,14 +105,14 @@ app/
 │  │  └─ punch-cards/[id].tsx
 │  ├─ issues/
 │  │  ├─ index.tsx
-│  │  └─ [caseId].tsx             # reply, mark fixed
+│  │  └─ [caseId].tsx             # reply, mark fixed, appeal an upheld outcome within 14 days (BP-104)
 │  ├─ stats/index.tsx             # today / week / month
 │  └─ more/
 │     ├─ index.tsx
 │     ├─ branch-profile.tsx
 │     ├─ team.tsx                 # staff devices; managers handled in the portal
 │     ├─ add-device.tsx           # rotating 60 s link QR
-│     ├─ punch-settings.tsx       # owner only
+│     ├─ punch-settings.tsx       # owner only; Loyalty off freezes cards, Reward ready honoured 30 days (D31)
 │     ├─ stamp-correction.tsx     # owner/manager, reason required
 │     ├─ inbox.tsx
 │     ├─ help.tsx
@@ -147,7 +148,7 @@ The claim is only for routing. Permissions are always checked by RLS against the
 | Data | staleTime | Notes |
 | ----- | ----- | ----- |
 | Feed / nearby | 60 s | Refetch when the app returns to the foreground or the user moves more than 300 m |
-| Offer detail | 30 s | Live "X left" comes from the Realtime `stock:offer:{id}` channel |
+| Offer detail | 30 s | Live "X left" comes from the Realtime `stock:offer:{id}` channel and is always shown with the D61 label "Live count — not reserved; first N to redeem in store" (STU-84) |
 | Wallet / punch cards | 0 s (always revalidate) | Updated live via `wallet:user:{id}` after a stamp or method B redemption |
 | Brand / branch pages | 5 min |  |
 | Settings / flags / app_config | 10 min (app_config 1 h) |  |
@@ -201,10 +202,10 @@ The claim is only for routing. Permissions are always checked by RLS against the
 | ----- | ----- |
 | Open offers, brands and branches from shared links | **Universal Links (iOS) / App Links (Android)** on `stuco.app`. Next.js serves `apple-app-site-association` and `assetlinks.json` from `/.well-known/` |
 | App not installed | The web page renders the offer or branch (SSR) with "Get the app" and store badges |
-| **Referral attribution** without a paid vendor (ADR-014) | **Android:** Play Install Referrer (`?referrer=ref%3DBATHSKI`), ⚠️ verify the Expo-compatible module. **iOS:** the landing page offers "Copy code & get the app", and first launch offers "Paste referral code" (iOS shows its own paste prompt). **Everywhere:** a manual "Got a code?" field, plus a cookie fallback on web sign-up |
+| **Referral attribution** without a paid vendor (ADR-014) | **Android:** Play Install Referrer (`?referrer=ref%3DBATHSKI`), ⚠️ verify the Expo-compatible module. **iOS:** the landing page offers "Copy code & get the app", and first launch offers "Paste referral code" (iOS shows its own paste prompt). **Everywhere:** a manual "Got a code?" field. **No web cookie fallback** (D57): web sign-up only receives the code as `?ref={code}` through the URL or session from `stuco.app/r/{code}`. A student can only ever be attributed to one code (`profiles.referral_recorded_at`, D38a), and sign-up shows an attribution notice |
 | Business links | `business.stuco.app` for staff join and invite links, so the student app never captures them |
 
-Expect some iOS referrals to need the code typed in. If more than about 20% of attributions are lost in the beta, consider Branch.io in P1b (⚠️ verify pricing).
+Expect some iOS referrals to need the code typed in (there is no cookie to fall back on). If more than about 20% of attributions are lost in the beta, consider Branch.io in P1b (⚠️ verify pricing).
 
 ### 4.9 Over-the-air (OTA) updates and app versions
 
@@ -218,3 +219,10 @@ Expect some iOS referrals to need the code typed in. If more than about 20% of a
 * `app.config.ts` reads `APP_ENV` (development, staging, production) and sets the bundle ID suffix (`.dev`, `.staging`), app name, icon badge, Supabase URL and key, PostHog key, Sentry DSN and Maps keys.
 * **Bundle IDs:** `app.stuco.student` and `app.stuco.business`, plus `.dev` and `.staging`. ⚠️ Don't create store listings until the brand and trademark check (OQ-ARCH-07) confirms the name.
 * **Secrets** (Sentry auth token, EAS credentials) only in EAS secrets and GitHub Actions secrets.
+
+### 4.11 App analytics consent (D59, STU-83)
+
+* **Strict opt-in, default Off.** PostHog is **not initialised** until the user turns on "App analytics": either the unticked box on `(auth)/about-you.tsx` or the toggle in `settings/privacy.tsx`. Before that, no PostHog SDK call is made and nothing is queued for later.
+* **Server is the record.** Changing the toggle writes `profiles.analytics_opt_in` / `analytics_opt_in_at` and a `consent_records` row (`document = 'analytics'`, `granted = true/false`). Edge Functions read `analytics_opt_in` before sending any server-side (`S`) event for that person, so the client's flag is never the one that matters.
+* **Turning it off stops capture immediately:** the app calls `posthog.optOut()`, resets the PostHog instance and stops all capture in the same session.
+* **Identity:** PostHog only ever sees the random `profiles.analytics_id` (migration 0018), never the Supabase user ID, email or name (OQ-IMP-06). See [analytics-events.md](analytics-events.md).

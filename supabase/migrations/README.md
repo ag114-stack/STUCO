@@ -12,7 +12,9 @@ migration and Edge Function are in [`supabase/CLAUDE.md`](../CLAUDE.md). This fi
 ## 1. Status and honest caveat
 
 **These migrations have never been executed.** They were written by hand across seven design
-replies and imported into the repo verbatim (apart from the edits listed in §5).
+replies and imported into the repo verbatim (apart from the edits listed in §5), then patched in
+place by Stage C (§5a) under the pre-deploy exception. Every file has been parsed with pglast
+(SQL and PL/pgSQL bodies), but parsing is not running: none of it has touched a database.
 
 > **Honest caveat:** this is a large amount of SQL written without being executed. The tests are
 > there to find the mistakes. Plan a few days of "make the migrations and tests run green" before
@@ -52,7 +54,7 @@ moved up by one number. Each file's first comment line records its design-doc na
 | `0006_loyalty_redemptions.sql` | `0006_loyalty_redemptions.sql` | Punch cards, stamps, redemptions, private operational tables | 2 | — |
 | `0007_cases_social.sql` | `0007_cases_social.sql` | Reports, cases, messages, strikes, favourites, follows, mutes | 2 | — |
 | `0008_partners_billing.sql` | `0008_partners_billing.sql` | Partner programme, billing (subscriptions, invoices, brand deals) | 2 | — |
-| `0009_messaging_audit.sql` | `0009_messaging_audit.sql` | Notification framework (built, mostly off), audit log, content versions | 2 | — |
+| `0009_messaging_audit.sql` | `0009_messaging_audit.sql` | Notification framework (built, mostly off), audit log, content versions; Stage C: privacy complaints register, appeals | 2 | — |
 | `0010_growth_events.sql` | `0010_growth_events.sql` | Events (P1b), affiliate, launch schedule, waitlist, leads, flags, view counts, popularity view, trigger attachments | 2 | The separate `attach_audit` snippet was not imported (0001 defines it) |
 | `0011_helpers.sql` | `0011_helpers.sql` | Role helpers, token hook, protected columns, public views, client RPCs | 3 | Opening C11–C13 section removed (built into 0002/0003) |
 | `0012_rls.sql` | `0012_rls.sql` | Grants hardening, RLS on and every policy | 3 | — |
@@ -64,7 +66,7 @@ moved up by one number. Each file's first comment line records its design-doc na
 | A1 "Small database addition" (Analytics Event Dictionary v1.0) | `0018_analytics_ids.sql` | Random `analytics_id` on `profiles`, `business_users`, `partner_users` | — | Had no migration number; given the next free one |
 | `supabase/seed.sql` ("migration 0015") | `0019_seed_reference.sql` | Reference seed data for all environments. Production-specific values marked ⚠️ | 5a | Runs as a migration so every environment gets the same reference data; numbered after everything it depends on. `supabase/seed/` stays for local and preview data only |
 | `0017_api_support.sql` (planned in API spec §14) | *(not yet written)* | See §10 | — | Must take the next free number: **`0020_api_support.sql`** |
-| `tests/database/*.sql` | `supabase/tests/database/*.sql` | pgTAP tests `00000`–`09` | 5b, 6 | — |
+| `tests/database/*.sql` | `supabase/tests/database/*.sql` | pgTAP tests `00000`–`09`, plus Stage C `10`–`12` | 5b, 6 | `10_policies`, `11_stage_c` and `12_stage_c_privacy` added in Stage C |
 | `scripts/concurrency_first_n.sh` | `supabase/tests/load/concurrency_first_n.sh` | Load test for limited offers | 5b | Kept with the other tests |
 
 ---
@@ -93,8 +95,11 @@ Other ordering rules:
 - Apply `0013` then `0014`. Re-run the 0013 grants block if you add any new `svc_` function.
   `0017` ends with its own grants loop over every `svc_*` function, which covers the functions
   in 0013–0017.
-- `0016` replaces `undo_action` from `0013`; `0017` replaces `private.loyalty_active` (C22) and
-  `public.set_offer_paused` (C21) from `0013`/`0014`. Later files win, so keep the order.
+- `0016` defines `undo_action` (removed from `0013` by the import audit); `0017` replaces
+  `private.loyalty_active` (C22) and `public.set_offer_paused` (C21) from `0013`/`0014`. Later
+  files win, so keep the order.
+- `0015`'s `job_account_deletion_finalise` calls `private.is_last_owner` from `0016`. Its body is
+  PL/pgSQL, so the name resolves at run time; apply the whole set before the jobs first run.
 - Staging runs the same jobs. Point staging's `edge_base_url` at the staging project so staging
   never touches live Stripe.
 
@@ -149,6 +154,130 @@ applied** in this folder, plus two fixes found by the import audit:
 
 `09_service.test.sql` still sets `loyalty_enabled = true` on the test business itself; that line
 is now redundant but harmless.
+
+---
+
+## 5a. Stage C (2026-12-07): edits applied in place (pre-deploy exception)
+
+The migrations are normally immutable (see [`supabase/CLAUDE.md`](../CLAUDE.md#migration-conventions)).
+Stage C patched `0001`–`0019` **in place** because no migration had yet been applied to any
+environment, so there was no deployed history to protect. The exception covered Stage C only and
+is not a standing licence. **From the first deploy onwards migrations are immutable:** every later
+change is a new numbered migration.
+
+Sources: decisions D01–D62 + D38a ([product-decisions.md](../../docs/decisions/product-decisions.md)),
+PRQ v11, and the import-audit closures OQ-IMP-01 … 07
+([open-questions.md](../../docs/decisions/open-questions.md#closed)).
+Checks run: `sqlcheck.py` (pglast parse of every migration and test, including PL/pgSQL bodies)
+reports 0 errors, and no `for all` policy remains. **Not run:** `supabase db reset`,
+`supabase test db`, `supabase db lint`, type generation.
+
+### Schema (tables, columns, enums, constraints)
+
+| File | Change | Ref |
+| ----- | ----- | ----- |
+| `0001` | Enum `public.earning_status` gains `expired_converted` | D39, INF-48 |
+| `0002` | `public.settings`: CHECK `location_hours_cap` keeps `retention.location_hours` between 1 and 24 | OQ-IMP-03, D50 |
+| `0002` | `public.cities`: `student_population` documented as the HESA figure, locked before Founding Partner sales; new `student_population_source`, `student_population_locked_at`, `published_launch_history` (jsonb array, default `[]`, checked to be an array); D28 comment on `launch_at` | D28, D29 |
+| `0002` | `public.cities` lock enforced: CHECK `population_lock_needs_figure` (a lock needs `student_population` and `student_population_source`) and trigger `lock_student_population` (`private.tg_lock_student_population`), which raises `population_locked` if the figure, its citation or `student_population_locked_at` changes once locked, for every role. A correction needs a reviewed migration that disables the trigger | D29 |
+| `0003` | `public.profiles`: `analytics_opt_in` (default false), `analytics_opt_in_at`, `referral_recorded_at` | D59, STU-83, D38a |
+| `0003` | `public.consent_records`: `document` CHECK allows `analytics` and `waitlist` | D57, D59, OQ-LEG-09 |
+| `0004` | `public.businesses`: `marketing_opt_out` (default false), `marketing_opt_out_at` | BP-103 |
+| `0006` | `public.punch_cards`: `reward_grace_until` (frozen `reward_ready` cards redeemable until then) | D31, BA-13 |
+| `0008` | `public.partners`: `age_18_confirmed` (not null, CHECK true), `priority_noncash_reward` (default false) | D36, D39, PTR-14 |
+| `0008` | `public.referrals`: "permanent (INF-34)" comment replaced by D38a wording; `decoupled_at`; partial index on `signed_up_at` where `user_id` is not null (for the decoupling job) | D38a, INF-47 |
+| `0008` | `public.partner_earnings`: `converted_at` | D39, INF-48 |
+| `0008` | `public.subscriptions`: `year1_start_at`, `year1_end_at`, `published_launch_at_purchase` (`discount_pct` kept) | D28, D30 |
+| `0009` | **New table `public.privacy_complaints`** (s. 164A register): 30-day `ack_due_at` default, status `received` → `acknowledged` → `investigating` → `resolved` → `closed`, body 1–10,000 characters, `email` as `extensions.citext`. Indexes on open acknowledgements, status, user and closed date. RLS enabled in this file | D58, INF-46, ADM-73 |
+| `0009` | **New table `public.appeals`**: business (`case`, `strike`, `auto_pause`) and partner (`earning`, `partner_suspension`) appeals. CHECKs `within_window` (submitted ≤ decision + 14 days, a backstop for the setting) and `appellant_subject_match`; body 1–10,000 characters. Indexes on appellant, subject and open reply deadline. RLS enabled in this file | D38, D47, BP-104, PTR-15, ADM-74 |
+| `0003` | `public.consent_records.user_id` is nullable: null only for guest (email-only) waitlist launch-alert opt-ins | F29, PECR |
+| `0010` | `events.location` is `extensions.geography(Point, 4326)`; both new tables added to the `attach_updated_at` list | OQ-IMP-07 |
+| `0010` | `public.consent_records.waitlist_id` (FK to `public.waitlist`, cascade) with CHECKs `consent_subject` (user or waitlist entry) and `consent_waitlist_link` (`document = 'waitlist'` exactly when `waitlist_id` is set), so every launch-alert opt-in or withdrawal, signed in or not, has a consent record | F29, Flow 27, PECR, Art. 6(1)(a) |
+| `0001`, `0009`, `0010` | `private.attach_audit(tbl, p_redact text[] default '{}')`; `private.tg_audit` replaces the values of the named columns with `'[redacted]'`. `privacy_complaints` is audited with `user_id`, `email`, `subject`, `body`, `outcome` redacted; `appeals` with `body`, `outcome`, `written_reply` redacted. `audit_log` is readable by `finance` and outlives the 24-month complaint retention, so it holds ids, status and timestamps only | D50, D58, ADM-73, ADM-74 |
+| `0011` | `profiles` protected columns gain `referral_recorded_at` and `analytics_opt_in_at`; new trigger `stamp_analytics_opt_in` sets `analytics_opt_in_at` (now on opt-in, null on withdrawal) | D38a, D59, STU-83 |
+| `0011` | `private.waitlist_alert_opted_in(uuid) returns boolean` (new, server-side only): latest `waitlist` consent for the entry is a grant. Any launch-alert sender must filter on it | F29, Flow 27 |
+| `tests/database/00000_setup.sql` | Partner fixtures set `age_18_confirmed = true` | D36 |
+
+### RLS and grants (`0012`)
+
+| Change | Ref |
+| ----- | ----- |
+| All **27 `for all` policies split** into `<old_name>_select` / `_insert` / `_update` / `_delete` with the original roles and expressions (select: USING; insert: WITH CHECK; update: both; delete: USING). `brand_deals_admin` and `affiliate_offers_admin` keep `finance` on read only. The file now has 199 policies (was 109) | OQ-IMP-01 |
+| Default privileges: future `public` tables are revoked from `anon` **and `authenticated`**. Any later migration that creates a public table must grant client privileges in that file | OQ-IMP-02 |
+| `consent_own_insert`: a `waitlist_id` must be the student's own waitlist entry | F29 |
+| `waitlist_own_insert`: a signed-in entry must have `email is null` (reached through `user_id` and the login email), so a student cannot attach a launch-alert consent to someone else's address or take its `(email, city)` slot. Guest entries (email only) still come from the Edge Function; linking a guest entry to a later account is service-side | F29, PECR, Art. 6(1)(a) |
+| `privacy_complaints_admin_select/_insert/_update/_delete`: `private.is_admin('{super_admin,support}')` (aal2). No client policy: students cannot read their own complaints | D58, ADM-73 |
+| `appeals_read`: business owners, managers with the "reply to issues" switch, and partner members see their own appeals. `appeals_admin_select/_insert/_update/_delete`: `super_admin`, `moderator`, `support`, `sales` (not `finance`). No client insert: appeals arrive through an Edge Function or RPC | D38, D47, ADM-74 |
+
+### Private function EXECUTE (`0001`, `0017`)
+
+| Change | Ref |
+| ----- | ----- |
+| The per-schema default `revoke execute on functions from public` in `0001` cannot remove the global PUBLIC default, so private functions were executable by `anon` and `authenticated`. `0017` §12 now revokes EXECUTE from `public`, `anon` and `authenticated` on every private `SECURITY DEFINER` function without an explicit client grant (the `0011` RLS helpers keep theirs). Any later migration that adds a private `SECURITY DEFINER` function must revoke it in that file; `01_structure.test.sql` fails otherwise | C7 |
+
+### Functions (`0013`, `0016`, `0017`)
+
+| File | Function | Change | Ref |
+| ----- | ----- | ----- | ----- |
+| `0013` | `private.accrue_partner_earning` | `first_redemption` accrues only while the referral is still linked and within `partner.decouple_max_months` (12) of sign-up | D38a, INF-47 |
+| `0013` | `public.redeem_reward` | Also redeems `frozen` cards whose `status_before_freeze = 'reward_ready'` and `reward_grace_until >= now()`, even with Loyalty off, but never at a business that is not approved or is deleted (`business_inactive`). Completes the card and clears the grace fields | D31, BA-13 |
+| `0013` | `private.scan_options` | New `grace_rewards` key: the student's frozen cards still inside the window at that branch (so staff have a card to redeem while Loyalty is off) | BA-13 |
+| `0016` | `private.is_last_owner(uuid) returns boolean` (new, `language sql`) | True when the user is the only active owner of a live business | OQ-GAP-02 |
+| `0016` | `private.assert_not_last_owner(uuid) returns void` (new) | Raises `last_owner` (P0001, hint "Transfer ownership or close the business first") | OQ-GAP-02 |
+| `0016` | `public.svc_prepare_account_deletion` | Calls `assert_not_last_owner` first | OQ-GAP-02 |
+| `0016` | `public.svc_export_user_data` | Adds `privacy_complaints`: the requester's own complaints (contact email, subject, body, status, dates, outcome; handling admin omitted) | D58, INF-46, INF-20 |
+| `0017` | `private.freeze_cards` / `private.unfreeze_cards` | Freeze sets `reward_grace_until = now() + loyalty.reward_honour_days` (30) on cards that were `reward_ready`; unfreeze clears it | D31, BA-13 |
+| `0017` | `private.expire_business_cards(uuid) returns int` (new) | Expires `active`, `reward_ready` and `frozen` cards and clears the grace fields | D31 |
+| `0017` | `public.svc_close_business(p_actor uuid, p_business uuid) returns jsonb` (new, service only) | Owner, or admin with `super_admin`/`support`. Idempotent (`replayed: true`). Ends scheduled/live/sold-out/paused offers, events and punch card templates; revokes staff devices (with a `revoked` broadcast); expires cards; sets `subscriptions.discount_pct` and `businesses.founding_partner_discount_pct` to 0; sets `deleted_at`; audits `business.close`. Returns `device_auth_user_ids` and live `stripe_subscription_ids` for the Edge Function to delete and cancel | D30, D31, OQ-GAP-03 |
+| `0017` | `public.svc_profile_bootstrap` | Attaches a referral only while `referral_recorded_at` is null and sets it when the referral is inserted: a second code can never be added | D38a |
+| `0017` | `public.svc_request_account_deletion` | Calls `assert_not_last_owner` first | OQ-GAP-02 |
+| `0017` | `public.svc_partner_apply` | New final parameter `p_age_18_confirmed boolean default false`; fails `age_confirmation_required` (detail `min_age`) unless true; inserts `age_18_confirmed`. New signature: `(uuid, text, public.partner_type, uuid, uuid, text, text, jsonb, text, text, boolean)` | D36, PTR-14 |
+
+### Jobs and schedules (`0015`)
+
+| Job | Schedule (UTC) | Change | Ref |
+| ----- | ----- | ----- | ----- |
+| `job_purge_ephemeral` | `*/5 * * * *` (unchanged) | Location hours read as `least(setting, 24)`; installation hash purge reads `device.install_hash_retention_days` (31) instead of a fixed 31 days | OQ-IMP-03, OQ-IMP-04, D06 |
+| `stuco_partner_referral_decouple` → `private.job_partner_referral_decouple()` (new) | `15 4 * * *` | Clears `profiles.partner_id`, then `referrals.user_id` (sets `decoupled_at`) once both 5p milestones have settled with no fraud flag, or 12 months after sign-up. Returns `referrals_decoupled`, `profiles_cleared` | D38a, INF-47 |
+| `stuco_partner_budget_expiry` → `private.job_partner_budget_expiry()` (new) | `30 4 * * *` (same minute as `frozen_cards_expiry`) | Budget-held earnings 12 months past `hold_until` become `expired_converted` (`converted_at`); their partners get `priority_noncash_reward`. Returns `earnings_converted`, `partners_flagged` | D39, INF-48 |
+| `stuco_privacy_complaint_alerts` → `private.job_privacy_complaint_alerts()` (new) | `0 8 * * *` | Unacknowledged complaints at day 21 (`privacy_complaints.alert_day`): one `audit_log` row `privacy_complaint.ack_alert` per complaint (also the dedupe) and Broadcast `admin:queue` / `privacy_complaint_ack_due` with only `complaint_id` and `ack_due_at`. Does **not** use `private.enqueue` (no admin notification type exists) | D58, ADM-73, INF-46 |
+| `job_retention` | unchanged | Deletes `closed` privacy complaints 24 months after closure (`retention.privacy_complaints_months`); returns `privacy_complaints_deleted`. Inbox (12 months) and audit log (24 months) deletes already existed. Invoices, payouts, earnings and consent records are still never auto-deleted (6-year records, D50) | D50 |
+| `job_account_deletion_finalise` | unchanged | Skips users for whom `private.is_last_owner` is true (plpgsql, so the 0016 helper resolves at run time); returns `queued`, `skipped_last_owner` | OQ-GAP-02 |
+
+### Seed (`0019`)
+
+- **Settings added** (14, see §7): `device.install_hash_retention_days`, `fp.launch_delay_refund_days`,
+  `loyalty.reward_honour_days`, `partner.min_age`, `partner.decouple_max_months`,
+  `partner.budget_queue_max_months`, `appeals.window_days`, `appeals.reply_working_days`,
+  `retention.privacy_complaints_months`, `legal.notice_days`, `cookies.reprompt_months`,
+  `privacy_complaints.ack_days`, `privacy_complaints.alert_day`, `acting_owner.reminder_days`.
+  Client-visible: `loyalty.reward_honour_days`, `appeals.window_days`, `cookies.reprompt_months`.
+- `retention.inbox_months` now has decision reference `D50` (was J4, proposed). Section header
+  reads "D01–D62 + D38a".
+- **Notification types added:** `appeal.received`, `appeal.decided` (transactional, inbox + email);
+  `privacy_complaint.acknowledged`, `privacy_complaint.outcome` (essential, email);
+  `legal.terms_change` (essential, inbox + email, D56).
+- **Syntax fix found by pglast** (commit `e758db4`, before the Stage C patches): the `limited`
+  Quick Create template label `What's the offer?` had an unescaped apostrophe that ended the
+  string literal early, so `0019` could not have applied. It now reads `What''s`.
+
+### Tests (new)
+
+- `10_policies.test.sql` (16 tests): no public policy has `cmd = 'ALL'`, RLS on both new tables,
+  no default grants to `anon`/`authenticated`, and who can read complaints and appeals.
+- `11_stage_c.test.sql` (39 tests): geofence SC-2-2a/b/c, reward honour window, second 5p after
+  12 months, `referral_recorded_at`, the decouple and budget-expiry jobs, the 18+ gate, `last_owner`,
+  `svc_close_business`.
+- `12_stage_c_privacy.test.sql` (15 tests): privacy complaint audit rows hold no text or email,
+  guest waitlist consent and withdrawal, consent CHECKs, `referral_recorded_at` / `analytics_opt_in_at`
+  protected and stamped, complaints in the SAR export.
+
+### Import-audit closures
+
+OQ-IMP-01 (policies split), 02 (default privileges), 03 (24 h cap), 04 (purge every 5 minutes;
+the SQL was right), 05 (SQL geofence rule kept, tests corrected), 06 (PostHog by `analytics_id`;
+no SQL change), 07 (`extensions.geography`) are closed. OQ-GAP-02 (`last_owner`) and OQ-GAP-03
+(`svc_close_business`) are closed by the functions above.
 
 ---
 
@@ -250,6 +379,15 @@ Never add client write policies to them.
 | `case_closed`, `already_resolved`, `give_back_not_allowed`, `use_resolve` | Case UI |
 | `invalid_bounds`, `invalid_range`, `location_required` | Silent fallbacks in the app |
 
+### Stage C error codes (`0002`, `0013`, `0016`, `0017`)
+
+| Code | Raised by | Shown as |
+| ----- | ----- | ----- |
+| `last_owner` | `private.assert_not_last_owner` (0016), from `svc_prepare_account_deletion` and `svc_request_account_deletion`. Hint: "Transfer ownership or close the business first" | Account deletion screen: transfer ownership or close the business first |
+| `age_confirmation_required` | `svc_partner_apply` (0017) when `p_age_18_confirmed` is not true. Detail: `{min_age}` from `partner.min_age` | Partner application: "You must be 18 or over" |
+| `population_locked` | Trigger `lock_student_population` on `public.cities` (0002) when a locked HESA figure, its citation or the lock itself is changed. Hint: "The student population is locked for Founding Partner sales (D29)" | Admin city settings: "Locked for Founding Partner sales" |
+| `business_inactive` (already raised in `0014`; not catalogued before) | Now also `redeem_reward` (0013) for a grace-period reward at a closed or unapproved business | Staff app: "This business is no longer active" |
+
 Also raised: `undo_after_newer_stamps` (`0016`, C18). Planned for `0020`: `location_stale` (API
 spec §2.5, G8).
 
@@ -263,7 +401,11 @@ Discovery and workflow (`0014`):
 
 `plan.free_live_offers` (1) · `feed.here_accuracy_max_m` (100) · `map.cluster_threshold` (2000) · `cases.business_reply_hours` (48) · `strikes.window_days` (30) · `strikes.pause_threshold` (3) · `strikes.review_window_days` (90) · `strikes.review_threshold` (2)
 
-Cron (`0015`): `retention.inbox_months` (12, decision J4).
+Cron (`0015`): `retention.inbox_months` (12, D50; was J4) · `retention.privacy_complaints_months` (24, D50) · `device.install_hash_retention_days` (31, D06) · `partner.decouple_max_months` (12, D38a) · `partner.budget_queue_max_months` (12, D39) · `privacy_complaints.alert_day` (21, D58). `retention.location_hours` is capped at 24 by a CHECK on `public.settings` and by `least(…, 24)` in the purge job (OQ-IMP-03).
+
+Stage C functions (`0013`, `0016`, `0017`): `loyalty.reward_honour_days` (30, D31, client-visible) · `partner.decouple_max_months` (12, D38a) · `partner.min_age` (18, D36).
+
+Stage C, seeded for Edge Functions and apps (not yet read by SQL): `fp.launch_delay_refund_days` (60, D28) · `appeals.window_days` (14, D38/D47, client-visible) · `appeals.reply_working_days` (10, D47) · `legal.notice_days` (30, D56) · `cookies.reprompt_months` (12, D57, client-visible) · `privacy_complaints.ack_days` (30, D58) · `acting_owner.reminder_days` (60, D62).
 
 The seed sets `client_visible = true` on the settings the apps need (C13).
 
@@ -295,6 +437,11 @@ The seed sets `client_visible = true` on the settings the apps need (C13).
 | **`select=*` on the base tables** | Fine, because RLS works on rows and no table relies on column grants |
 | **Performance** | Helpers are `STABLE`, and policies wrap `auth.uid()` in `(select …)`. Policies that pass a row column into a helper (e.g. `can_manage_branch(branch_id)`) run per row, so list endpoints for redemptions and stamps should go through paginated RPCs, not raw table reads |
 
+Stage C (OQ-IMP-01/02): there are no `for all` policies; each former catch-all is four policies
+named `<old_name>_select/_insert/_update/_delete`, and `10_policies.test.sql` fails if a `cmd = 'ALL'`
+policy appears. Future `public` tables get no default grants for `anon` or `authenticated`, so a
+migration creating one must grant what clients need in the same file.
+
 Checklist: remove any app code that reads `verifications.code_hash` (now in
 `private.verification_codes`, C11); the admin UI for internal notes uses `internal_notes` (C12);
 `business-signup` sets `team_members.accepted_at = now()` for the founding owner, otherwise the
@@ -314,7 +461,8 @@ owner has no access.
 | **Load test (§13)** | Fire 300 `redeem_offer` calls in 60 s on one offer with `total_quantity = 50`. Pass means exactly 50 redemptions, `redeemed_count = 50`, status `sold_out`, and no deadlocks. `supabase/tests/load/concurrency_first_n.sh` does this locally; use k6 for a remote run |
 | **Never catch around counters** | The only `EXCEPTION` blocks are in `broadcast` and `svc_consume_qr_token`, and neither touches counters |
 | **First-visit across offers** | Two different first-visit offers at the same business are serialised by the advisory lock, and the partial unique index `redemptions_first_visit_uq` is the final safeguard |
-| **Undo deletes empty overflow cards** | The deletion is recorded in `audit_log` first, and only removes stamps from the action being undone. (The `undo_action` in this file is superseded by `0016`.) |
+| **Undo deletes empty overflow cards** | The deletion is recorded in `audit_log` first, and only removes stamps from the action being undone. (`undo_action` was removed from this file in the import audit; `0016` defines it.) |
+| **Reward honour window (D31, BA-13)** | `redeem_reward` accepts a frozen card inside `reward_grace_until` even with Loyalty off, never at a closed business. `scan_options` lists those cards under `grace_rewards`. No job is needed when the window lapses: the card stays frozen and `frozen_cards_expiry` handles it |
 | **Stamp expiry** | `stamps.expires_at` is set here. The cron job in `0015` reverses expired stamps and recalculates cards |
 | **D06 (2 new accounts per phone in 30 days)** | Enforced through `private.installation_signups`; the SQL is `svc_profile_bootstrap` in `0017`, called by `profile-bootstrap` |
 
@@ -357,8 +505,8 @@ Decisions made in this migration (to confirm):
 | J1 | When verification expires, the tier changes to **Alumni** automatically. The graduation prompt still offers "Re-verify" | No one is left in an in-between tier. Student-only offers lock straight away. Wallet and history are kept |
 | J2 | The **partner budget counts paid invoices and approved affiliate commission only**, not brand deals that are signed but unpaid. Brand deals count once their Stripe invoice is paid | Avoids paying partners out of money that hasn't arrived. Also stops brand deals being counted twice |
 | J3 | `cities.guarantee_applied_at` now means **"guarantee checked"** (whether it was met or missed). Free months are recorded per business in `subscriptions.guarantee_extended_at` | Stops the daily job checking the same city again |
-| J4 | In-app inbox messages are kept for **12 months** (setting `retention.inbox_months`). D50 doesn't cover this | Keeps the inbox tidy |
-| J5 | **Invoices, payouts and partner earnings are never deleted** by the retention job | UK record-keeping rules for tax may require keeping them for several years. ⚠️ Check with an accountant |
+| J4 | In-app inbox messages are kept for **12 months** (setting `retention.inbox_months`). **Confirmed by D50 in Stage C** | Keeps the inbox tidy |
+| J5 | **Invoices, payouts and partner earnings are never deleted** by the retention job | D50 (Stage C) documents a 6-year retention period with no automatic deletion job; a manual review is tracked as OQ-GAP-17. ⚠️ Check with an accountant |
 | J6 | Anything involving Stripe, Supabase Auth admin or Storage files runs in the **`cron-dispatch` Edge Function**, triggered by pg_net. SQL doesn't do those tasks | They need secret keys or admin APIs that SQL shouldn't hold |
 
 | Topic | Note |
@@ -377,11 +525,15 @@ Decisions made in this migration (to confirm):
 3. **`refresh materialized view concurrently`** works inside the job function. If it errors, run it in its own cron command without `run_job`.
 4. **Domains and coordinates:** `bath.ac.uk`, `bathspa.ac.uk` and the four campus points are marked as needing checks (in `0019`).
 5. **Record keeping (J5):** check with an accountant how long invoices and partner payout records must be kept.
+6. **Stage C jobs:** `partner_referral_decouple` and `partner_budget_expiry` run at 04:15 and 04:30 UTC; the day-21 complaint alert uses an audit row plus Broadcast, not `private.enqueue`, until an admin notification type exists (§10).
 
 ### 0016 (fixes and privacy)
 
 - C17–C20 (see §4). The deletion ledger must be re-applied after any backup restore: add that step
   to the backup and restore runbook.
+- Stage C: `private.is_last_owner` / `private.assert_not_last_owner` block deleting the only
+  owner of a live business (`last_owner`). `is_last_owner` is also called by the 0015 deletion
+  job, which skips such users instead of raising.
 - Retention periods, the account-deletion steps (D05), the restore runbook addition and
   anonymisation rules (D50) are summarised in
   [`docs/architecture/database.md`](../../docs/architecture/database.md). Have a lawyer and an
@@ -397,6 +549,10 @@ Decisions made in this migration (to confirm):
   payout details, mark payout paid, payout export, affiliate-click, affiliate-import, notify (claim
   queue, preferences and limits check, log), punch card template submission, and creating admins.
 - C21 and C22 (see §4). Founding Partner checkout must switch `loyalty_enabled` on.
+- Stage C: `svc_close_business` (account closure, D30/D31), the 18+ gate in `svc_partner_apply`
+  (D36), one referral per student in `svc_profile_bootstrap` (D38a), reward grace in
+  `freeze_cards` (D31). The `account-close` Edge Function must delete the returned device auth
+  users and cancel the returned Stripe subscriptions.
 - Not covered: admin-branch-move / merge (ADM-70), see §10.
 
 ### 0018 (analytics ids)
@@ -431,6 +587,9 @@ database only.
 | `07_jobs_retention.test.sql` | Go live, end, purge, expiry to Alumni, partner budget, anonymisation, audit log immutable, deletion prep |
 | `08_discovery.test.sql` | Feed, audience filtering, accent-insensitive search |
 | `09_service.test.sql` | Service RPCs from `0017`: profile bootstrap and D06, and the other `svc_*` functions |
+| `10_policies.test.sql` | Stage C: no `ALL` policies, RLS on the new tables, default privileges, complaint and appeal visibility |
+| `11_stage_c.test.sql` | Stage C: geofence SC-2-2a/b/c, reward honour window, D38a referral rules, decouple and budget-expiry jobs, partner 18+ gate, `last_owner`, `svc_close_business` |
+| `12_stage_c_privacy.test.sql` | Stage C privacy: redacted complaint audit (D50/D58), guest waitlist consent (F29), protected profile timestamps (D38a/D59), complaints in the SAR export (INF-46) |
 
 `00000_setup.sql` **commits**, unlike the others, so the helpers exist for every later file.
 Every other file runs inside `begin; … rollback`. `tests.new_user(null)` creates the staff
@@ -468,10 +627,12 @@ of truth. Note: `submit_punch_card_template` and `admin_mark_payout_paid` alread
 whether the API spec's versions replace or extend them before writing `0020`. Any new `public` table in
 `0020` must enable RLS **in that file**: the loop in `0012_rls.sql` only covers tables that existed when it ran.
 
-### Found during the import audit (carry into `0020` or later)
+### Carry into `0020` or later (import audit and Stage C)
 
-These come from instructions in the source documents that no migration yet satisfies. None were applied
-during import because they need new SQL, not a copy.
+These come from instructions in the source documents, or from Stage C, that no migration yet satisfies.
+They need new SQL (or a decision first). Items closed by Stage C (`last_owner`, the 24 h location clamp,
+`svc_close_business`, the geofence boundary tests, the referral decouple and budget expiry jobs) are
+recorded in §5a and no longer listed here. The reward grace needs no expiry job (see 0013 notes).
 
 | Item | Source | Notes |
 | ----- | ----- | ----- |
@@ -479,15 +640,19 @@ during import because they need new SQL, not a copy.
 | Notification types `branch.moved`, `branch.status`, `team.removed`, `billing.plan_ending`, `billing.choose_free`, `admin.signout_all` | API Appendix A checklist | Not seeded |
 | `business.invite` vs `team.invite` | API §14.3 | `0017` already seeds and uses `team.invite`; decide which name wins and fix the spec or the seed |
 | Setting `redeem.location_max_age_s = 60` and error `location_stale` | API §14.3, G8 | The server does not yet apply the 60 s location-age rule |
-| Cron jobs `billing_reconcile`, `partner_statements`, `acting_owner_reminders` (and nightly Stripe reconciliation, G5) | API Appendix A1, test plan 3 | No `job_` wrappers or schedules |
+| Cron jobs `billing_reconcile`, `partner_statements` (and nightly Stripe reconciliation, G5) | API Appendix A1, test plan 3 | No `job_` wrappers or schedules |
+| `acting_owner_reminders`: owner-invite reminder at 60 days (`acting_owner.reminder_days`), then admin restrict or suspend | D62, OQ-GAP-14, OQ-DEC-14 | Not built in Stage C: there is no reminder notification type, and resending `team.invite` needs the invite record, not just `team_members.acting_owner` and `created_at` |
 | `analytics_id` protected from client updates; returned by `svc_prepare_account_deletion` so PostHog persons can be deleted | Analytics §8 privacy checklist | Not in the `profiles` / `business_users` protected-column lists |
-| Mirror kill-switch flags `kill_swipe_redemption`, `kill_code_reveal`, `kill_affiliate` (+ 5 PostHog-only flags) | Analytics §7 | Not in `0019`. Add in a new migration, not by editing `0019` |
-| `svc_close_business(p_actor, p_business)` | Test plan 2, G1 | Not written |
-| Geofence boundary tests SC-2-2a/b/c against `svc_geofence_result` | Test plan 4 (correction to test plan 3) | The SQL returns `unconfirmed` for 36 m at 25 m accuracy, but the test plan expects "Too far". Decide which is right |
+| Mirror kill-switch flags `kill_swipe_redemption`, `kill_code_reveal`, `kill_affiliate` (+ 5 PostHog-only flags) | Analytics §7, OQ-VER-33 | Not in `0019`. Add in a new migration, not by editing `0019` (the §5a exception was Stage C only) |
 | Daylight-saving tests for valid times and daily counters | Test plan 3, G8 / SC-16 | No DST cases yet |
-| `last_owner` block on account deletion | Flow 26 gap | Not in the DB design |
-| Legal pack cron jobs (partner referral decouple, budget queue expiry, reward grace expiry) | Legal pack technical gates | Only if confirmed; use `0021+` |
-| Clamp `retention.location_hours` to ≤ 24 | `supabase/CLAUDE.md` §6 | Today it is a super-admin-editable setting with no cap |
+| **P1b quick 👍/👎 feedback rule** | F21, F26, OQ-GAP-15 | Server-gated: the caller must be a verified redeemer whose redemption was not reversed, i.e. `exists(select 1 from public.redemptions where user_id = auth.uid() and offer_id = p_offer and reversed_at is null)`, and **one rating per redemption** (unique on the redemption). Not built: P1b |
+| Appeals RPC / Edge Function | D38, D47, BP-104, PTR-15, ADM-74 | Must read `appeals.window_days` (the table CHECK is a hard-coded 14-day backstop), compute `reply_due_at` from `appeals.reply_working_days`, and route to a different admin where possible (OQ-DEC-13). Consider a partial unique index allowing one open appeal per subject (`status in ('submitted','in_review')`) |
+| Waitlist launch-alert sender and opt-in capture | F29, Flow 27 | The guest Edge Function and the signed-in client must write a `consent_records` row (`document = 'waitlist'`, `waitlist_id`) only when the unticked box is ticked; the sender must filter on `private.waitlist_alert_opted_in(id)` and address signed-in entries (which carry no email, see `waitlist_own_insert`) at `profiles.login_email`. Waitlist entries are not yet in `svc_export_user_data` |
+| `analytics_opt_in` consent record | D59, STU-83 | The trigger stamps `analytics_opt_in_at`; decide whether the toggle should go through an RPC that also writes `consent_records` (`analytics`) |
+| Privacy complaint form and register | D58, INF-46, ADM-73 | Edge Function behind `/legal/privacy-complaint` (no client insert policy exists). Decide whether complainants can read their own complaint and outcome in the app (today: admins only) |
+| Day-21 complaint alert via `private.enqueue` | D58, ADM-73 | Needs an admin notification type in `notification_types`; then enqueue with dedupe key `pc_ack21:<complaint id>`. Today: audit row + Broadcast |
+| Launch date moves | D28, OQ-GAP-16 | Shift `subscriptions.year1_start_at` / `year1_end_at`, the Guarantee Date and the Stripe schedule, append to `cities.published_launch_history`, and flag the >60-day refund (`fp.launch_delay_refund_days`). No SQL yet |
+| Delayed-launch refund, marketing opt-out, appeals, complaints, closure Edge Functions | BP-103, BP-105, ADM-75, INF-46 | Planned in `docs/architecture/backend-supabase.md`; RPCs other than `svc_close_business` not written |
 
 **Local testing prerequisite:** the pgTAP tests need the six Vault secrets to exist. A local-only file,
 [`supabase/seed/local_vault.sql`](../seed/local_vault.sql), creates dummy values; wire it into

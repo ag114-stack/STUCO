@@ -16,6 +16,8 @@
 **Rules**
 
 * When a limit is reached, the offer shows "All gone" **only at that branch**.
+* Offers involving alcohol or other age-restricted products must be marked **18+** (D60). Review adds it if it's missing (F12).
+* The preview shows the mandatory copy students will see: **"Live count — not reserved; first N to redeem in store"** for first-N offers (D61). Businesses can't remove or reword it.
 * **Changes to a live offer:** pausing, dates and limits apply straight away. Changes to text, image, terms, audience or check method go to review, and **the current version stays live** until approved.
 * When STUCO edits an offer, the business sees before and after, with the reason. Small edits are grouped into a daily summary.
 * If STUCO requests changes, the feedback appears next to the relevant field. The business fixes it and resubmits.

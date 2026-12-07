@@ -10,9 +10,9 @@
 
 | # | Decision | Why |
 | ----- | ----- | ----- |
-| B1 | **Switching Loyalty on while on Pro** activates punch cards straight away, but the £70 is **added at the next renewal**, not charged mid-year | D31 says changes apply from the next billing date. Simplest and friendliest. Small revenue risk, acceptable in P1 |
-| B2 | **Adding an extra location mid-term** (Founding Partner or Pro) **is charged pro rata straight away** (Stripe proration, invoiced immediately) | Otherwise a business could add 10 locations for free until renewal ⚠️ verify Stripe proration settings in test mode |
-| B3 | **Student Guarantee** is applied by **pushing the subscription schedule's phase 1 end date back 6 months**, not with a coupon | Matches "6 extra months free" exactly and doesn't touch the 30% lifetime coupon. Architecture listed this as open ⚠️ test with Stripe test clocks |
+| B1 | ~~Switching Loyalty on while on Pro is added at the next renewal~~ **Superseded by D31:** switching Loyalty ON mid-term on Pro activates punch cards straight away **and is billed immediately pro rata** (`proration_behavior: 'always_invoice'`). Switching it OFF gives no refund and reduces billing at the next renewal (`proration_behavior: 'none'`) | D31 (amended in Stage C) |
+| B2 | **Decided (D31, BP-106).** **Adding an extra location mid-term** (Founding Partner or Pro) **is charged pro rata straight away**: on Pro via Stripe proration invoiced immediately (`always_invoice`); in FP Year 1 as a one-off £49 pro rata charge. Removing a location gives no refund (`proration_behavior: 'none'`), lowers the price at the next renewal, and the slot can be reassigned until renewal | Otherwise a business could add 10 locations for free until renewal ⚠️ verify Stripe proration settings in test mode |
+| B3 | **Student Guarantee** is applied by **pushing the renewal Subscription Schedule's start date back 6 months** (Year 1 is a one-off payment, so there is no phase 1 to extend), not with a coupon | Matches "6 extra months free" exactly and doesn't touch the 30% lifetime coupon ⚠️ test with Stripe test clocks |
 | B4 | **Acting owners can buy Founding Partner.** The invoice goes to the business, not the person. If ownership changes, the subscription stays with the business | Blocking payment until the real owner turns up would lose early sales |
 | B5 | **Partners must sign in** (email code) before applying, so every partner has an auth user | Simpler than creating accounts after approval |
 | B6 | **Help articles and legal document versions** get their own tables in migration 0017 | ADM-61 and ADM-62 need them and the DB design doesn't have them yet |
@@ -25,14 +25,16 @@
 
 | Item | lookup_key | Price (UK) |
 | ----- | ----- | ----- |
-| Founding Partner, first location | `fp_first_location_gbp_year` | £99 / year |
-| Founding Partner, extra location | `fp_extra_location_gbp_year` | £49 / year |
+| Founding Partner, first location | `fp_first_location_gbp_year` | £99, one-time price (Year 1) |
+| Founding Partner, extra location | `fp_extra_location_gbp_year` | £49, one-time price (Year 1) |
 | Pro, first location | `pro_first_location_gbp_year` | £129 / year |
 | Pro, extra location | `pro_extra_location_gbp_year` | £79 / year |
 | Loyalty add-on | `loyalty_gbp_year` | £70 / year |
 | Coupon | `fp_lifetime_30` | 30% off, duration forever |
 
-**Code never hard-codes price IDs.** It looks them up by `lookup_key` (cached 10 min). Every Customer, Subscription and Checkout Session carries metadata: `business_id`, `city_id`, `env`, `stuco_plan`, and `reservation_id` on checkout.
+**Code never hard-codes price IDs.** It looks them up by `lookup_key` (cached 10 min). Every Customer, Subscription, Subscription Schedule and Checkout Session carries metadata: `business_id`, `city_id`, `env`, `stuco_plan`, and `reservation_id` on checkout.
+
+**Billing model (D28, D30, D31):** Founding Partner Year 1 is a **one-off payment** anchored to the city's published launch date (`cities.launch_at` → `launch_at + 12 months`). Renewal is a **Subscription Schedule** created at activation to start at `launch_at + 12 months` (Pro + extra locations + Loyalty, coupon `fp_lifetime_30`), updated if the launch date moves. Full detail in [integrations.md](../architecture/integrations.md) §10.1.
 
 ---
 
@@ -42,7 +44,7 @@
 | ----- | ----- |
 | **Purpose** | Start Founding Partner checkout with a 30-minute place reservation so two businesses can't buy the last place |
 | **Caller / auth** | Owner or acting owner (B4) |
-| **Links** | F13 · BP-56, 57, 60, 69 · ADM-45 · D28 |
+| **Links** | F13 · BP-56, 57, 60, 69, 105 · ADM-45, 75 · D28 |
 
 ```ts
 export const CheckoutReq = z.object({
@@ -53,8 +55,10 @@ export const CheckoutReq = z.object({
 export const CheckoutRes = z.object({
   checkout_url: z.string().url(),
   reservation_expires_at: z.string().datetime(),
-  amount_due: Money,                         // £99 + £49 × extra locations, before VAT
+  amount_due: Money,                         // £99 + £49 × extra locations, before VAT (one-off Year 1)
   locations: z.number().int(),
+  year1_start_at: z.string().datetime(),     // = cities.launch_at, shown so the owner sees what Year 1 covers
+  year1_end_at: z.string().datetime(),       // launch_at + 12 months; renewal schedule starts here
 });
 ```
 
@@ -62,11 +66,11 @@ export const CheckoutRes = z.object({
 
 1. Caller is owner or acting owner. Business not deleted or suspended.
 2. Business already Founding Partner → `fp_already`.
-3. City `status` must be `pre_launch` or `live` and places must be on sale → otherwise `city_not_open`.
+3. City `status` must be `pre_launch` or `live`, places must be on sale, the city must have a published `launch_at`, and the HESA student population must be locked (`student_population_locked_at` set, D29) → otherwise `city_not_open`.
 4. Lock the city row. `places_left = founding_partner_places − paid FP businesses − unexpired reservations`. Zero → `fp_sold_out`.
 5. Insert `private.fp_reservations` (30 min, `locations` = active branch count).
 6. Create or reuse the Stripe Customer (`stripe_customer_id`).
-7. Create a Checkout Session: `mode = subscription`, line items FP first ×1 and FP extra × (locations − 1), `automatic_tax`, `tax_id_collection`, card saved for renewal, metadata as above, `expires_at` = reservation expiry.
+7. Create a Checkout Session: **`mode = 'payment'`** (one-off Year 1), `payment_intent_data.setup_future_usage = 'off_session'` (card saved for the renewal schedule), line items FP first ×1 and FP extra × (locations − 1), `automatic_tax`, `tax_id_collection`, invoice creation on (⚠️ verify for payment mode), metadata as above plus `published_launch_at` (the `launch_at` shown at payment), `expires_at` = reservation expiry.
 8. Save `stripe_session_id` on the reservation.
 
 |  |  |
@@ -99,12 +103,13 @@ export const CheckoutRes = z.object({
 
 | Event | Action |
 | ----- | ----- |
-| `checkout.session.completed` | Find the reservation by `metadata.reservation_id`. Set `consumed_at`. Business: `plan = founding_partner`, `founding_partner = true`, `founding_partner_discount_pct = 30`, `loyalty_enabled = true`. Insert `subscriptions (active, current_period_*)`. **Create a Subscription Schedule** from the subscription: phase 1 = current FP year, phase 2 = Pro first + Pro extra × (locations − 1) + Loyalty, with coupon `fp_lifetime_30`. Inbox + email "Welcome, Founding Partner". Audit `billing.fp_activated` |
+| `checkout.session.completed` | (`mode = 'payment'`.) Find the reservation by `metadata.reservation_id`. Set `consumed_at`. Business: `plan = founding_partner`, `founding_partner = true`, `founding_partner_discount_pct = 30`, `loyalty_enabled = true`. Insert `subscriptions` with `year1_start_at = cities.launch_at`, `year1_end_at = launch_at + 12 months`, `published_launch_at_purchase = launch_at`, `discount_pct = 30`. Set the saved payment method as the Customer's default. **Create a Subscription Schedule** with `start_date = year1_end_at`: Pro first + Pro extra × (locations − 1) + Loyalty, with coupon `fp_lifetime_30`. Record the Year 1 invoice. Inbox + email "Welcome, Founding Partner". Audit `billing.fp_activated` |
 | `invoice.paid` | Upsert `invoices` (Stripe refs, amounts, VAT, PDF URL, `city_id` from metadata, needed for the partner budget). Clear `past_due`. If this invoice starts a new period: set `plan` from line items (Pro if Pro prices present), `loyalty_enabled` from the Loyalty item, reset `renewal_reminded_30d_at` / `7d_at`. Queue `billing.receipt` |
 | `invoice.payment_failed` | Subscription `past_due`. Queue `billing.payment_failed` (dunning emails days 0, 3, 7, 14 come from the cron, D33) |
 | `customer.subscription.updated` | Sync `status`, `current_period_*`, `cancel_at_period_end`, item quantities (extra locations), Loyalty item presence |
-| `customer.subscription.deleted` | `subscriptions.status = cancelled`. Business `plan = free`, `loyalty_enabled = false`. Call `private.set_loyalty_state(business, false)` (cards frozen, restorable for 12 months). **Pause content over the Free limit**, keeping the most recently redeemed offer live unless the owner had chosen another. Inbox + email explaining what happened |
+| `customer.subscription.deleted` | `subscriptions.status = cancelled`, **`discount_pct = 0` permanently** (D30: downgrade, closure or non-payment ends 30% for life). Business `plan = free`, `loyalty_enabled = false`, `founding_partner_discount_pct = 0`. Call `private.set_loyalty_state(business, false)` (cards frozen, restorable for 12 months). **Pause content over the Free limit**, keeping the most recently redeemed offer live unless the owner had chosen another. Inbox + email explaining what happened |
 | `subscription_schedule.updated` / `.released` / `.completed` | Keep `subscriptions.stripe_schedule_id` in sync |
+| `charge.refunded` | Record the refund against the invoice. For a delayed-launch refund (ADM-75) confirm the schedule is cancelled and the business is on Free. Audit `billing.refunded` |
 | `charge.dispute.created` | Flag for finance, audit log, admin queue broadcast |
 | `customer.tax_id.created` / `.updated` | Store the VAT number on the business |
 
@@ -117,13 +122,14 @@ export const CheckoutRes = z.object({
 | Step | Who | Mechanism |
 | ----- | ----- | ----- |
 | Reminders 30 and 7 days before | cron `renewal_reminders` | Inbox + email showing the new price (e.g. "From 20 Sep 2028: Pro with Loyalty £139.30/yr after your 30% discount") |
-| Safety net 8 days before | cron `billing_phase_sync` → `cron-dispatch` job `billing_phase_sync` | For each renewing subscription, rebuild phase 2 from the current state: Pro first + Pro extra × (locations − 1) + Loyalty if `loyalty_enabled`, coupon if Founding Partner. Update the schedule only if it differs |
-| Renewal | Stripe | Phase 2 starts, invoice is created and paid → `invoice.paid` sets `plan = pro` |
+| Safety net 8 days before | cron `billing_phase_sync` → `cron-dispatch` job `billing_phase_sync` | For each renewing subscription or schedule, rebuild the renewal items from the current state: Pro first + Pro extra × (locations − 1) + Loyalty if `loyalty_enabled`, coupon only if Founding Partner **and** `discount_pct = 30`. Check the start date is `cities.launch_at + 12 months` (plus any Guarantee extension). Update the schedule only if it differs |
+| Launch date moves | Admin (`PATCH cities.launch_at`) → `billing-sync` | Appends the old date to `cities.published_launch_history`. Year 1 and the Guarantee Date shift. Every FP schedule in the city gets the new start date (`launch_at + 12 months`) and `subscriptions.year1_*` are updated |
+| Renewal | Stripe | The schedule starts (FP) or the Pro period renews, invoice is created and paid → `invoice.paid` sets `plan = pro` |
 | Payment fails | Stripe Smart Retries (~14 days) | `invoice.payment_failed` → dunning. After retries, `customer.subscription.deleted` → Free |
 
 #### `billing-choose-free` (Edge Function)
 
-`{ business_id }` → `{ ends_at }`. Owner only. Releases the schedule and sets `cancel_at_period_end = true`, so the business keeps everything until the paid period ends and then moves to Free. Can be undone before the period ends with `billing-resume` `{ business_id }` (recreates phase 2). Idempotent. Links: BP-64, 101.
+`{ business_id }` → `{ ends_at }`. Owner only. In FP Year 1 it cancels the not-yet-started renewal schedule; on Pro it sets `cancel_at_period_end = true`. The business keeps everything until the paid period ends and then moves to Free, and the 30% discount ends permanently at that point (D30). Can be undone before the period ends with `billing-resume` `{ business_id }` (recreates the renewal schedule with the discount, because the business never left a paid plan). Idempotent. Links: BP-64, 101.
 
 #### Monthly reconciliation (cron-dispatch job `billing_reconcile`, nightly)
 
@@ -147,14 +153,21 @@ export const LoyaltyToggleRes = z.object({
 | Plan | Switch on | Switch off |
 | ----- | ----- | ----- |
 | **Free** | `plan_limit` ("Punch cards come with Founding Partner or Loyalty") | — |
-| **Founding Partner (year 1)** | Included. Cards restored at once. Phase 2 gets the Loyalty item | Cards frozen at once. Phase 2 loses the Loyalty item (renewal price drops) |
-| **Pro** | Cards active at once. Loyalty item added **from the next renewal** (B1) | Cards frozen at once. Item removed at renewal. No refund |
+| **Founding Partner (year 1)** | Included. Cards restored at once. The renewal schedule gets the Loyalty item | Cards frozen at once (12 months); Reward ready cards honoured for 30 days (`reward_grace_until`). The renewal schedule loses the Loyalty item (renewal price drops) |
+| **Pro** | Cards active at once. Loyalty item added **and billed immediately pro rata** (`proration_behavior: 'always_invoice'`, D31) | Cards frozen at once (12 months); Reward ready cards honoured for 30 days. Item removed at renewal (`proration_behavior: 'none'`). No refund |
 
-Calls `private.set_loyalty_state` (Part 2 §8.4) and then updates the Stripe schedule. Owner only. Idempotent. Audit `billing.loyalty_toggled`. Links: BP-100 · D31.
+Calls `private.set_loyalty_state` (Part 2 §8.4; freezing sets `reward_grace_until` on Reward ready cards) and then updates Stripe. Owner only. Idempotent. Audit `billing.loyalty_toggled`. Links: BP-100, BA-13 · D31.
 
 #### `billing-sync` (internal, called by `branch-create` and `branch-set-status`)
 
-Updates the extra-location quantity on the current subscription item **with immediate pro rata invoicing (B2)** and on phase 2 of the schedule. If Stripe fails, the branch is still created but flagged `billing_pending` in the admin queue, so a Stripe outage never blocks a business.
+| Change | Stripe |
+| ----- | ----- |
+| Location **added** on Pro | Extra-location quantity raised with `proration_behavior: 'always_invoice'` (pro-rata invoice now) and on the renewal items |
+| Location **added** in FP Year 1 | One-off £49 pro rata charge on the saved card (no subscription exists yet), and the renewal schedule's extra-location quantity is raised |
+| Location **removed** | `proration_behavior: 'none'`. No refund. Renewal quantity reduced; the slot can be reassigned to a new branch until renewal at no charge |
+| Launch date moved | Schedule start moved to the new `launch_at + 12 months` |
+
+The server computes every amount; the client only shows the preview. If Stripe fails, the branch is still created but flagged `billing_pending` in the admin queue, so a Stripe outage never blocks a business. Links: BP-106 · D31.
 
 ---
 
@@ -172,7 +185,27 @@ Updates the extra-location quantity on the current subscription item **with imme
 
 ### 10.7 Student Guarantee (cron)
 
-`guarantee_check` (daily) finds cities past their deadline that missed the target and calls `cron-dispatch` job `guarantee_extend { city_id }`: for every Founding Partner subscription in the city, push phase 1's end date back 6 months (B3), set `subscriptions.guarantee_extended_at`, queue `billing.guarantee_extended`. Idempotent per subscription. Links: ADM-47 · D29.
+`guarantee_check` (daily) finds cities past their Guarantee Date that missed the target and calls `cron-dispatch` job `guarantee_extend { city_id }`.
+
+| Rule | Detail |
+| ----- | ----- |
+| **Target** | Based on the latest published HESA student population (`cities.student_population`, source in `student_population_source`), fixed and locked (`student_population_locked_at`) on the city launch page **before** Founding Partner sales open. It is never edited afterwards |
+| **Guarantee Date** | Derived from `cities.launch_at`, so it shifts when the launch date moves (D28) |
+| **Eligibility** | Applies automatically only to Founding Partners that are **active, paid-up and in Good Standing on the Guarantee Date** (not `past_due`, not suspended, not closed, not on Free). Checked on the server per subscription |
+| **Remedy** | Push the renewal schedule's start date back 6 months (B3), set `subscriptions.guarantee_extended_at`, queue `billing.guarantee_extended`. This is the **sole remedy; never a cash refund** |
+
+Idempotent per subscription. Links: ADM-47 · D29.
+
+### 10.8 Delayed-launch refund (D28)
+
+| Field | Value |
+| ----- | ----- |
+| **Purpose** | Full pre-launch refund when the city launches more than 60 days after the date published at payment |
+| **Business side** | BP-105: the billing page shows the request button only when `get_billing_summary` reports eligibility. ⚠️ The request endpoint is not yet named (planned for `0020`); until then requests reach admins through support |
+| **Admin side** | `admin-refund-delayed-launch` (Edge Function, **planned**, ADM-75), see [Appendix A](appendix-a.md) A5 |
+| **Eligibility (server)** | `cities.launch_at > subscriptions.published_launch_at_purchase + fp.launch_delay_refund_days` (60). ⚠️ D28 calls it a "pre-launch" refund: confirm whether a request is still accepted once the delayed launch has happened |
+| **Effect** | Refunds the Year 1 payment in full through Stripe, **cancels the renewal schedule**, sets `discount_pct = 0`, moves the business to Free (content over the limit paused, never deleted), audit `billing.delayed_launch_refund` |
+| **Links** | F13 · BP-105 · ADM-75 · D28 |
 
 ---
 
@@ -293,7 +326,7 @@ Links: ADM-25–27, 41, 45, 69, 70, 72 · F37.
 
 | Call | Purpose |
 | ----- | ----- |
-| `POST/PATCH /rest/v1/cities` | Status, launch date, places, Guarantee target and deadline, centre (super_admin, sales) |
+| `POST/PATCH /rest/v1/cities` | Status, launch date, places, Guarantee target and deadline, centre (super_admin, sales). Moving `launch_at` appends to `published_launch_history` and triggers `billing-sync` for every FP schedule in the city (§10.3). `student_population` cannot change once `student_population_locked_at` is set (D29) |
 | `POST/PATCH/DELETE /rest/v1/launch_schedule` | Plan offer release times per city |
 | RPC `admin_apply_launch_schedule(p_city)` | Copies planned release times into `offers.starts_at` for offers not yet live |
 | `POST/PATCH /rest/v1/universities`, `university_domains`, `campuses` | Reference data |
@@ -335,6 +368,24 @@ Links: ADM-61, 62, 63, 67.
 
 Links: ADM-32, 57–60 · F34.
 
+### 11.10 Appeals review (ADM-74, Should)
+
+| Call | Purpose | Roles |
+| ----- | ----- | ----- |
+| `GET /rest/v1/appeals?status=in.(submitted,in_review)&order=reply_due_at` | Queue ordered by reply deadline | super_admin, moderator, support, sales |
+| `appeal-decide` (Edge Function, **planned**) | Outcome `upheld` / `overturned` with a reasoned `written_reply`; overturning reverses the strike, auto-pause, hold or suspension | Same roles; a **different admin** from the one who made the original decision where possible |
+
+Rules: written reply within 10 working days (`appeals.reply_working_days`), sent through `notify` (`appeal.decided`). Schemas in [Appendix A](appendix-a.md) A9. Links: BP-104, PTR-15, ADM-74 · D38, D47.
+
+### 11.11 Privacy complaints register (ADM-73)
+
+| Call | Purpose | Roles |
+| ----- | ----- | ----- |
+| `GET /rest/v1/privacy_complaints?order=ack_due_at` | Register with acknowledgement deadlines; day-21 alerts come from `privacy_complaint_alerts` | super_admin, support |
+| `PATCH /rest/v1/privacy_complaints?id=eq.X` | Acknowledge (`acknowledged_at`, `privacy_complaint.acknowledged`), move to `investigating`, record the written `outcome` (`privacy_complaint.outcome`), close | super_admin, support |
+
+Complaints are submitted only through `privacy-complaint-submit` (planned, Appendix A A10). Closed complaints are deleted 24 months after closure (D50). Links: ADM-73, INF-46 · D58.
+
 ---
 
 ## 12. Partner (F14)
@@ -351,25 +402,30 @@ export const PartnerApplyReq = z.object({
   social_links: z.record(z.string().url()).default({}),
   expected_reach: z.string().max(200),
   terms_version: z.string(),
+  age_18_confirmed: z.boolean(),                            // D36: all partner accounts are 18+
   captcha_token: z.string(),
 });
 export const PartnerApplyRes = z.object({ partner_id: Uuid, status: z.literal("applied") });
 ```
 
-Caller: signed in (B5). Creates `partners (status applied)` and `partner_users (lead)`. Stores consent for partner terms. Errors: `partner_code_taken`, `validation_failed`, `rate_limited`. Rate limit 3 per day per IP + CAPTCHA. Links: PTR-01, 02.
+Caller: signed in (B5). **18+ gate (D36, PTR-14):** the applicant must confirm they are 18 or over; anything other than `age_18_confirmed: true` is refused with `age_confirmation_required` by the server (`svc_partner_apply(..., p_age_18_confirmed)`), and `partners.age_18_confirmed` has a CHECK that it is true. The form never pre-ticks the box. Creates `partners (status applied)` and `partner_users (lead)`. Stores consent for partner terms (which require a prominent `Ad` / `#ad` label upfront). Errors: `partner_code_taken`, `age_confirmation_required`, `validation_failed`, `rate_limited`. Rate limit 3 per day per IP + CAPTCHA. Links: PTR-01, 02, 14.
 
 ### 12.2 Partner reads
 
 | Call | Returns | Notes |
 | ----- | ----- | ----- |
-| RPC `get_partner_summary(p_partner)` (new) | Code, link (`stuco.app/r/{code}`), current rate and campaign, sign-ups, verified, first redemptions, earnings by status (pending, held, available, paid), next milestone, budget note when cash is paused | RLS: partner members only |
-| `GET /rest/v1/referrals?partner_id=eq.X` | Dates and statuses only. **No names or emails** |  |
+| RPC `get_partner_summary(p_partner)` (new) | Code, link (`stuco.app/r/{code}`), current rate and campaign, sign-ups, verified, first redemptions, earnings by status (pending, held, available, paid, `expired_converted`), next milestone, whether the city budget is funded (D39), priority non-cash reward flag | RLS: partner members only |
+| `GET /rest/v1/referrals?partner_id=eq.X` | Dates and statuses only. **No names or emails.** Decoupled referrals (`decoupled_at` set, D38a) keep their counts but have no student link |  |
 | `GET /rest/v1/partner_earnings`, `partner_payouts` | Ledger and payouts |  |
 | QR code | Generated in the browser from the link | No endpoint needed |
 
 ### 12.3 `partner-payout-details` (Edge Function)
 
 `{ partner_id, method: "bank" | "paypal" | "students_union", details: {...} }`. Lead only. Encrypted with the Vault key into `private.partner_payout_details`. **Never returned in full**: reads show the last 4 characters only. Audited. Links: PTR-02.
+
+### 12.3a Partner appeals (PTR-15)
+
+Partners can appeal a held or rejected earning, or a suspension, within 14 days through `appeal-submit` (planned, Appendix A A9) with `appellant_type = 'partner'`. Human review and a reasoned written reply within 10 working days (§11.10). Partners read their own appeals through RLS (`GET /rest/v1/appeals`). Links: PTR-15 · D38.
 
 ### 12.4 Statements
 
@@ -422,6 +478,8 @@ Callers never send email or push directly. They call **`private.enqueue(type, re
 | `wallet.reward_ready` | inbox | Punch card full |
 | `content.status_changed`, `content.edited_by_stuco` | inbox, email | Moderation, admin edits |
 | `billing.receipt`, `billing.renewal_reminder`, `billing.payment_failed`, `billing.guarantee_extended` | email, inbox | Billing |
+| `appeal.received`, `appeal.decided` | inbox, email | Appeals (D38, D47) |
+| `privacy_complaint.acknowledged`, `privacy_complaint.outcome` | email | Privacy complaints (D58) |
 | `business.invite` (new type, add to seed) | email | Invites |
 | `partner.statement` | email | Monthly |
 
@@ -478,6 +536,8 @@ Everything below is referenced in Parts 1–3. **Re-run the grants block afterwa
 ### 14.2 New Edge Functions (add to architecture §6.4)
 
 `student-device-revoke`, `account-delete-cancel`, `business-submit`, `join-request-decide`, `ownership-transfer` (P1b), `branch-create`, `branch-set-status`, `team-remove`, `offer-live-edit`, `billing-choose-free`, `billing-resume`, `billing-loyalty-toggle`, `admin-moderate` (wrapper), `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-details`, `partner-statement` (P1b), `resend-webhook`, `health`.
+
+**Planned in Stage C** (schemas in Appendix A A5, A9 and A10): `appeal-submit`, `appeal-decide`, `privacy-complaint-submit`, `admin-refund-delayed-launch`, `business-close`.
 
 ### 14.3 Schema changes
 
@@ -795,9 +855,10 @@ components:
 | Redemption | `redeem-swipe`, `scan-action`, `reveal-code`, `affiliate-click`, `undo` | — |
 | Punch cards | `scan-action`, `stamp-correct` | `punch_card_templates`, `submit_punch_card_template`, `set_template_paused` |
 | Business | `places-proxy`, `business-signup`, `business-submit`, `invite-send`, `invite-accept`, `join-request-decide`, `ownership-transfer` (P1b), `branch-create`, `branch-set-status`, `team-remove`, `device-link-create`, `device-link-claim`, `device-revoke`, `media-sign`, `offer-live-edit`, `report-create` | `get_my_business_context`, `get_go_live_checklist`, `quick_create_offer`, `duplicate_offer`, `offers`, `offer_branches`, `submit_offer`, `owner_review_offer` (P1b), `set_offer_paused`, `get_business_cases`, `case_business_reply`, `case_student_reply`, `business_stats`, `get_device_today` |
-| Billing | `stripe-checkout`, `stripe-webhook`, `billing-choose-free`, `billing-resume`, `billing-loyalty-toggle`, `billing-sync` (internal), `stripe-portal` (P1b) | `subscriptions`, `invoices`, `get_billing_summary` |
-| Admin | `admin-moderate`, `admin-edit`, `admin-restore`, `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-branch-move`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-export`, `affiliate-import`, `revalidate-web` | all `admin_*` RPCs, reference tables, `settings`, `feature_flags`, `app_config`, `legal_documents`, `help_articles`, `audit_log` |
+| Billing | `stripe-checkout`, `stripe-webhook`, `billing-choose-free`, `billing-resume`, `billing-loyalty-toggle`, `billing-sync` (internal), `stripe-portal` (P1b), `business-close` (planned) | `subscriptions`, `invoices`, `get_billing_summary` |
+| Admin | `admin-moderate`, `admin-edit`, `admin-restore`, `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-branch-move`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-export`, `affiliate-import`, `revalidate-web`, `admin-refund-delayed-launch` (planned), `appeal-decide` (planned) | all `admin_*` RPCs, reference tables, `settings`, `feature_flags`, `app_config`, `legal_documents`, `help_articles`, `audit_log`, `appeals`, `privacy_complaints` |
 | Partner | `partner-apply`, `partner-payout-details`, `partner-statement` (P1b) | `get_partner_summary`, `referrals`, `partner_earnings`, `partner_payouts` |
+| Appeals & complaints | `appeal-submit` (planned), `privacy-complaint-submit` (planned) | `appeals` (read own) |
 | Notifications | `notify` (internal), `resend-webhook`, `cron-dispatch` (internal) | `notifications`, `mark_all_notifications_read`, `notification_types`, `notification_preferences`, `business_mutes` |
 
 ### 16.2 Checklist before building
@@ -807,7 +868,7 @@ components:
 | ☐ | Put all zod schemas from this spec into `packages/core/schemas/` and import them in Edge Functions (Deno import map) |
 | ☐ | Build `_shared/` once: auth context, zod wrapper, error mapper (§1.5, §2), idempotency (§1.6), rate limiter, logger without PII, Sentry |
 | ☐ | Add migration `0020_api_support.sql` (§14; called 0017 in this spec) and re-run the function grants |
-| ☐ | Create Stripe products and prices with the lookup keys in §10.0 **in test mode**, and test the full Founding Partner → year-2 renewal with **test clocks** (including Guarantee extension and failed payment) |
+| ☐ | Create Stripe products and prices with the lookup keys in §10.0 **in test mode**, and test the full Founding Partner → year-2 renewal with **test clocks** (including a launch date move, the > 60-day refund, Guarantee extension, mid-term additions and removals, and failed payment) |
 | ☐ | Write contract tests: each Edge Function returns the documented errors for its main refusal paths |
 | ☐ | Generate typed clients in `packages/api/edge/` from the schemas |
 | ☐ | Add `location_stale` and the new types (`business.invite`) to the catalogue and seed |
@@ -818,7 +879,7 @@ components:
 1. Supabase manual identity linking and unlinking, and whether unlinking the last identity is blocked (§4.4).
 2. Supabase anonymous sign-in with CAPTCHA for staff devices (§9.8).
 3. `realtime.send` timing relative to commit (§7.6).
-4. Stripe: Subscription Schedules with a forever coupon on phase 2, immediate proration for extra locations (B2), shifting phase 1 end for the Guarantee (B3), Smart Retries roughly matching 14 days.
+4. Stripe: payment-mode Checkout with `setup_future_usage: 'off_session'` and invoice creation; a Subscription Schedule created for a future start date (`launch_at + 12 months`) with a forever coupon, and moving that start date when the launch moves or for the Guarantee (B3); `always_invoice` vs `none` proration on schedule and subscription updates (D31); full refund plus schedule cancellation for delayed launches; Smart Retries roughly matching 14 days.
 5. Google Places caching and storage terms, and current SKU pricing (§9.2).
 6. Each affiliate network's sub-ID parameter name (§7.4).
 7. Resend webhook signing (§13.5).

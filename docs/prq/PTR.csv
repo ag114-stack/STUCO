@@ -1,0 +1,16 @@
+ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
+PTR-01,F14,Joining,Application,Web,Must,P1,Not Started,• Approved by an admin • Applicant confirms they are 18+; under-18s blocked
+PTR-02,"F14, F30",Joining,Terms and payout details,Web,Must,P1,Not Started,"• Bank, PayPal or Students' Union account • Terms version saved • Material or adverse changes notified 30 days ahead (email + inbox); minor clarifications and urgent legal/security updates may apply immediately"
+PTR-03,F14,Codes,"Code, link and QR",Web+Backend,Must,P1,Not Started,• Can be paused • Link passes ?ref= into sign-up with no referral cookie
+PTR-04,F14,Earnings,Earning rules,Backend,Must,P1,Not Started,• 5p + 5p • Paid from city revenue • Second 5p only if the first redemption is within 12 months of sign-up • Budget-queued earnings still unpaid 12 months after hold_until lose cash eligibility (expired_converted) and convert to priority non-cash reward eligibility
+PTR-05,F14,Dashboard,Partner dashboard,Web,Must,P1b,Not Started,"• Sign-ups and earnings (aggregate counts kept after decoupling) • Held, rejected and expired_converted earnings shown with appeal option"
+PTR-06,F14,Dashboard,Payout history,Web,Must,P1b,Not Started,• Statements
+PTR-07,F14,Dashboard,Campaigns,Web,Should,P1b,Not Started,• Current rates
+PTR-08,F14,Resources,Promotion kit,Web,Should,P1,Not Started,"• Templates with the partner's code • Prominent ""Ad""/""#ad"" upfront (""Partner of STUCO"" alone is not enough) • No alcohol/18+ offers in templates"
+PTR-09,F14,Comms,Partner emails,Backend,Should,P1b,Not Started,• Milestones
+PTR-10,F14,Referrals,Bonus for referring businesses,Web+Backend,Should,P2,Not Started,• Paid after the business's first redemption
+PTR-11,F19,Societies,Society events,Web,Could,P2,Not Started,• Reviewed before publishing
+PTR-12,F14,Rewards,Non-cash rewards,Admin,Must,P1,Not Started,"• Event promotion, member offers, badge • Priority for partners whose budget-queued earnings expired"
+PTR-13,F14,Comms,Monthly statement,Backend,Must,P1,Not Started,"• Spreadsheet or email • Shows whether the city budget is funded • Shows held, queued and expired_converted earnings"
+PTR-14,"F14, F30",Compliance,Partner 18+ age gate & ASA ad disclosure,Web,Must,P1,Not Started,• Blocks under-18s • Terms and kit mandate prominent Ad/#ad upfront
+PTR-15,F14,Appeals,Partner appeals,Web+Admin,Must,P1,Not Started,• 14 days to appeal held/rejected earnings or suspension • Human review & written reply in 10 working days

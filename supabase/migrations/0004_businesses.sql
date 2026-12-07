@@ -41,6 +41,9 @@ create table public.businesses (
   trusted                        boolean not null default false,
   google_place_id                text,
   stripe_customer_id             text unique,
+  -- BP-103: business opted out of STUCO promotional kits / marketing features.
+  marketing_opt_out              boolean not null default false,
+  marketing_opt_out_at           timestamptz,
   created_by                     uuid references auth.users(id),
   version                        integer not null default 1,
   deleted_at                     timestamptz,

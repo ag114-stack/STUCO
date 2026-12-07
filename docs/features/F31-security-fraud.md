@@ -9,7 +9,7 @@
 * **Abuse limits:**
   * Login codes expire after 10 min. 5 wrong attempts lock login for 15 min.
   * CAPTCHA on public forms
-  * Phone and device limits (D06, D07)
+  * Phone and device limits (D06, D07). The sign-up phone check uses a salted installation hash, deleted after 31 days (D50)
   * Flags for emulators and modified (rooted or jailbroken) phones
   * Flags for unusual partner, stamp and redemption activity
   * Flags for swipes where the location wasn't confirmed

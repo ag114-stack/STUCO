@@ -37,35 +37,74 @@ from authenticated;
 
 revoke all on public.mv_offer_popularity_7d from anon, authenticated;
 
--- Future tables: don't auto-grant to anon. ⚠️ Verify the creating role in your
--- project (migrations normally run as 'postgres').
-alter default privileges for role postgres in schema public revoke all on tables from anon;
+-- Future tables: don't auto-grant to anon or authenticated (OQ-IMP-02). Any new public
+-- table must grant client privileges explicitly in its own migration, next to its RLS
+-- policies. ⚠️ Verify the creating role in your project (migrations normally run as 'postgres').
+alter default privileges for role postgres in schema public revoke all on tables from anon, authenticated;
 
 -- ============================================================
 -- 3. Policies
 -- Convention: <table>_<who>_<action>. Admin role lists as text arrays.
+-- No catch-all (all-command) policies (OQ-IMP-01): every write policy is split per command
+-- (<name>_select / _insert / _update / _delete) so each command's rule is explicit.
+-- SELECT and DELETE use USING, INSERT uses WITH CHECK, UPDATE uses both.
 -- ============================================================
 
 -- ---------- Reference data ----------
 create policy settings_admin_read  on public.settings for select to authenticated using (private.is_admin());
-create policy settings_super_write on public.settings for all to authenticated
-  using (private.is_admin('{super_admin}')) with check (private.is_admin('{super_admin}'));
+create policy settings_super_write_select on public.settings for select to authenticated
+  using (private.is_admin('{super_admin}'));
+create policy settings_super_write_insert on public.settings for insert to authenticated
+  with check (private.is_admin('{super_admin}'));
+create policy settings_super_write_update on public.settings for update to authenticated
+  using (private.is_admin('{super_admin}'))
+  with check (private.is_admin('{super_admin}'));
+create policy settings_super_write_delete on public.settings for delete to authenticated
+  using (private.is_admin('{super_admin}'));
 
 create policy app_config_read  on public.app_config for select to anon, authenticated using (true);
-create policy app_config_write on public.app_config for all to authenticated
-  using (private.is_admin('{super_admin}')) with check (private.is_admin('{super_admin}'));
+create policy app_config_write_select on public.app_config for select to authenticated
+  using (private.is_admin('{super_admin}'));
+create policy app_config_write_insert on public.app_config for insert to authenticated
+  with check (private.is_admin('{super_admin}'));
+create policy app_config_write_update on public.app_config for update to authenticated
+  using (private.is_admin('{super_admin}'))
+  with check (private.is_admin('{super_admin}'));
+create policy app_config_write_delete on public.app_config for delete to authenticated
+  using (private.is_admin('{super_admin}'));
 
 create policy cities_read  on public.cities for select to anon, authenticated using (true);
-create policy cities_write on public.cities for all to authenticated
-  using (private.is_admin('{super_admin,sales}')) with check (private.is_admin('{super_admin,sales}'));
+create policy cities_write_select on public.cities for select to authenticated
+  using (private.is_admin('{super_admin,sales}'));
+create policy cities_write_insert on public.cities for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy cities_write_update on public.cities for update to authenticated
+  using (private.is_admin('{super_admin,sales}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy cities_write_delete on public.cities for delete to authenticated
+  using (private.is_admin('{super_admin,sales}'));
 
 create policy universities_read  on public.universities for select to anon, authenticated using (true);
-create policy universities_write on public.universities for all to authenticated
-  using (private.is_admin('{super_admin,sales}')) with check (private.is_admin('{super_admin,sales}'));
+create policy universities_write_select on public.universities for select to authenticated
+  using (private.is_admin('{super_admin,sales}'));
+create policy universities_write_insert on public.universities for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy universities_write_update on public.universities for update to authenticated
+  using (private.is_admin('{super_admin,sales}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy universities_write_delete on public.universities for delete to authenticated
+  using (private.is_admin('{super_admin,sales}'));
 
 create policy uni_domains_read  on public.university_domains for select to anon, authenticated using (true);
-create policy uni_domains_write on public.university_domains for all to authenticated
-  using (private.is_admin('{super_admin,sales}')) with check (private.is_admin('{super_admin,sales}'));
+create policy uni_domains_write_select on public.university_domains for select to authenticated
+  using (private.is_admin('{super_admin,sales}'));
+create policy uni_domains_write_insert on public.university_domains for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy uni_domains_write_update on public.university_domains for update to authenticated
+  using (private.is_admin('{super_admin,sales}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy uni_domains_write_delete on public.university_domains for delete to authenticated
+  using (private.is_admin('{super_admin,sales}'));
 
 create policy domain_requests_own_insert on public.domain_requests for insert to authenticated
   with check (requested_by = (select auth.uid()) and status = 'pending'
@@ -76,24 +115,58 @@ create policy domain_requests_admin_update on public.domain_requests for update 
   using (private.is_admin('{super_admin,sales}')) with check (private.is_admin('{super_admin,sales}'));
 
 create policy campuses_read  on public.campuses for select to anon, authenticated using (true);
-create policy campuses_write on public.campuses for all to authenticated
-  using (private.is_admin('{super_admin,sales}')) with check (private.is_admin('{super_admin,sales}'));
+create policy campuses_write_select on public.campuses for select to authenticated
+  using (private.is_admin('{super_admin,sales}'));
+create policy campuses_write_insert on public.campuses for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy campuses_write_update on public.campuses for update to authenticated
+  using (private.is_admin('{super_admin,sales}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy campuses_write_delete on public.campuses for delete to authenticated
+  using (private.is_admin('{super_admin,sales}'));
 
 create policy categories_read  on public.categories for select to anon, authenticated using (true);
-create policy categories_write on public.categories for all to authenticated
-  using (private.is_admin('{super_admin,moderator}')) with check (private.is_admin('{super_admin,moderator}'));
+create policy categories_write_select on public.categories for select to authenticated
+  using (private.is_admin('{super_admin,moderator}'));
+create policy categories_write_insert on public.categories for insert to authenticated
+  with check (private.is_admin('{super_admin,moderator}'));
+create policy categories_write_update on public.categories for update to authenticated
+  using (private.is_admin('{super_admin,moderator}'))
+  with check (private.is_admin('{super_admin,moderator}'));
+create policy categories_write_delete on public.categories for delete to authenticated
+  using (private.is_admin('{super_admin,moderator}'));
 
 create policy qc_templates_read  on public.quick_create_templates for select to authenticated using (active or private.is_admin());
-create policy qc_templates_write on public.quick_create_templates for all to authenticated
-  using (private.is_admin('{super_admin,moderator}')) with check (private.is_admin('{super_admin,moderator}'));
+create policy qc_templates_write_select on public.quick_create_templates for select to authenticated
+  using (private.is_admin('{super_admin,moderator}'));
+create policy qc_templates_write_insert on public.quick_create_templates for insert to authenticated
+  with check (private.is_admin('{super_admin,moderator}'));
+create policy qc_templates_write_update on public.quick_create_templates for update to authenticated
+  using (private.is_admin('{super_admin,moderator}'))
+  with check (private.is_admin('{super_admin,moderator}'));
+create policy qc_templates_write_delete on public.quick_create_templates for delete to authenticated
+  using (private.is_admin('{super_admin,moderator}'));
 
 create policy reserved_slugs_read  on public.reserved_slugs for select to anon, authenticated using (true);
-create policy reserved_slugs_write on public.reserved_slugs for all to authenticated
-  using (private.is_admin('{super_admin}')) with check (private.is_admin('{super_admin}'));
+create policy reserved_slugs_write_select on public.reserved_slugs for select to authenticated
+  using (private.is_admin('{super_admin}'));
+create policy reserved_slugs_write_insert on public.reserved_slugs for insert to authenticated
+  with check (private.is_admin('{super_admin}'));
+create policy reserved_slugs_write_update on public.reserved_slugs for update to authenticated
+  using (private.is_admin('{super_admin}'))
+  with check (private.is_admin('{super_admin}'));
+create policy reserved_slugs_write_delete on public.reserved_slugs for delete to authenticated
+  using (private.is_admin('{super_admin}'));
 
-create policy internal_notes_admin on public.internal_notes for all to authenticated
+create policy internal_notes_admin_select on public.internal_notes for select to authenticated
+  using (private.is_admin('{super_admin,sales,support,moderator}'));
+create policy internal_notes_admin_insert on public.internal_notes for insert to authenticated
+  with check (private.is_admin('{super_admin,sales,support,moderator}') and author_id = (select auth.uid()));
+create policy internal_notes_admin_update on public.internal_notes for update to authenticated
   using (private.is_admin('{super_admin,sales,support,moderator}'))
   with check (private.is_admin('{super_admin,sales,support,moderator}') and author_id = (select auth.uid()));
+create policy internal_notes_admin_delete on public.internal_notes for delete to authenticated
+  using (private.is_admin('{super_admin,sales,support,moderator}'));
 
 -- ---------- People ----------
 create policy profiles_own_read on public.profiles for select to authenticated
@@ -130,8 +203,13 @@ create policy verifications_read on public.verifications for select to authentic
 create policy consent_read on public.consent_records for select to authenticated
   using (user_id = (select auth.uid()) or private.is_admin('{super_admin,support}'));
 -- Append-only: insert own, never update/delete (no policies for those).
+-- A waitlist launch-alert consent (F29) may only reference the student's own waitlist
+-- entry; guest (email-only) opt-ins are written by the waitlist Edge Function.
 create policy consent_own_insert on public.consent_records for insert to authenticated
-  with check (user_id = (select auth.uid()));
+  with check (user_id = (select auth.uid())
+              and (waitlist_id is null
+                   or exists (select 1 from public.waitlist w
+                              where w.id = waitlist_id and w.user_id = (select auth.uid()))));
 
 -- ---------- Businesses, branches, team ----------
 create policy businesses_read on public.businesses for select to authenticated
@@ -164,13 +242,23 @@ create policy tmb_read on public.team_member_branches for select to authenticate
          or exists (select 1 from public.team_members tm
                     where tm.id = team_member_id and tm.user_id = (select auth.uid()))
          or private.is_admin());
-create policy tmb_owner_write on public.team_member_branches for all to authenticated
+create policy tmb_owner_write_select on public.team_member_branches for select to authenticated
+  using (private.is_business_owner(private.team_member_business_id(team_member_id)));
+create policy tmb_owner_write_insert on public.team_member_branches for insert to authenticated
+  with check (private.is_business_owner(private.team_member_business_id(team_member_id))
+              -- the branch must belong to the same business
+              and exists (select 1 from public.branches b
+                          where b.id = branch_id
+                            and b.business_id = private.team_member_business_id(team_member_id)));
+create policy tmb_owner_write_update on public.team_member_branches for update to authenticated
   using (private.is_business_owner(private.team_member_business_id(team_member_id)))
   with check (private.is_business_owner(private.team_member_business_id(team_member_id))
               -- the branch must belong to the same business
               and exists (select 1 from public.branches b
                           where b.id = branch_id
                             and b.business_id = private.team_member_business_id(team_member_id)));
+create policy tmb_owner_write_delete on public.team_member_branches for delete to authenticated
+  using (private.is_business_owner(private.team_member_business_id(team_member_id)));
 
 create policy staff_devices_read on public.staff_devices for select to authenticated
   using (auth_user_id = (select auth.uid())
@@ -209,7 +297,19 @@ create policy offer_branches_read on public.offer_branches for select to authent
          or branch_id = any (private.managed_branch_ids((private.parent_ref('offer', offer_id)).business_id, 'any'))
          or private.is_admin());
 -- Attach/detach branches only while the parent offer is editable, and only own branches.
-create policy offer_branches_write on public.offer_branches for all to authenticated
+create policy offer_branches_write_select on public.offer_branches for select to authenticated
+  using ((private.parent_ref('offer', offer_id)).status in ('draft', 'changes_requested')
+         and (private.is_business_owner((private.parent_ref('offer', offer_id)).business_id)
+              or private.can_manage_branch(branch_id, 'content')));
+create policy offer_branches_write_insert on public.offer_branches for insert to authenticated
+  with check ((private.parent_ref('offer', offer_id)).status in ('draft', 'changes_requested')
+              and redeemed_count = 0 and sold_out_at is null
+              and exists (select 1 from public.branches b
+                          where b.id = branch_id
+                            and b.business_id = (private.parent_ref('offer', offer_id)).business_id)
+              and (private.is_business_owner((private.parent_ref('offer', offer_id)).business_id)
+                   or private.can_manage_branch(branch_id, 'content')));
+create policy offer_branches_write_update on public.offer_branches for update to authenticated
   using ((private.parent_ref('offer', offer_id)).status in ('draft', 'changes_requested')
          and (private.is_business_owner((private.parent_ref('offer', offer_id)).business_id)
               or private.can_manage_branch(branch_id, 'content')))
@@ -220,8 +320,19 @@ create policy offer_branches_write on public.offer_branches for all to authentic
                             and b.business_id = (private.parent_ref('offer', offer_id)).business_id)
               and (private.is_business_owner((private.parent_ref('offer', offer_id)).business_id)
                    or private.can_manage_branch(branch_id, 'content')));
-create policy offer_branches_admin on public.offer_branches for all to authenticated
-  using (private.is_admin('{super_admin,moderator}')) with check (private.is_admin('{super_admin,moderator}'));
+create policy offer_branches_write_delete on public.offer_branches for delete to authenticated
+  using ((private.parent_ref('offer', offer_id)).status in ('draft', 'changes_requested')
+         and (private.is_business_owner((private.parent_ref('offer', offer_id)).business_id)
+              or private.can_manage_branch(branch_id, 'content')));
+create policy offer_branches_admin_select on public.offer_branches for select to authenticated
+  using (private.is_admin('{super_admin,moderator}'));
+create policy offer_branches_admin_insert on public.offer_branches for insert to authenticated
+  with check (private.is_admin('{super_admin,moderator}'));
+create policy offer_branches_admin_update on public.offer_branches for update to authenticated
+  using (private.is_admin('{super_admin,moderator}'))
+  with check (private.is_admin('{super_admin,moderator}'));
+create policy offer_branches_admin_delete on public.offer_branches for delete to authenticated
+  using (private.is_admin('{super_admin,moderator}'));
 
 create policy offer_counters_admin_read on public.offer_daily_counters for select to authenticated
   using (private.is_admin());
@@ -247,7 +358,17 @@ create policy pct_admin_update on public.punch_card_templates for update to auth
 create policy pctb_read on public.punch_card_template_branches for select to authenticated
   using (private.is_business_member((private.parent_ref('template', template_id)).business_id)
          or private.is_admin());
-create policy pctb_write on public.punch_card_template_branches for all to authenticated
+create policy pctb_write_select on public.punch_card_template_branches for select to authenticated
+  using ((private.parent_ref('template', template_id)).status in ('draft', 'changes_requested')
+         and (private.is_business_owner((private.parent_ref('template', template_id)).business_id)
+              or private.can_manage_branch(branch_id, 'content')));
+create policy pctb_write_insert on public.punch_card_template_branches for insert to authenticated
+  with check ((private.parent_ref('template', template_id)).status in ('draft', 'changes_requested')
+              and exists (select 1 from public.branches b where b.id = branch_id
+                            and b.business_id = (private.parent_ref('template', template_id)).business_id)
+              and (private.is_business_owner((private.parent_ref('template', template_id)).business_id)
+                   or private.can_manage_branch(branch_id, 'content')));
+create policy pctb_write_update on public.punch_card_template_branches for update to authenticated
   using ((private.parent_ref('template', template_id)).status in ('draft', 'changes_requested')
          and (private.is_business_owner((private.parent_ref('template', template_id)).business_id)
               or private.can_manage_branch(branch_id, 'content')))
@@ -256,6 +377,10 @@ create policy pctb_write on public.punch_card_template_branches for all to authe
                             and b.business_id = (private.parent_ref('template', template_id)).business_id)
               and (private.is_business_owner((private.parent_ref('template', template_id)).business_id)
                    or private.can_manage_branch(branch_id, 'content')));
+create policy pctb_write_delete on public.punch_card_template_branches for delete to authenticated
+  using ((private.parent_ref('template', template_id)).status in ('draft', 'changes_requested')
+         and (private.is_business_owner((private.parent_ref('template', template_id)).business_id)
+              or private.can_manage_branch(branch_id, 'content')));
 
 -- Students see their own cards. Businesses get aggregate stats via RPC (privacy, F23).
 create policy punch_cards_read on public.punch_cards for select to authenticated
@@ -301,12 +426,33 @@ create policy strikes_read on public.strikes for select to authenticated
   using (private.is_business_owner(business_id) or private.is_admin());
 
 -- ---------- Social (own rows only) ----------
-create policy favourites_own on public.favourites for all to authenticated
-  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
-create policy follows_own on public.follows for all to authenticated
-  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
-create policy mutes_own on public.business_mutes for all to authenticated
-  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy favourites_own_select on public.favourites for select to authenticated
+  using (user_id = (select auth.uid()));
+create policy favourites_own_insert on public.favourites for insert to authenticated
+  with check (user_id = (select auth.uid()));
+create policy favourites_own_update on public.favourites for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+create policy favourites_own_delete on public.favourites for delete to authenticated
+  using (user_id = (select auth.uid()));
+create policy follows_own_select on public.follows for select to authenticated
+  using (user_id = (select auth.uid()));
+create policy follows_own_insert on public.follows for insert to authenticated
+  with check (user_id = (select auth.uid()));
+create policy follows_own_update on public.follows for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+create policy follows_own_delete on public.follows for delete to authenticated
+  using (user_id = (select auth.uid()));
+create policy mutes_own_select on public.business_mutes for select to authenticated
+  using (user_id = (select auth.uid()));
+create policy mutes_own_insert on public.business_mutes for insert to authenticated
+  with check (user_id = (select auth.uid()));
+create policy mutes_own_update on public.business_mutes for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+create policy mutes_own_delete on public.business_mutes for delete to authenticated
+  using (user_id = (select auth.uid()));
 
 -- ---------- Partners ----------
 create policy partners_read on public.partners for select to authenticated
@@ -317,8 +463,15 @@ create policy partners_admin_update on public.partners for update to authenticat
 
 create policy partner_users_read on public.partner_users for select to authenticated
   using (user_id = (select auth.uid()) or private.is_admin());
-create policy partner_users_admin_write on public.partner_users for all to authenticated
-  using (private.is_admin('{super_admin,sales}')) with check (private.is_admin('{super_admin,sales}'));
+create policy partner_users_admin_write_select on public.partner_users for select to authenticated
+  using (private.is_admin('{super_admin,sales}'));
+create policy partner_users_admin_write_insert on public.partner_users for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy partner_users_admin_write_update on public.partner_users for update to authenticated
+  using (private.is_admin('{super_admin,sales}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy partner_users_admin_write_delete on public.partner_users for delete to authenticated
+  using (private.is_admin('{super_admin,sales}'));
 
 -- Partners see referral status rows; user_id is an opaque uuid (no names/emails, F14).
 create policy referrals_read on public.referrals for select to authenticated
@@ -326,8 +479,15 @@ create policy referrals_read on public.referrals for select to authenticated
 
 create policy partner_campaigns_read on public.partner_campaigns for select to authenticated
   using (private.is_any_partner() or private.is_admin());
-create policy partner_campaigns_write on public.partner_campaigns for all to authenticated
-  using (private.is_admin('{super_admin,sales}')) with check (private.is_admin('{super_admin,sales}'));
+create policy partner_campaigns_write_select on public.partner_campaigns for select to authenticated
+  using (private.is_admin('{super_admin,sales}'));
+create policy partner_campaigns_write_insert on public.partner_campaigns for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy partner_campaigns_write_update on public.partner_campaigns for update to authenticated
+  using (private.is_admin('{super_admin,sales}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy partner_campaigns_write_delete on public.partner_campaigns for delete to authenticated
+  using (private.is_admin('{super_admin,sales}'));
 
 create policy partner_payouts_read on public.partner_payouts for select to authenticated
   using (private.is_partner_member(partner_id) or private.is_admin('{super_admin,finance}'));
@@ -340,8 +500,15 @@ create policy subscriptions_read on public.subscriptions for select to authentic
   using (private.is_business_owner(business_id) or private.is_admin('{super_admin,finance,sales,support}'));
 
 -- Brand deals contain internal notes → admins only.
-create policy brand_deals_admin on public.brand_deals for all to authenticated
-  using (private.is_admin('{super_admin,sales,finance}')) with check (private.is_admin('{super_admin,sales}'));
+create policy brand_deals_admin_select on public.brand_deals for select to authenticated
+  using (private.is_admin('{super_admin,sales,finance}'));
+create policy brand_deals_admin_insert on public.brand_deals for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy brand_deals_admin_update on public.brand_deals for update to authenticated
+  using (private.is_admin('{super_admin,sales,finance}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy brand_deals_admin_delete on public.brand_deals for delete to authenticated
+  using (private.is_admin('{super_admin,sales,finance}'));
 
 create policy invoices_read on public.invoices for select to authenticated
   using ((business_id is not null and private.is_business_owner(business_id))
@@ -352,8 +519,15 @@ create policy ntypes_read  on public.notification_types for select to authentica
 create policy ntypes_write on public.notification_types for update to authenticated
   using (private.is_admin('{super_admin}')) with check (private.is_admin('{super_admin}'));
 
-create policy nprefs_own on public.notification_preferences for all to authenticated
-  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy nprefs_own_select on public.notification_preferences for select to authenticated
+  using (user_id = (select auth.uid()));
+create policy nprefs_own_insert on public.notification_preferences for insert to authenticated
+  with check (user_id = (select auth.uid()));
+create policy nprefs_own_update on public.notification_preferences for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+create policy nprefs_own_delete on public.notification_preferences for delete to authenticated
+  using (user_id = (select auth.uid()));
 
 -- Inbox: read/mark read/delete own. Inserts only by the notify function.
 create policy notifications_own_read   on public.notifications for select to authenticated
@@ -365,6 +539,39 @@ create policy notifications_own_delete on public.notifications for delete to aut
 
 create policy push_tokens_own_read on public.push_tokens for select to authenticated
   using (user_id = (select auth.uid()));
+
+-- ---------- Privacy complaints (s. 164A DPA 2018 · D58 · INF-46, ADM-73) ----------
+-- Submitted only through the privacy-complaint Edge Function / service RPC (no client insert
+-- policy). The register is read and worked by support and super admins only.
+create policy privacy_complaints_admin_select on public.privacy_complaints for select to authenticated
+  using (private.is_admin('{super_admin,support}'));
+create policy privacy_complaints_admin_insert on public.privacy_complaints for insert to authenticated
+  with check (private.is_admin('{super_admin,support}'));
+create policy privacy_complaints_admin_update on public.privacy_complaints for update to authenticated
+  using (private.is_admin('{super_admin,support}'))
+  with check (private.is_admin('{super_admin,support}'));
+create policy privacy_complaints_admin_delete on public.privacy_complaints for delete to authenticated
+  using (private.is_admin('{super_admin,support}'));
+
+-- ---------- Appeals (D38, D47 · BP-104, PTR-15, ADM-74) ----------
+-- Lodged only through an Edge Function / service RPC, which enforces the 14-day window
+-- (no client insert policy). Appellants can read their own appeals and the written reply:
+-- business owners, or managers holding the "reply to issues" switch (BP-79), for business
+-- appeals; members of the partner for partner appeals.
+create policy appeals_read on public.appeals for select to authenticated
+  using ((appellant_type = 'business'
+          and (private.is_business_owner(appellant_id)
+               or cardinality(private.managed_branch_ids(appellant_id, 'issues')) > 0))
+         or (appellant_type = 'partner' and private.is_partner_member(appellant_id)));
+create policy appeals_admin_select on public.appeals for select to authenticated
+  using (private.is_admin('{super_admin,moderator,support,sales}'));
+create policy appeals_admin_insert on public.appeals for insert to authenticated
+  with check (private.is_admin('{super_admin,moderator,support,sales}'));
+create policy appeals_admin_update on public.appeals for update to authenticated
+  using (private.is_admin('{super_admin,moderator,support,sales}'))
+  with check (private.is_admin('{super_admin,moderator,support,sales}'));
+create policy appeals_admin_delete on public.appeals for delete to authenticated
+  using (private.is_admin('{super_admin,moderator,support,sales}'));
 
 -- ---------- Audit & versions ----------
 create policy audit_read on public.audit_log for select to authenticated
@@ -394,7 +601,17 @@ create policy events_admin_update on public.events for update to authenticated
 
 create policy event_branches_read on public.event_branches for select to authenticated
   using (private.is_business_member((private.parent_ref('event', event_id)).business_id) or private.is_admin());
-create policy event_branches_write on public.event_branches for all to authenticated
+create policy event_branches_write_select on public.event_branches for select to authenticated
+  using ((private.parent_ref('event', event_id)).status in ('draft', 'changes_requested')
+         and (private.is_business_owner((private.parent_ref('event', event_id)).business_id)
+              or private.can_manage_branch(branch_id, 'content')));
+create policy event_branches_write_insert on public.event_branches for insert to authenticated
+  with check ((private.parent_ref('event', event_id)).status in ('draft', 'changes_requested')
+              and exists (select 1 from public.branches b where b.id = branch_id
+                            and b.business_id = (private.parent_ref('event', event_id)).business_id)
+              and (private.is_business_owner((private.parent_ref('event', event_id)).business_id)
+                   or private.can_manage_branch(branch_id, 'content')));
+create policy event_branches_write_update on public.event_branches for update to authenticated
   using ((private.parent_ref('event', event_id)).status in ('draft', 'changes_requested')
          and (private.is_business_owner((private.parent_ref('event', event_id)).business_id)
               or private.can_manage_branch(branch_id, 'content')))
@@ -403,14 +620,32 @@ create policy event_branches_write on public.event_branches for all to authentic
                             and b.business_id = (private.parent_ref('event', event_id)).business_id)
               and (private.is_business_owner((private.parent_ref('event', event_id)).business_id)
                    or private.can_manage_branch(branch_id, 'content')));
+create policy event_branches_write_delete on public.event_branches for delete to authenticated
+  using ((private.parent_ref('event', event_id)).status in ('draft', 'changes_requested')
+         and (private.is_business_owner((private.parent_ref('event', event_id)).business_id)
+              or private.can_manage_branch(branch_id, 'content')));
 
-create policy event_interests_own on public.event_interests for all to authenticated
-  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy event_interests_own_select on public.event_interests for select to authenticated
+  using (user_id = (select auth.uid()));
+create policy event_interests_own_insert on public.event_interests for insert to authenticated
+  with check (user_id = (select auth.uid()));
+create policy event_interests_own_update on public.event_interests for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+create policy event_interests_own_delete on public.event_interests for delete to authenticated
+  using (user_id = (select auth.uid()));
 
 -- ---------- Affiliate ----------
 -- Base table admin-only; students use v_public_affiliate_offers + affiliate-click/reveal functions.
-create policy affiliate_offers_admin on public.affiliate_offers for all to authenticated
-  using (private.is_admin('{super_admin,sales,finance}')) with check (private.is_admin('{super_admin,sales}'));
+create policy affiliate_offers_admin_select on public.affiliate_offers for select to authenticated
+  using (private.is_admin('{super_admin,sales,finance}'));
+create policy affiliate_offers_admin_insert on public.affiliate_offers for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy affiliate_offers_admin_update on public.affiliate_offers for update to authenticated
+  using (private.is_admin('{super_admin,sales,finance}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy affiliate_offers_admin_delete on public.affiliate_offers for delete to authenticated
+  using (private.is_admin('{super_admin,sales,finance}'));
 
 create policy affiliate_clicks_read on public.affiliate_clicks for select to authenticated
   using (user_id = (select auth.uid()) or private.is_admin('{super_admin,finance}'));
@@ -419,12 +654,22 @@ create policy affiliate_clicks_read on public.affiliate_clicks for select to aut
 create policy launch_schedule_read on public.launch_schedule for select to authenticated
   using (private.is_business_owner((private.parent_ref('offer', offer_id)).business_id)
          or private.is_admin());
-create policy launch_schedule_write on public.launch_schedule for all to authenticated
-  using (private.is_admin('{super_admin,sales}')) with check (private.is_admin('{super_admin,sales}'));
+create policy launch_schedule_write_select on public.launch_schedule for select to authenticated
+  using (private.is_admin('{super_admin,sales}'));
+create policy launch_schedule_write_insert on public.launch_schedule for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy launch_schedule_write_update on public.launch_schedule for update to authenticated
+  using (private.is_admin('{super_admin,sales}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy launch_schedule_write_delete on public.launch_schedule for delete to authenticated
+  using (private.is_admin('{super_admin,sales}'));
 
 -- Signed-in waitlist entries; email-only (guest) entries go through an Edge Function with CAPTCHA.
+-- A signed-in entry is reached through user_id (and the account's login email), so it may not
+-- carry an email of its own: otherwise a student could add someone else's address, attach a
+-- 'waitlist' consent to it (consent_own_insert) and take that address's (email, city) slot (F29, PECR).
 create policy waitlist_own_insert on public.waitlist for insert to authenticated
-  with check (user_id = (select auth.uid()) and notified_at is null);
+  with check (user_id = (select auth.uid()) and email is null and notified_at is null);
 create policy waitlist_read on public.waitlist for select to authenticated
   using (user_id = (select auth.uid()) or private.is_admin('{super_admin,sales}'));
 create policy waitlist_admin_update on public.waitlist for update to authenticated
@@ -434,12 +679,26 @@ create policy waitlist_admin_update on public.waitlist for update to authenticat
 create policy leads_suggest_insert on public.leads for insert to authenticated
   with check (suggested_by = (select auth.uid()) and source = 'student_suggestion'
               and stage = 'new' and owner_admin_id is null and business_id is null and notes is null);
-create policy leads_admin on public.leads for all to authenticated
-  using (private.is_admin('{super_admin,sales}')) with check (private.is_admin('{super_admin,sales}'));
+create policy leads_admin_select on public.leads for select to authenticated
+  using (private.is_admin('{super_admin,sales}'));
+create policy leads_admin_insert on public.leads for insert to authenticated
+  with check (private.is_admin('{super_admin,sales}'));
+create policy leads_admin_update on public.leads for update to authenticated
+  using (private.is_admin('{super_admin,sales}'))
+  with check (private.is_admin('{super_admin,sales}'));
+create policy leads_admin_delete on public.leads for delete to authenticated
+  using (private.is_admin('{super_admin,sales}'));
 
 create policy feature_flags_read  on public.feature_flags for select to anon, authenticated using (true);
-create policy feature_flags_write on public.feature_flags for all to authenticated
-  using (private.is_admin('{super_admin}')) with check (private.is_admin('{super_admin}'));
+create policy feature_flags_write_select on public.feature_flags for select to authenticated
+  using (private.is_admin('{super_admin}'));
+create policy feature_flags_write_insert on public.feature_flags for insert to authenticated
+  with check (private.is_admin('{super_admin}'));
+create policy feature_flags_write_update on public.feature_flags for update to authenticated
+  using (private.is_admin('{super_admin}'))
+  with check (private.is_admin('{super_admin}'));
+create policy feature_flags_write_delete on public.feature_flags for delete to authenticated
+  using (private.is_admin('{super_admin}'));
 
 create policy offer_views_admin_read on public.offer_views_daily for select to authenticated
   using (private.is_admin());

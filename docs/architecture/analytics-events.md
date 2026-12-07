@@ -4,11 +4,11 @@
 
 ## STUCO Analytics Event Dictionary v1.0 (PostHog)
 
-**Based on:** Feature Specification v3.0 (F01–F37 "Track" lists) and PRQ v10, Technical Architecture §10.5, and the database design (seeded flags, account deletion).
+**Based on:** Feature Specification v3.0 (F01–F37 "Track" lists) and PRQ v10, Technical Architecture §10.5, and the database design (seeded flags, account deletion). Updated for Stage C: strict opt-in (D57, D59), PRQ v11 (STU-83, BP-103–106, PTR-14/15, ADM-74/75).
 **Who it's for:** the developer (to implement it) and the founder (for dashboards and KPIs).
 **Status:** draft v1.0. It becomes the typed catalogue in `packages/core/analytics`.
 
-**Summary of what this sets up:** a naming convention, a global property set, **139 events** (P1 and P1b; P2 events are marked as dormant), 7 funnels, 18 cohorts, a feature flag list and a privacy checklist. The things I decided myself are listed straight below. Please check them.
+**Summary of what this sets up:** a naming convention, a global property set, **148 events** (139 original + 9 Stage C; P1 and P1b; P2 events are marked as dormant), 7 funnels, 18 cohorts, a feature flag list and a privacy checklist. The things I decided myself are listed straight below. Please check them.
 
 ---
 
@@ -16,13 +16,14 @@
 
 | # | Decision | Why |
 | ----- | ----- | ----- |
-| A1 | **A separate random `analytics_id`** per person is used as the PostHog `distinct_id`, never the Supabase user ID | The Supabase user ID is a database key. A random ID kept only for analytics can be deleted or rotated without touching the database. It's still **pseudonymous personal data** under UK GDPR, not anonymous, so deletion requests still apply (§8) |
+| A1 | **A separate random `analytics_id`** per person (migration 0018) is used as the PostHog `distinct_id`, never the Supabase user ID. **Decided** (D59, OQ-IMP-06) | The Supabase user ID is a database key. A random ID kept only for analytics can be deleted or rotated without touching the database. It's still **pseudonymous personal data** under UK GDPR, not anonymous, so deletion requests still apply (§8) |
 | A2 | **Events that record outcomes are sent from the server, not the app** (redemptions, stamps, verification, billing, cases) | They're the source of truth. They can't be blocked by ad blockers or sent twice on retries. The redemption ID is used as `$insert_id` to remove duplicates |
 | A3 | **PostHog measures behaviour. Postgres measures records.** Finance, partner earnings, fraud flags and audit stay in SQL dashboards (F34) | Counts used for money or legal matters must come from the database |
 | A4 | **The raw search query is never sent.** Only its length, the result count and the matched category | People type names and phone numbers into search boxes |
 | A5 | **No coordinates of any kind.** Distance is sent as a band (e.g. `15_50m`), location as `city_slug` | D50, and "privacy first" (P3) |
 | A6 | Spec events that only repeat another event become a **property filter** instead (e.g. `limited_redeemed` becomes `redemption_confirmed` where `is_limited = true`) | Fewer events and one source of truth. A rename table is in §9 |
 | A7 | Autocapture and session replay are **off**. Mobile screen names have IDs removed | Stops text and offer IDs leaking through URLs |
+| A8 | **Strict opt-in everywhere. Decided** (D57, D59, closes OQ-ARCH-12). PostHog is only initialised after explicit consent: web Analytics cookie category, or the app's unticked sign-up opt-in / Settings → Privacy toggle (STU-83). Default Off. Turning it off stops capture immediately. Lawful basis: consent | UK GDPR and PECR. Consent is recorded in `consent_records` (`analytics`) and `profiles.analytics_opt_in`, which the server checks |
 
 ---
 
@@ -40,6 +41,8 @@
 
 **Sources:** `C` = sent from the app or web client. `S` = sent from an Edge Function after the RPC succeeds (posthog-node). `S∅` = personless system event (`distinct_id = "system"`, `$process_person_profile: false`, ⚠️ verify PostHog personless event support on your plan).
 
+**Consent gate (A8):** `C` events only exist once PostHog has been initialised after opt-in. `S` events are sent **only if the person has opted in** (the shared `_shared/analytics.ts` helper reads `profiles.analytics_opt_in` on the server and drops the event otherwise; it never trusts a client flag). Business users and partners have no stored opt-in yet, so their `S` events are dropped until one exists (⚠️ open question). `S∅` events carry no person. Because analytics are opt-in, PostHog sees a sample of users: KPIs that need full counts are cross-checked in Postgres (A3).
+
 **Who the `distinct_id` is for business lifecycle server events:** the user who performed the action. If there's no acting user (e.g. an admin approval), use the business's **primary owner's** `analytics_id`, with `actor: "stuco"` as a property.
 
 ---
@@ -50,7 +53,7 @@ Every event carries these. They're set once as super properties in the client, o
 
 | Property | Type | Example | Notes |
 | ----- | ----- | ----- | ----- |
-| `distinct_id` | str (uuid) | `5f1c…` | `analytics_id` (A1). Before login, PostHog's anonymous ID |
+| `distinct_id` | str (uuid) | `5f1c…` | `analytics_id` (A1). Before login (and only after consent), PostHog's anonymous ID |
 | `app` | enum | `student` | `student` · `business` · `web_public` · `web_portal` · `admin` · `partner` · `edge` |
 | `platform` | enum | `ios` | `ios` · `android` · `web` · `server` |
 | `app_version` | str | `1.2.0` | Native version |
@@ -92,7 +95,7 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | `signup_completed` | Discover shown for the first time | `method:enum`, `student_intent:bool`, `has_partner_code:bool`, `duration_s:int=48` | S | ✅ | **Sign-up conversion**, \<60 s target |
 | `signup_blocked` | Under 16 or device limit | `reason:enum=under_age|device_signup_limit|email_in_use` | S | ✅ | D01, D06 |
 | `partner_code_applied` | Valid code saved | `code_source:enum=link|typed|pasted|install_referrer`, `partner_id:uuid`, `partner_type:enum=society` | S | ✅ (partner is an organisation) | Partner cost per verified student |
-| `partner_code_rejected` | Invalid code | `code_source:enum` | C | ✅ | Referral attribution loss |
+| `partner_code_rejected` | Invalid code, or a code already recorded on the account (D38a) | `code_source:enum`, `reason:enum=invalid|already_recorded` | C | ✅ | Referral attribution loss |
 | `login_completed` | Returning user signed in | `method:enum` | C | ✅ | Auth health |
 | `identity_linked` / `identity_unlinked` | Settings → Linked logins | `provider:enum=apple|google|email` | S | ✅ | — |
 | `onboarding_tip_viewed` | First-run tip shown (P1b) | `tip_index:int=1`, `skipped:bool` | C | ✅ | Activation |
@@ -100,7 +103,7 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | `device_signed_out` | Removed in Settings or by the limit | `reason:enum=user|device_limit` | S | ✅ | D07 |
 | `account_deletion_requested` / `account_deletion_cancelled` | `account-delete` | `days_since_signup:int` | S | ✅ | Churn |
 | `data_export_requested` | Settings | — | S | ✅ | UK GDPR requests |
-| `settings_changed` | A toggle changed | `setting:enum=show_student_offers|marketing_opt_in|interests`, `value:bool` | C | ✅ | — |
+| `settings_changed` | A toggle changed | `setting:enum=show_student_offers|marketing_opt_in|interests`, `value:bool` (the analytics toggle itself is never an event: opt-in rate comes from `consent_records` in Postgres) | C | ✅ | — |
 | `interests_set` | Interests picker saved (P1b) | `count:int=3`, `category_ids:uuid[]` | C | ✅ | Feed relevance |
 
 ### 3.2 Verification and tiers (F02)
@@ -176,7 +179,7 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | `stamp_undone` | Undo on a stamp action | `count:int`, `seconds_since:int` | S | ✅ | Staff error rate |
 | `stamp_corrected` | Manual correction | `delta:int=-1`, `actor_role:enum`, `has_reason:bool=true` (reason text never sent) | S | ✅ | Fraud review |
 | `punch_card_completed` | Card reaches reward_ready | `template_id:uuid`, `stamps_required:int`, `days_to_complete:int=19` | S | ✅ | Loyalty value to businesses |
-| `reward_redeemed` | `redeem_reward` | `template_id:uuid`, `days_since_ready:int=2` | S | ✅ | Loyalty value |
+| `reward_redeemed` | `redeem_reward` | `template_id:uuid`, `days_since_ready:int=2`, `in_grace:bool=false` (frozen Reward ready card within the 30-day grace, D31) | S | ✅ | Loyalty value |
 | `punch_cards_viewed` | Wallet card list | `cards_count:int=3`, `is_offline:bool` | C | ✅ | — |
 | `loyalty_toggled` | `set_loyalty` | `enabled:bool`, `cards_affected:int=40` | S | ✅ | Loyalty add-on uptake (D31) |
 
@@ -191,6 +194,8 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | `case_escalated` | 48 h passed | `case_priority:enum` | S∅ | ✅ | D48 |
 | `case_resolved` | `admin_resolve_case` | `outcome:enum`, `upheld:bool`, `hours_to_resolve:num`, `given_back_count:int` | S | ✅ | Resolution time |
 | `strike_issued` | Strike recorded | `business_id`, `offer_id:uuid`, `caused_pause:bool` | S | ✅ | Quality standing (D47) |
+| `appeal_submitted` *new* | `appeal-submit` | `appellant_type:enum=business|partner`, `subject_type:enum=case|strike|auto_pause|earning|partner_suspension`, `days_since_decision:int=3` (appeal text never sent) | S | ✅ | Appeal volume (BP-104, PTR-15) |
+| `appeal_decided` *new* | `appeal-decide` | `appellant_type:enum`, `outcome:enum=upheld|overturned`, `working_days_to_reply:int=6`, `within_sla:bool` | S∅ | ✅ | 10-working-day reply (ADM-74, D47) |
 
 ### 3.8 Social, inbox, profile, help (F20, F21, F22)
 
@@ -252,6 +257,8 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | `marketing_kit_downloaded` | Asset download | `asset:enum=sticker|poster|social`, `branch_id:uuid` | C | ✅ | Sticker → QR scans |
 | `business_stats_viewed` | Stats screen | `range:enum=today|week|month|custom`, `surface:enum=app|portal` | C | ✅ | Perceived value |
 | `issues_inbox_viewed` | Inbox opened | `open_count:int` | C | ✅ | — |
+| `business_marketing_opt_out_set` *new* | Owner changes the marketing opt-out | `value:bool` | S | ✅ | Promotional kit reach (BP-103) |
+| `business_closed` *new* | `business-close` | `cards_expired:int`, `offers_ended:int`, `plan:enum` | S | ✅ | Churn (D31) |
 
 ### 3.12 Offer creation and workflow (F10, F12 business side, F36)
 
@@ -292,7 +299,7 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `city_launch_page_viewed` | `/bath` loaded (after cookie consent) | `city_slug:str`, `places_left:int=32`, `days_to_launch:int` | C | ✅ | **FP conversion** |
+| `city_launch_page_viewed` | `/bath` loaded (only with Analytics cookie consent, D57) | `city_slug:str`, `places_left:int=32`, `days_to_launch:int` | C | ✅ | **FP conversion** |
 | `fp_checkout_started` | `svc_reserve_fp_place` OK | `city_slug`, `locations:int=1`, `places_left:int` | S | ✅ | FP conversion |
 | `fp_checkout_blocked` | No places, wrong city, etc. | `reason:enum=fp_sold_out|city_required|city_not_open|already_founding_partner` | S | ✅ | Demand vs. supply |
 | `founding_partner_activated` | Webhook applied | `locations:int`, `amount_minor:int=14800`, `currency:str=GBP`, `days_signup_to_fp:int` | S | ✅ | **FP sales per city (≥25 gate)** |
@@ -304,6 +311,10 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | `subscription_payment_failed` | Becomes past due | `attempt:int` | S | ✅ | Failed payment recovery |
 | `subscription_downgraded_to_free` | Cancelled or after retries | `offers_paused:int`, `cards_frozen:int` | S | ✅ | Churn |
 | `guarantee_checked` | Daily job per city | `city_slug`, `met:bool`, `verified:int`, `target:int` | S∅ | ✅ | D29 |
+| `billing_mid_term_change` *new* | Location added/removed or Loyalty switched mid-term | `change:enum=location_added|location_removed|loyalty_on|loyalty_off`, `invoiced_now:bool` | S | ✅ | Upsell, D31 (BP-106) |
+| `fp_launch_date_moved` *new* | Admin moves `cities.launch_at` | `city_slug`, `days_moved:int=21` | S∅ | ✅ | D28 |
+| `delayed_launch_refund_requested` *new* | Business requests the > 60-day refund | `days_delayed:int=75` | S | ✅ | BP-105 |
+| `delayed_launch_refund_issued` *new* | Admin refund tool completes | `amount_minor:int`, `currency:str=GBP` | S∅ | ✅ | ADM-75 |
 | `stripe_portal_opened` / `invoice_downloaded` | Billing page | — | C | ✅ | — |
 
 ### 3.15 Partners (F14)
@@ -311,11 +322,12 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
 | `partner_application_submitted` | `/partner/apply` | `partner_type:enum`, `has_university:bool` | S | ✅ (no names or emails) | Partner pipeline |
+| `partner_application_blocked` *new* | Application refused | `reason:enum=age_confirmation_required|code_taken` | S∅ | ✅ (personless, so no profile is built about a minor) | PTR-14 |
 | `partner_approved` | Admin approves | `partner_type:enum`, `days_to_approve:int` | S | ✅ | — |
 | `partner_dashboard_viewed` | P1b | — | C | ✅ | Partner engagement |
 | `partner_kit_downloaded` | Promo kit | `asset:enum=poster|story|post` | C | ✅ | — |
 
-*Partner sign-ups come from `partner_code_applied` and `verification_completed` with `is_referred`. Earnings, budgets and payouts stay in Postgres (A3).*
+*Partner sign-ups come from `partner_code_applied` and `verification_completed` with `is_referred`. Earnings, budgets, budget expiry (`expired_converted`), referral decoupling (D38a) and payouts stay in Postgres (A3). Partner appeals use `appeal_submitted` with `appellant_type = partner`.*
 
 ### 3.16 Platform, admin and operations (F12 admin side, F17, F30–F32, F34)
 
@@ -326,7 +338,7 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | `$screen` / `$pageview` | Screen or page change | `$screen_name:str=offer/[offerId]` **with parameters removed** (A7) | C | ✅ | Navigation |
 | `admin_queue_viewed` | Admin queue opened | `items:int`, `oldest_hours:num` | C | ✅ (`is_internal = true`) | Review backlog |
 
-*Admin actions themselves are recorded in `audit_log`, not PostHog. Admin users are tagged `is_internal`.*
+*Admin actions themselves are recorded in `audit_log`, not PostHog. Admin users are tagged `is_internal`. **Privacy complaints (D58) are never sent to PostHog**; the register and SLA tracking live only in `privacy_complaints` (ADM-73).*
 
 ### 3.17 P2 events (defined now, dormant behind flags)
 
@@ -441,8 +453,9 @@ PostHog is the main flag tool. Flags marked **Mirror** must also exist in `publi
 | ☐ | PostHog **EU** host. Separate production and staging projects |
 | ☐ | Project settings: **discard client IP**, **GeoIP enrichment off**, autocapture off, session replay off, person profiles "identified only" (⚠️ verify the setting names in the current PostHog UI) |
 | ☐ | Mobile `$screen` names have route parameters removed. Web `$pageview` URLs have query strings and IDs removed (custom `sanitize_properties`) |
-| ☐ | **Web:** no analytics until cookie consent is given (INF-17). Declining means no PostHog at all |
-| ☐ | **Apps:** analytics run under legitimate interest with an opt-out toggle in Settings (calls `posthog.optOut()`). ⚠️ Confirm this lawful basis in the DPIA, or switch to opt-in |
+| ☐ | **Web:** PostHog is not initialised until the Analytics cookie category is accepted (D57, INF-17). Equal-weight Accept all / Reject all / Customise; Analytics default Off. Rejecting means no PostHog at all. "Cookie settings" in the footer withdraws consent and stops capture immediately |
+| ☐ | **Apps:** strict opt-in (D59, STU-83). PostHog is not initialised until the user ticks the unticked sign-up box or turns on Settings → Privacy → App analytics (default Off). Turning it off calls `posthog.optOut()` and stops capture immediately |
+| ☐ | **Server events:** `_shared/analytics.ts` drops every `S` event for a person who hasn't opted in (`profiles.analytics_opt_in` false, or no stored opt-in for business and partner users). Tested in CI |
 | ☐ | **Account deletion:** `cron-dispatch` deletes the PostHog person by `analytics_id` as part of the deletion steps. Data exports note that analytics are pseudonymous |
 | ☐ | PostHog data retention set to match the privacy notice (proposed 24 months, ⚠️ verify plan options) |
 | ☐ | Sentry and PostHog both scrub the same patterns. Server events never include request bodies |
@@ -518,6 +531,6 @@ export function track<E extends keyof AnalyticsEvents>(event: E, props: Analytic
 
 **Next steps:**
 
-1. Check A1–A7 and the 9 new flags. If you're happy, add the `analytics_id` columns and the new flags to the seed.
+1. Check A1–A8 and the 9 new flags. If you're happy, add the `analytics_id` columns and the new flags to the seed.
 2. The developer creates the typed catalogue from §3 during Sprint 0.
-3. The DPIA (legal pack) needs to decide whether analytics in the apps can run on legitimate interest or need opt-in.
+3. Lawful basis is decided: analytics are strict opt-in (consent) on web and in the apps (D59). Build the consent gate (A8) before any `track()` call ships.

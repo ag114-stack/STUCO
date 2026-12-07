@@ -6,15 +6,26 @@
 
 ## Correction to Part 3
 
-This replaces the **SC-2-2** row in [test plan 3](test-plan-3-admin-infra-partner.md), whose "Expected" cell was ambiguous:
+This replaces the **SC-2-2** boundary cases in [test plan 3](test-plan-3-admin-infra-partner.md). An earlier version of this table expected **Too far** for 36 m at 25 m accuracy; that was wrong. The SQL rule is authoritative (OQ-IMP-05, closed in Stage C):
 
-| TC | Location | Accuracy | Expected |
-| ----- | ----- | ----- | ----- |
-| SC-2-2a | 25 m from a branch with a 15 m radius | 10 m | **Confirmed** (15 m radius + 10 m allowance = 25 m, inclusive) |
-| SC-2-2b | 26 m | 10 m | **Too far** |
-| SC-2-2c | 36 m | 25 m | **Too far** (allowance capped at 20 m, so the limit is 35 m) |
+* **Confirmed** if accuracy ≤ 50 m, the location isn't mocked, and distance ≤ radius + min(accuracy, 20 m).
+* Otherwise **Unconfirmed** if distance ≤ radius + min(accuracy, 200 m). A missing (null) accuracy counts as 200 m.
+* Otherwise **Too far**.
 
-Write all three as exact boundary tests in pgTAP against `svc_geofence_result`.
+All boundaries are inclusive. Every row below uses a branch with a **15 m radius** and a real (not mocked) location.
+
+| TC | Distance | Accuracy | `svc_geofence_result` | Why | What the student sees |
+| ----- | ----- | ----- | ----- | ----- | ----- |
+| SC-2-2a | 25 m | 10 m | `confirmed` | 15 + min(10, 20) = 25 m, inclusive | Confirmation screen |
+| SC-2-2b | 26 m | 10 m | `too_far` | Over 25 m, and the unconfirmed limit is also 15 + 10 = 25 m | Refused: "You need to be at …" |
+| SC-2-2c | 36 m | 25 m | `unconfirmed` | Confirmed limit 15 + min(25, 20) = 35 m, so 36 m misses it; unconfirmed limit 15 + 25 = 40 m, so it's inside | Business allows unconfirmed: confirmation with the amber "Location not confirmed" label. Doesn't allow: refused with "Ask staff to scan your ID". **Never "Too far"** |
+| SC-2-2d | 35 m | 25 m | `confirmed` | Exactly on the capped 35 m limit | Confirmation screen |
+| SC-2-2e | 40 m | 25 m | `unconfirmed` | Exactly on the 40 m unconfirmed limit | As SC-2-2c |
+| SC-2-2f | 41 m | 25 m | `too_far` | Over 15 + 25 = 40 m | Refused: "You need to be at …" |
+| SC-2-2g | 215 m | none (null) | `unconfirmed` | Null accuracy counts as 200 m: 15 + 200 = 215 m | As SC-2-2c |
+| SC-2-2h | 216 m | none (null) | `too_far` | Over 215 m | Refused: "You need to be at …" |
+
+Write every row as an exact boundary test in pgTAP against `svc_geofence_result` (Stage C file `11_stage_c.test.sql`). The pgTAP test checks the database result only; the app columns are checked in Maestro with mocked GPS.
 
 ---
 
@@ -53,6 +64,8 @@ Write all three as exact boundary tests in pgTAP against `svc_geofence_result`.
 | A11Y-16 | Web pages have a page title, headings in order, `lang="en-GB"`, and landmarks | 2.4.2, 1.3.1, 3.1.1 | T2 |
 | A11Y-17 | Admin tables have header cells and are usable with a screen reader | 1.3.1 | T2 |
 | A11Y-18 | Authentication doesn't need a memory test or puzzle beyond CAPTCHA, and Turnstile offers an accessible path | 3.3.8 | T1 |
+| A11Y-19 | The D61 labels ("Live count — not reserved; first N to redeem in store" and "Ad · Affiliate link — …") are read by VoiceOver and TalkBack together with the count or button they belong to, meet contrast, and stay visible at 200% text size without truncation | 1.3.1, 1.4.3, 1.4.4 | T1 |
+| A11Y-20 | The cookie banner (Accept all / Reject all / Customise) and the `/legal/privacy-complaint` form work by keyboard and screen reader. The three cookie buttons have equal visual weight and focus order (D57) | 2.1.1, 2.4.3, 3.3.2 | T1 |
 
 **Exit criterion:** no open T0 or T1 accessibility issues. axe reports zero serious or critical issues on public and portal pages.
 
@@ -262,7 +275,7 @@ Run before **every store release**, and in full before the **Bath launch**. Ever
 | R12 | All cron heartbeats green for 48 hours on production | Block |
 | R13 | Vault secrets present in production. Cron secret matches the Edge Function secret | Block |
 | R14 | Production feature flags reviewed: P1b and P2 off, kill switches off | Block |
-| R15 | Seed data correct for the city: universities, domains, campus points checked on a map, settings | Block for launch |
+| R15 | Seed data correct for the city: universities, domains, campus points checked on a map, settings. Every setting in `0019_seed_reference.sql` matches its decision (D01–D62 + D38a), including the Stage C keys for appeal windows, notice periods, privacy-complaint deadlines, partner budget and referral limits, and retention caps | Block for launch |
 
 ### 20.3 Money
 
@@ -335,7 +348,7 @@ Run before **every store release**, and in full before the **Bath launch**. Ever
 | ----- | ----- | ----- |
 | G1 | Business user clean-up after closure: already covered by 0016 (`job_business_user_cleanup`). Test SC-14-8 | Developer |
 | G5 | Nightly Stripe reconciliation job not yet built | Developer |
-| G6 | Decide how the Student Guarantee is applied in Stripe, using test clocks | Founder + developer, week 1 |
+| G6 | Student Guarantee mechanism decided (B3, ADR-012: push the schedule start back 6 months). Verify with Stripe test clocks (OQ-ARCH-05) | Developer, week 1 |
 | G7 | City status change is a direct table edit. Acceptable for P1 | — |
 | G8 | Daylight saving tests added (SC-16) | Developer |
 | (G2–G4 from Parts 1–2) | See those parts | — |
@@ -344,5 +357,5 @@ Run before **every store release**, and in full before the **Bath launch**. Ever
 
 1. Developer turns T0 cases into automated tests first (pgTAP and Edge Function integration), then Maestro golden paths.
 2. UI/UX lead runs the accessibility checklist against the Figma designs **before** build, which is much cheaper than fixing later.
-3. Founder decides G6 and books the beta dates when the sprint plan exists.
+3. Developer verifies G6 with Stripe test clocks (OQ-ARCH-05); founder books the beta dates when the sprint plan exists.
 4. Store this pack in `docs/qa/` and update it each sprint.

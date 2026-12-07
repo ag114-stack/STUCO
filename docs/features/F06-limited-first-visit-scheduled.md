@@ -3,7 +3,7 @@
 > Source: STUCO Feature Specification v3.0 / PRQ v10 — F06.
 
 **Purpose:** Create real urgency to go into the shop, at no cost to STUCO, using one simple offer type.
-**PRQ:** STU-45, 46, 76 · BP-35, 36, 92 · ADM-65
+**PRQ:** STU-45, 46, 76, 84 · BP-35, 36, 92 · ADM-65
 
 ## How it works
 
@@ -22,6 +22,8 @@ A completed swipe (method A), a confirmed scan (method B), or a code being shown
 ## Rules
 
 * The live count shows what's left **at the branch the student is looking at**. "Running low" appears at 20% or less (D24).
+* **Mandatory upfront copy (D61, STU-84):** every limited count and every countdown on a limited offer shows **"Live count — not reserved; first N to redeem in store"** right next to it, on cards, rows and the deal page. It is **never hidden behind a tap**.
+* **Counts come from real server data:** the number shown is the server's live count of confirmed redemptions against the real quantity. It is never padded, rounded up or faked to create urgency, and the "Starts at" countdown is the offer's real start time.
 * **Nothing is ever reserved.** If an offer ends before its quantity runs out, it simply ends. There are no unused claims.
 * If the last unit is redeemed by two people at exactly the same moment, only one redemption succeeds.
 * Limited-quantity and first-visit offers are **optional** for businesses. The sign-up wizard suggests them.

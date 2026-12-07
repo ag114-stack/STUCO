@@ -262,7 +262,7 @@ We've paused [your offer "[title]" / your STUCO account] because [plain reason, 
 
 **What happens now:** [e.g. update the offer and resubmit it; we'll review within 24 hours] / [we'll review your account within 2 working days].
 
-You can see the details in your Issues inbox. If you disagree, reply and we'll look again.
+You can see the details in your Issues inbox. [If the pause follows an upheld report, a strike or an automatic pause:] If you disagree, you can appeal within **14 days** from the case in your Issues inbox. A different reviewer will look at it where possible and reply in writing, with reasons, within 10 working days (D47).
 
 STUCO Team
 
@@ -306,6 +306,8 @@ We've [held earnings of £[amount] while we review / suspended your partner code
 
 [If review:] We'll finish the review within 14 days. If you can tell us more (for example an event where you shared your code), reply and it'll help.
 [If suspended:] Under the partner terms, earnings linked to these sign-ups won't be paid.
+
+If you disagree with [the hold / a rejection / the suspension], you can appeal in writing within **14 days** under clause 12.2A of the partner terms. A person at STUCO, a different reviewer where possible, will reply in writing, with reasons, within 10 working days (D38).
 
 STUCO Partners
 

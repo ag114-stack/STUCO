@@ -353,6 +353,13 @@ begin
   -- Only verified students earn. A redemption before verification is paid at verification.
   if r.verified_at is null then return; end if;
   if p_kind = 'first_redemption' and r.first_redemption_at is null then return; end if;
+  -- D38a (INF-47): the second 5p is earned only within 12 months of sign-up and never
+  -- once the referral link has been decoupled. Later first redemptions earn nothing.
+  if p_kind = 'first_redemption'
+     and not (r.user_id is not null
+              and r.signed_up_at > now() - make_interval(months => private.setting_num('partner.decouple_max_months', 12)::int)) then
+    return;
+  end if;
 
   -- Rate: best active campaign for the city > partner override > default 10p.
   select c.id, c.rate_minor into v_campaign, v_rate
@@ -789,18 +796,32 @@ begin
 end $$;
 
 -- Reward redemption: staff scan only (D17).
+-- D31 / BA-13: a full card frozen because Loyalty was switched off stays redeemable until
+-- reward_grace_until (30 days), even with Loyalty off, but never once the business has
+-- closed or is no longer approved (closure expires cards immediately).
 create or replace function public.redeem_reward(
   p_card uuid, p_branch uuid, p_device uuid, p_actor uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare c public.punch_cards;
+declare
+  c       public.punch_cards;
+  v_grace boolean;
 begin
   select * into c from public.punch_cards where id = p_card for update;
   if not found then perform private.fail('not_found'); end if;
   if c.status = 'completed' then
     return jsonb_build_object('replayed', true, 'card_id', c.id);    -- double tap on a slow connection
   end if;
-  if c.status <> 'reward_ready' then perform private.fail('no_reward'); end if;
-  if not private.loyalty_active(c.business_id) then perform private.fail('loyalty_off'); end if;
+  v_grace := coalesce(c.status = 'frozen' and c.status_before_freeze = 'reward_ready'
+                      and c.reward_grace_until >= now(), false);
+  if c.status <> 'reward_ready' and not v_grace then perform private.fail('no_reward'); end if;
+  if v_grace then
+    if not exists (select 1 from public.businesses b
+                   where b.id = c.business_id and b.status = 'approved' and b.deleted_at is null) then
+      perform private.fail('business_inactive');
+    end if;
+  elsif not private.loyalty_active(c.business_id) then
+    perform private.fail('loyalty_off');
+  end if;
   if not (p_branch = any (private.template_branch_ids(c.template_id))) then perform private.fail('not_at_branch'); end if;
   if p_device is not null then
     if not exists (select 1 from public.staff_devices sd
@@ -813,7 +834,11 @@ begin
 
   update public.punch_cards
      set status = 'completed', completed_at = now(),
-         reward_redeemed_branch_id = p_branch, reward_redeemed_device_id = p_device
+         reward_redeemed_branch_id = p_branch, reward_redeemed_device_id = p_device,
+         -- Redeemed during the D31 honour window: the card leaves the frozen state for good.
+         status_before_freeze = case when v_grace then null else status_before_freeze end,
+         frozen_at            = case when v_grace then null else frozen_at end,
+         reward_grace_until   = null
    where id = p_card;
 
   perform private.broadcast('wallet:user:' || c.user_id, 'reward_redeemed', jsonb_build_object('card_id', p_card));
@@ -1038,7 +1063,20 @@ returns jsonb language sql stable security definer set search_path = '' as $$
       from public.punch_card_templates t
       where t.status = 'live' and t.deleted_at is null
         and p_branch = any (private.template_branch_ids(t.id))), '[]'::jsonb)
-                  else '[]'::jsonb end)
+                  else '[]'::jsonb end,
+    -- D31 / BA-13: full cards frozen by Loyalty OFF that staff must still honour
+    -- (until reward_grace_until), shown even while punch cards are switched off.
+    'grace_rewards', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'card_id', c.id, 'template_id', t.id, 'title', t.title, 'reward', t.reward_text,
+               'reward_grace_until', c.reward_grace_until) order by c.reward_grace_until)
+      from public.punch_cards c
+      join public.punch_card_templates t on t.id = c.template_id
+      join public.businesses b on b.id = c.business_id
+      where c.user_id = p_student and c.status = 'frozen' and c.status_before_freeze = 'reward_ready'
+        and c.reward_grace_until >= now()
+        and b.status = 'approved' and b.deleted_at is null
+        and p_branch = any (private.template_branch_ids(t.id))), '[]'::jsonb))
 $$;
 
 create or replace function public.svc_open_scan_session(

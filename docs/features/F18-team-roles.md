@@ -34,5 +34,6 @@
 * Owner approval of managers' content is off by default (D35).
 * Removing a manager ends their access immediately. Their content stays.
 * Transferring ownership: both people confirm by email, and an admin checks it.
-* There must always be at least one owner.
+* There must always be at least one owner. The **last confirmed owner can't delete their personal account** until they transfer ownership or close the business; the server refuses with `last_owner`.
+* **Closing the business** (an owner, or an admin): live and scheduled offers end, staff devices are removed, the 30% lifetime discount ends permanently (D30), and **all punch card stamps and unclaimed rewards expire immediately** (D31).
 * If two people edit the same offer at once, the second person sees a warning and reloads.
