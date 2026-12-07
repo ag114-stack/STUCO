@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "lib": ["deno.window"]
+  },
+  "imports": {
+    "@stuco/core/": "../../packages/core/src/",
+    "zod": "npm:zod@^4.6.7",
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@^2.120.0"
+  },
+  "lint": { "rules": { "tags": ["recommended"] } }
+}

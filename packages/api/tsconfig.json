@@ -1,11 +1,9 @@
 {
+  "extends": "@stuco/config/tsconfig/base.json",
   "compilerOptions": {
-    "strict": true,
-    "noEmit": true,
-    "target": "es2022",
-    "module": "esnext",
-    "moduleResolution": "bundler",
-    "skipLibCheck": true
+    // fetch, Headers, Response and AbortSignal: present in React Native, browsers, Node 18+ and Deno.
+    "lib": ["es2023", "dom", "dom.iterable"]
   },
-  "include": ["supabase/**/*.ts"]
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules", "coverage"]
 }

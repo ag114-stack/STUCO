@@ -483,7 +483,7 @@ export const PartnerStatementRes = z.object({
 
 |  |  |
 | ----- | ----- |
-| **Idempotency** | Store the Resend event ID in `private.stripe_events`-style table `private.resend_events` (new; planned migration `0020_api_support.sql`). Replays return 200 |
+| **Idempotency** | Store the Resend event ID in `private.stripe_events`-style table `private.resend_events` (new; planned migration `0021_api_support.sql`). Replays return 200 |
 | **Response** | Always 200 once the signature is valid, so Resend doesn't retry forever. Invalid signature → 400 |
 | **Rate limit** | None (provider-controlled) |
 
@@ -588,11 +588,11 @@ export const PrivacyComplaintSubmitRes = z.object({
 
 | ✓ | Item |
 | ----- | ----- |
-| ☐ | Add `private.resend_events` to migration `0020_api_support.sql` (called 0017 in the design docs) |
+| ☐ | Add `private.resend_events` to migration `0021_api_support.sql` (called 0017 in the design docs) |
 | ☐ | Add `branch.moved`, `branch.status`, `team.removed`, `billing.plan_ending`, `billing.choose_free`, `admin.signout_all` to the audit action list and to the notification type seed |
 | ☐ | Store `CRON_SHARED_SECRET` and `REVALIDATE_SECRET` in Vault and in each function's environment, never in code |
 | ☐ | Confirm which admin functions are allowed through the admin host only (middleware) **and** by role inside the function |
 | ☐ | Ask a solicitor to check the account deletion wording in A4 and the Free-plan transition in A5 against consumer and subscription rules before launch |
 | ☐ | Add error codes `refund_not_eligible`, `already_refunded`, `confirmation_mismatch`, `already_closed`, `appeal_window_closed`, `age_confirmation_required` and `last_owner` to the §2 error catalogue |
 | ☐ | Add audit actions `billing.delayed_launch_refund`, `billing.refunded`, `business.close`, `appeal.submit`, `appeal.decide`, `privacy_complaint.submit` |
-| ☐ | Build the five planned Stage C functions (A5, A9, A10) with the RPCs they need in `0020_api_support.sql` |
+| ☐ | Build the five planned Stage C functions (A5, A9, A10) with the RPCs they need in `0021_api_support.sql` |

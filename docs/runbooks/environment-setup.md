@@ -37,8 +37,66 @@ select vault.create_secret('https://<project-ref>.supabase.co/functions/v1', 'ed
 insert into public.admin_users (user_id, role) values ('<auth user uuid>', 'super_admin');
 ```
 
-⚠️ Set the same `cron_shared_secret` as an Edge Function secret (for example `CRON_SHARED_SECRET`),
-so `cron-dispatch` and `notify` can check the header.
+⚠️ Set the same `cron_shared_secret` as the Edge Function secret `CRON_SHARED_SECRET` (below),
+so `cron-dispatch`, `notify` and the full `health` check can verify the `x-cron-secret` header.
+
+## Edge Function environment
+
+Every variable the Edge Functions read, from `supabase/functions/_shared/env.ts` (the only
+module that reads the environment). Variables are read lazily and **fail closed**: if a
+function needs a required variable that is missing, it returns 500 `internal_error`. The
+response never says which variable is missing; only the local debug log line does.
+
+| Variable | Required | Set by | Used for |
+| --- | --- | --- | --- |
+| `SUPABASE_URL` | Yes | Supabase runtime (automatic) | API base URL for both clients. Locally it is `http://kong:8000` inside the Docker network |
+| `SUPABASE_ANON_KEY` | Yes, for user-scoped calls | Supabase runtime (automatic) | Publishable key for the user-scoped client. The caller's JWT is passed through so `auth.uid()` and RLS apply (API Part 1 decision A2). `SUPABASE_PUBLISHABLE_KEY` is accepted instead if a project moves to the new key names |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes, for `svc_*` calls | Supabase runtime (automatic) | Service-role client for `svc_*` RPCs (idempotency, rate limits, health, `app_config`) and for `auth.getUser` verification. `SUPABASE_SECRET_KEY` is accepted instead. Never set it in `apps/` or Vercel (CLAUDE.md §3) |
+| `CRON_SHARED_SECRET` | Yes, for cron-called functions and the full `health` check | `supabase secrets set` | Compared in constant time with the `x-cron-secret` header (Appendix A1–A2). Must equal the Vault secret `cron_shared_secret`. Values shorter than 32 characters are refused |
+| `STUCO_ENV` | No (defaults to production behaviour) | `supabase secrets set` / local env file | `local`, `staging` or `production`. Only `local` changes behaviour: it adds the `http://localhost:3000` and `http://127.0.0.1:3000` CORS origins and writes a scrubbed debug line for unexpected (5xx) errors. Never set `local` on a hosted project |
+| `STUCO_VERSION` | No (defaults to `dev`) | CI at deploy (`supabase secrets set`) | Release version returned by `health` (`version`) |
+| `STUCO_COMMIT` | No (omitted as `null`) | CI at deploy | Git commit SHA (7–40 hex characters) returned by `health` (`commit`) |
+
+The runtime also provides `SUPABASE_DB_URL` and `SUPABASE_JWKS`; the harness does not read them.
+Secrets for Stripe, Resend, Cloudinary, Google Places and PostHog are added by the functions
+that use them (security.md §8.4) and must be listed in this table in the same PR.
+
+**Hosted projects (staging and production):**
+
+```bash
+# Values are generated per environment and never committed. CRON_SHARED_SECRET must equal
+# the Vault secret cron_shared_secret created above.
+supabase secrets set --project-ref <project-ref> CRON_SHARED_SECRET='<same value as Vault>' STUCO_ENV=staging
+supabase secrets set --project-ref <project-ref> STUCO_VERSION='<release>' STUCO_COMMIT='<git sha>'
+```
+
+**Local development:** the local Vault seed (`supabase/seed/local_vault.sql`) uses the dummy
+cron secret `local-dummy-cron-shared-secret-not-secret`. Put the local values in an env file
+outside the repo and pass it to the functions server:
+
+```bash
+cat > /tmp/stuco-functions.env <<'ENV'
+CRON_SHARED_SECRET=local-dummy-cron-shared-secret-not-secret
+STUCO_ENV=local
+ENV
+pnpm exec supabase functions serve --env-file /tmp/stuco-functions.env
+curl -s 'http://127.0.0.1:54321/functions/v1/health?time=1'
+curl -s -H 'x-cron-secret: local-dummy-cron-shared-secret-not-secret' http://127.0.0.1:54321/functions/v1/health
+```
+
+Notes for local runs:
+
+- Functions import `@stuco/core` from source through `supabase/functions/deno.json`
+  (`"@stuco/core/": "../../packages/core/src/"`). Each function in `supabase/config.jsonc`
+  sets `"import_map": "./functions/deno.json"`; the CLI then makes `packages/core/src`
+  available to the runtime. Never copy core code into `supabase/functions`.
+- The local API gateway (Kong) adds its own CORS handling to `/functions/v1/*`: it answers
+  preflights itself and returns `Access-Control-Allow-Origin: *`. The function's own allow-list
+  (`_shared/cors.ts`) is what applies on hosted projects (⚠️ verify on the first staging deploy
+  that the hosted gateway passes CORS through to the function); to test it locally, call the runtime
+  container directly (`http://<edge-runtime container IP>:8081/<function>`).
+- Stopping `supabase functions serve` also removes the edge runtime container started by
+  `supabase start`; `supabase stop && supabase start` brings it back.
 
 ## Staging
 

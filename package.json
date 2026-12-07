@@ -1,14 +1,11 @@
 {
-  "name": "STUCO",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "name": "stuco",
+  "version": "0.0.0",
+  "private": true,
+  "description": "STUCO monorepo: student commerce platform (Bath, UK).",
+  "license": "UNLICENSED",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
@@ -16,11 +13,25 @@
       "onFail": "download"
     }
   },
-  "packageManager": "pnpm@12.26.0",
-  "type": "module",
+  "scripts": {
+    "build": "turbo run build",
+    "lint": "turbo run lint && pnpm run lint:functions",
+    "lint:functions": "eslint supabase/functions",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check:functions": "deno check --frozen --config supabase/functions/deno.json supabase/functions",
+    "test:functions": "deno test --frozen --config supabase/functions/deno.json supabase/functions"
+  },
   "devDependencies": {
+    "@stuco/config": "workspace:*",
+    "@vitest/coverage-v8": "^4.1.12",
+    "eslint": "^10.16.0",
+    "prettier": "^3.10.2",
     "supabase": "^3.5.0",
     "turbo": "^2.11.13",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
   }
 }

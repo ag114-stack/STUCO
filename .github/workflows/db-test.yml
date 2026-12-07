@@ -1,0 +1,82 @@
+# Database checks for pull requests that touch the schema, tests or generated types.
+# See docs/architecture/devops-observability.md §11.2 and supabase/migrations/README.md §5b.
+name: DB test
+
+on:
+  pull_request:
+    paths:
+      - "supabase/**"
+      - "packages/api/supabase/**"
+      - ".github/workflows/db-test.yml"
+      # The Supabase CLI version (and so the generated types) comes from the lockfile.
+      - "package.json"
+      - "pnpm-lock.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pgtap:
+    name: Migrations, pgTAP, db lint, generated types
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Every step uses the Supabase CLI from the workspace install (the "supabase"
+      # devDependency, pinned by pnpm-lock.yaml), so the database steps and the @stuco/api
+      # gen:types script always run the same version.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Show Supabase CLI version
+        run: pnpm exec supabase --version
+
+      # Only Postgres, Auth (gotrue) and Realtime are started:
+      # - gotrue runs the auth schema migrations the tests rely on (they insert into auth.users)
+      #   and the custom access token hook configured in supabase/config.jsonc;
+      # - realtime creates realtime.send(), which private.broadcast() calls (0013). Without it
+      #   plpgsql_check in `supabase db lint` reports the missing function as an error.
+      # Type generation and `db lint` connect straight to Postgres, so postgres-meta, PostgREST
+      # and Kong are not needed. No migration or test touches Storage.
+      - name: Start local Supabase (database services only)
+        run: >-
+          pnpm exec supabase start
+          --exclude storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+
+      - name: Reset database (migrations + local seed)
+        run: pnpm exec supabase db reset
+
+      - name: Run pgTAP tests
+        run: pnpm exec supabase test db
+
+      # The extensions schema is excluded: its errors are all inside PostGIS's own functions.
+      - name: Lint database functions
+        run: pnpm exec supabase db lint --schema public,private,tests --fail-on error
+
+      - name: Regenerate database types
+        run: pnpm --filter @stuco/api gen:types
+
+      - name: Check generated types are committed
+        run: |
+          if ! git diff --exit-code -- packages/api/supabase/types.ts; then
+            echo "::error file=packages/api/supabase/types.ts::Generated database types are out of date. Run 'supabase db reset' and then 'pnpm --filter @stuco/api gen:types' locally, and commit packages/api/supabase/types.ts (supabase/CLAUDE.md §7)."
+            exit 1
+          fi

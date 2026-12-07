@@ -13,7 +13,7 @@
 3. It's returned **once** over TLS. The app stores it in **expo-secure-store** with `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so it isn't included in iCloud or Android backups.
 4. It's rotated on new login, when the device is revoked, and every 90 days.
 
-**Token format** (`base64url`, about 95 characters, which gives a QR that's easy to scan):
+**Token format** (`base64url`, about 68 characters for an ID QR and 90 for an Offer QR ([ADR-016](../decisions/adr/ADR-016-qr-token-and-backup-code.md)), which gives a QR that's easy to scan):
 
 ```
 S1.{t}.{d}.{w}.{o}.{n}.{mac}
@@ -27,7 +27,7 @@ S1.{t}.{d}.{w}.{o}.{n}.{mac}
 | `w` | Time window = `floor(unix_seconds / 30)` |
 | `o` | Offer ID for `O` tokens. `-` for `I` tokens |
 | `n` | 4 random bytes made on the phone (works offline). Lets a fresh token be shown within the same window |
-| `mac` | \`HMAC-SHA256(secret, "S1 |
+| `mac` | `base64url(HMAC-SHA256(secret, "S1\|t\|d\|w\|o\|n")[0..16])`: the first 16 bytes of an HMAC-SHA256, keyed with the device secret, over the other fields joined with `\|` (definition: [API Part 1 §6.2](../api/edge-functions-part-1.md)) |
 
 **Server checks, in order:**
 
@@ -36,13 +36,13 @@ S1.{t}.{d}.{w}.{o}.{n}.{mac}
 3. Decrypt the secret (service role only, in a `SECURITY DEFINER` function).
 4. Recompute the HMAC and compare in **constant time**.
 5. `|server_window − w| ≤ 1`, so a token is valid for about 30–90 s depending on when it was made.
-6. **Stop reuse:** insert `(device_id, w, n)` into `private.used_qr_tokens`, which has a unique constraint. If it's already there, return `code_expired`.
+6. **Stop reuse:** insert `(device_id, w, n)` into `private.used_qr_tokens`, which has a unique constraint. If it's already there (`svc_consume_qr_token` returns false), return `qr_replayed`.
 7. Open a **scan session** (2 min) so staff can do several things after one scan (e.g. redeem an offer and add a stamp) without scanning again.
 
-**Backup code** (when the camera doesn't work): `K7P-42X`.
+**Backup code** (when the camera doesn't work): `K7P4Q-42X`.
 
-* `K7P` = a stable short code for the member, stored on the profile.
-* `42X` = 3 base32 characters from `HMAC(secret, floor(unix/60))`. A 60 s window, because typing takes longer. The server accepts ±1 window.
+* `K7P4Q` = a stable 5-character member code, stored on the profile (`profiles.member_code`). It was 3 characters in the original design; correction C8 in [`supabase/migrations/README.md`](../../supabase/migrations/README.md) §4 raised it to 5 (about 33M combinations) because 3 characters isn't enough for 495k students. UI/UX sign-off on the longer code is tracked as OQ-DEC-02.
+* `42X` = 3 Crockford base32 characters derived from `HMAC(secret, floor(unix/60))`. The exact derivation (top 15 bits of `HMAC-SHA256(secret, "B1|" + floor(unix/60))`) is fixed in [ADR-016](../decisions/adr/ADR-016-qr-token-and-backup-code.md). A 60 s window, because typing takes longer. The server accepts ±1 window.
 * Lookup is limited to **5 attempts per minute per staff device** and is logged.
 
 **Clock skew:** the app stores the offset from server time at each sync and uses it when building tokens. If the offset is more than 90 s, it shows "Check your phone's time settings".
@@ -61,7 +61,7 @@ S1.{t}.{d}.{w}.{o}.{n}.{mac}
 
 ### 8.3 Rate limiting
 
-**P1 approach:** a Postgres fixed-window counter. `private.hit_rate_limit(key text, max int, window_s int)` does an `insert … on conflict do update` and returns whether the caller is still under the limit. This means no extra vendor. If it ever becomes a hot spot, move to Upstash Redis (that would get its own ADR).
+**P1 approach:** a Postgres fixed-window counter. `public.svc_hit_rate_limit(p_key text, p_max int, p_window_s int)` (migration `0013`, service role only) does an `insert … on conflict do update` on `private.rate_limits` and returns whether the caller is still under the limit. This means no extra vendor. If it ever becomes a hot spot, move to Upstash Redis (that would get its own ADR).
 
 | Action | Limit |
 | ----- | ----- |

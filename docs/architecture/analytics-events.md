@@ -85,63 +85,63 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `signup_started` | Welcome button tapped | `method:enum=apple|google|email`, `has_ref_link:bool=true` | C | ✅ | Sign-up conversion |
+| `signup_started` | Welcome button tapped | `method:enum=apple\|google\|email`, `has_ref_link:bool=true` | C | ✅ | Sign-up conversion |
 | `signup_code_requested` | Email code requested | `is_resend:bool=false` | C | ✅ | Sign-up conversion |
 | `signup_code_verified` | Correct code entered | `attempts:int=1` | C | ✅ | Sign-up conversion |
-| `signup_code_failed` | Wrong, expired or locked | `reason:enum=wrong|expired|locked` | C | ✅ | Auth health |
+| `signup_code_failed` | Wrong, expired or locked | `reason:enum=wrong\|expired\|locked` | C | ✅ | Auth health |
 | `profile_completed` | "About you" submitted | `is_18_plus:bool=true`, `marketing_opt_in:bool=false` | C | ✅ (no date of birth) | Sign-up conversion |
 | `student_intent_set` | "Are you a student?" answered | `intent:bool=true` | C | ✅ | Share of student sign-ups |
-| `location_permission_responded` | Location screen finished | `result:enum=granted|denied|city_chosen` | C | ✅ | Location opt-in rate |
+| `location_permission_responded` | Location screen finished | `result:enum=granted\|denied\|city_chosen` | C | ✅ | Location opt-in rate |
 | `signup_completed` | Discover shown for the first time | `method:enum`, `student_intent:bool`, `has_partner_code:bool`, `duration_s:int=48` | S | ✅ | **Sign-up conversion**, \<60 s target |
-| `signup_blocked` | Under 16 or device limit | `reason:enum=under_age|device_signup_limit|email_in_use` | S | ✅ | D01, D06 |
-| `partner_code_applied` | Valid code saved | `code_source:enum=link|typed|pasted|install_referrer`, `partner_id:uuid`, `partner_type:enum=society` | S | ✅ (partner is an organisation) | Partner cost per verified student |
-| `partner_code_rejected` | Invalid code, or a code already recorded on the account (D38a) | `code_source:enum`, `reason:enum=invalid|already_recorded` | C | ✅ | Referral attribution loss |
+| `signup_blocked` | Under 16 or device limit | `reason:enum=under_age\|device_signup_limit\|email_in_use` | S | ✅ | D01, D06 |
+| `partner_code_applied` | Valid code saved | `code_source:enum=link\|typed\|pasted\|install_referrer`, `partner_id:uuid`, `partner_type:enum=society` | S | ✅ (partner is an organisation) | Partner cost per verified student |
+| `partner_code_rejected` | Invalid code, or a code already recorded on the account (D38a) | `code_source:enum`, `reason:enum=invalid\|already_recorded` | C | ✅ | Referral attribution loss |
 | `login_completed` | Returning user signed in | `method:enum` | C | ✅ | Auth health |
-| `identity_linked` / `identity_unlinked` | Settings → Linked logins | `provider:enum=apple|google|email` | S | ✅ | — |
+| `identity_linked` / `identity_unlinked` | Settings → Linked logins | `provider:enum=apple\|google\|email` | S | ✅ | — |
 | `onboarding_tip_viewed` | First-run tip shown (P1b) | `tip_index:int=1`, `skipped:bool` | C | ✅ | Activation |
 | `device_registered` | `device-register` | `is_new_device:bool`, `revoked_count:int=0` | S | ✅ | D07 device limit |
-| `device_signed_out` | Removed in Settings or by the limit | `reason:enum=user|device_limit` | S | ✅ | D07 |
+| `device_signed_out` | Removed in Settings or by the limit | `reason:enum=user\|device_limit` | S | ✅ | D07 |
 | `account_deletion_requested` / `account_deletion_cancelled` | `account-delete` | `days_since_signup:int` | S | ✅ | Churn |
 | `data_export_requested` | Settings | — | S | ✅ | UK GDPR requests |
-| `settings_changed` | A toggle changed | `setting:enum=show_student_offers|marketing_opt_in|interests`, `value:bool` (the analytics toggle itself is never an event: opt-in rate comes from `consent_records` in Postgres) | C | ✅ | — |
+| `settings_changed` | A toggle changed | `setting:enum=show_student_offers\|marketing_opt_in\|interests`, `value:bool` (the analytics toggle itself is never an event: opt-in rate comes from `consent_records` in Postgres) | C | ✅ | — |
 | `interests_set` | Interests picker saved (P1b) | `count:int=3`, `category_ids:uuid[]` | C | ✅ | Feed relevance |
 
 ### 3.2 Verification and tiers (F02)
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `verification_started` | University email submitted | `entry:enum=signup|settings|locked_offer|started_studying` | C | ✅ | **% verified** |
+| `verification_started` | University email submitted | `entry:enum=signup\|settings\|locked_offer\|started_studying` | C | ✅ | **% verified** |
 | `verification_code_sent` | Code emailed | `university_id:uuid` | S | ✅ | Verification funnel |
 | `verification_completed` | Code accepted | `university_id:uuid`, `method:enum=uni_email`, `days_since_signup:int=0`, `is_renewal:bool` | S | ✅ | **% verified**, verified students per city |
-| `verification_failed` | Rejected | `reason:enum=wrong_code|expired|too_many_attempts|email_in_use|unknown_domain` | S | ✅ | Deliverability to university email |
+| `verification_failed` | Rejected | `reason:enum=wrong_code\|expired\|too_many_attempts\|email_in_use\|unknown_domain` | S | ✅ | Deliverability to university email |
 | `domain_requested` | Unknown domain submitted | `domain:str=example.ac.uk` | S | ✅ (organisation domain, no local part) | Expansion leads |
 | `started_studying_tapped` | Settings entry used | — | C | ✅ | Member → student conversion |
-| `tier_changed` | Any tier change | `from:enum`, `to:enum`, `reason:enum=verified|expired|reverified|admin` | S | ✅ | Alumni retention |
+| `tier_changed` | Any tier change | `from:enum`, `to:enum`, `reason:enum=verified\|expired\|reverified\|admin` | S | ✅ | Alumni retention |
 | `verification_reminder_sent` | 30 / 7 / 1 day (P1b) | `days_left:int=7` | S | ✅ | Re-verification rate |
 | `alumni_chosen` | Graduation prompt (P1b) | — | C | ✅ | Alumni retention |
-| `hometown_set` | Hometown saved (P1b) | `country:str=GB`, `prompt:enum=after_redemption|holiday|other_city|settings` | C | ⚠️ country only, never the town | Hometown offers (P2) |
+| `hometown_set` | Hometown saved (P1b) | `country:str=GB`, `prompt:enum=after_redemption\|holiday\|other_city\|settings` | C | ⚠️ country only, never the town | Hometown offers (P2) |
 
 ### 3.3 Discovery: feed, map, search, pages (F03, F04, F29, F35)
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `feed_viewed` | Discover rendered | `rows_shown:str[]=["going_fast","top_picks"]`, `offer_count:int=42`, `location_source:enum=gps|city|ip`, `radius_m:int=5000`, `load_ms:int=1320`, `from_cache:bool` | C | ✅ | Feed \<2 s, weekly active users |
+| `feed_viewed` | Discover rendered | `rows_shown:str[]=["going_fast","top_picks"]`, `offer_count:int=42`, `location_source:enum=gps\|city\|ip`, `radius_m:int=5000`, `load_ms:int=1320`, `from_cache:bool` | C | ✅ | Feed \<2 s, weekly active users |
 | `feed_row_scrolled` | Horizontal row scrolled | `row:enum`, `max_index:int=6` | C | ✅ | Row usefulness |
-| `offer_card_tapped` | Card opened from feed or map | `offer_id:uuid`, `row:enum|null`, `position:int=2`, `surface:enum=feed|map|search|branch_page` | C | ✅ | Click-through |
+| `offer_card_tapped` | Card opened from feed or map | `offer_id:uuid`, `row:enum\|null`, `position:int=2`, `surface:enum=feed\|map\|search\|branch_page` | C | ✅ | Click-through |
 | `youre_here_shown` | Card displayed | `branch_id:uuid`, `offers_count:int=3` | C | ✅ | In-store use |
 | `youre_here_tapped` | Swipe or offer from card | `branch_id:uuid`, `offer_id:uuid` | C | ✅ | In-store use |
-| `map_viewed` | Browse tab opened | `zoom:int=15`, `pins_count:int=84`, `mode:enum=points|clusters` | C | ✅ | Map adoption |
+| `map_viewed` | Browse tab opened | `zoom:int=15`, `pins_count:int=84`, `mode:enum=points\|clusters` | C | ✅ | Map adoption |
 | `map_pin_tapped` | Pin tapped | `branch_id:uuid` | C | ✅ | — |
 | `map_area_searched` | "Search this area" | `pins_count:int` | C | ✅ | — |
 | `filter_applied` | Filters changed | `filters:str[]=["open_now","limited"]`, `category_count:int=1` | C | ✅ | — |
-| `search_performed` | Results returned (debounced) | `query_length:int=7`, `results_count:int=5`, `has_location:bool`, `matched_category_id:uuid|null` | C | ✅ **no raw query** (A4) | Search success rate |
+| `search_performed` | Results returned (debounced) | `query_length:int=7`, `results_count:int=5`, `has_location:bool`, `matched_category_id:uuid\|null` | C | ✅ **no raw query** (A4) | Search success rate |
 | `search_result_tapped` | Result opened | `offer_id:uuid`, `position:int=1` | C | ✅ | Search success rate |
 | `search_no_results` | Zero results | `query_length:int` | C | ✅ | Coverage gaps |
-| `offer_viewed` | Deal page opened | `offer_id`, `business_id`, `branch_id:uuid`, `audience:enum`, `check_method:enum`, `frequency:enum`, `is_limited:bool`, `state:enum=redeemable|locked|scheduled|cooldown|used|sold_out|outside_times`, `distance_band:enum=15_50m` | C | ✅ | First-redemption funnel |
+| `offer_viewed` | Deal page opened | `offer_id`, `business_id`, `branch_id:uuid`, `audience:enum`, `check_method:enum`, `frequency:enum`, `is_limited:bool`, `state:enum=redeemable\|locked\|scheduled\|cooldown\|used\|sold_out\|outside_times`, `distance_band:enum=15_50m` | C | ✅ | First-redemption funnel |
 | `offer_locked_tapped` | "Verify to unlock" | `offer_id:uuid` | C | ✅ | Verification driver |
-| `brand_page_viewed` / `branch_page_viewed` | Page opened | `business_id`, `branch_id:uuid`, `entry:enum=map|deal|link|search|qr_sticker` | C | ✅ | Sticker and QR effectiveness |
+| `brand_page_viewed` / `branch_page_viewed` | Page opened | `business_id`, `branch_id:uuid`, `entry:enum=map\|deal\|link\|search\|qr_sticker` | C | ✅ | Sticker and QR effectiveness |
 | `waitlist_shown` | Fewer than 5 offers within 10 km (D51) | `city_slug:str` | C | ✅ | Expansion demand |
-| `waitlist_joined` | Joined | `city_slug:str|null`, `city_name_normalised:str=exeter` | S | ✅ (city level) | Expansion demand |
+| `waitlist_joined` | Joined | `city_slug:str\|null`, `city_name_normalised:str=exeter` | S | ✅ (city level) | Expansion demand |
 | `business_suggested` | Suggest a business | `has_place_id:bool` | S | ✅ (no business name sent) | Lead generation |
 
 **Distance bands:** `0_15m`, `15_50m`, `50_200m`, `200m_1km`, `1_5km`, `5km_plus`.
@@ -150,12 +150,12 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `digital_id_opened` | Wallet ID shown | `is_offline:bool`, `clock_offset_band:enum=lt_30s|30_90s|gt_90s` | C | ✅ (never the token) | In-store use |
+| `digital_id_opened` | Wallet ID shown | `is_offline:bool`, `clock_offset_band:enum=lt_30s\|30_90s\|gt_90s` | C | ✅ (never the token) | In-store use |
 | `redeem_tapped` | Redeem, Show code or Go to site | `offer_id:uuid`, `check_method:enum` | C | ✅ | First-redemption funnel |
 | `offer_qr_shown` | Method B QR displayed | `offer_id:uuid` | C | ✅ | Method mix |
-| `redemption_confirmed` | `redeem_offer` succeeded. `$insert_id = redemption_id` | `offer_id`, `business_id`, `branch_id:uuid|null`, `method:enum=swipe|offer_scan|id_scan|till_code_reveal|online_click|online_code_reveal`, `geo_result:enum=confirmed|unconfirmed|not_applicable`, `distance_band:enum`, `audience:enum`, `frequency:enum`, `is_first_visit:bool`, `is_first_ever:bool`, `is_limited:bool`, `latency_ms:int=640` | S | ✅ | **North Star: weekly redeeming students**, redemptions per active user |
+| `redemption_confirmed` | `redeem_offer` succeeded. `$insert_id = redemption_id` | `offer_id`, `business_id`, `branch_id:uuid\|null`, `method:enum=swipe\|offer_scan\|id_scan\|till_code_reveal\|online_click\|online_code_reveal`, `geo_result:enum=confirmed\|unconfirmed\|not_applicable`, `distance_band:enum`, `audience:enum`, `frequency:enum`, `is_first_visit:bool`, `is_first_ever:bool`, `is_limited:bool`, `latency_ms:int=640` | S | ✅ | **North Star: weekly redeeming students**, redemptions per active user |
 | `redemption_failed` | `redeem_offer` refused | `offer_id:uuid`, `method:enum`, `reason:enum` (error codes in DB 4a: `too_far`, `sold_out`, `cooldown`, `tier_locked`…), `geo_result:enum` | S | ✅ | Redemption error rate alert |
-| `code_revealed` | `reveal_code` | `offer_id:uuid`, `kind:enum=till|online`, `counted:bool` | S | ✅ (never the code) | Method C share, sharing risk |
+| `code_revealed` | `reveal_code` | `offer_id:uuid`, `kind:enum=till\|online`, `counted:bool` | S | ✅ (never the code) | Method C share, sharing risk |
 | `confirmation_screen_closed` | Live screen dismissed | `method:enum`, `geo_result:enum`, `seconds_on_screen:int=14` | C | ✅ | Staff check UX |
 | `redemption_undone` | `undo_action` (redemption) | `method:enum`, `seconds_since:int=40`, `actor_role:enum` | S | ✅ | Staff error rate |
 | `store_refused_explainer_shown` | Explainer card shown | `offer_id:uuid` | C | ✅ | Refusal rate |
@@ -165,8 +165,8 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `scheduled_offer_viewed` | Deal page with countdown | `offer_id:uuid`, `seconds_to_start_band:enum=lt_1h|1_24h|gt_24h`, `is_launch_schedule:bool` | C | ✅ | Launch-week anticipation |
-| `offer_sold_out` | Shared or branch quantity reached | `offer_id`, `branch_id:uuid|null`, `scope:enum=shared|branch`, `quantity:int=50`, `minutes_to_sell_out:int=38` | S∅ | ✅ | Launch target D25, urgency |
+| `scheduled_offer_viewed` | Deal page with countdown | `offer_id:uuid`, `seconds_to_start_band:enum=lt_1h\|1_24h\|gt_24h`, `is_launch_schedule:bool` | C | ✅ | Launch-week anticipation |
+| `offer_sold_out` | Shared or branch quantity reached | `offer_id`, `branch_id:uuid\|null`, `scope:enum=shared\|branch`, `quantity:int=50`, `minutes_to_sell_out:int=38` | S∅ | ✅ | Launch target D25, urgency |
 | `sold_out_alternative_tapped` | "Other branches have some" | `offer_id`, `branch_id:uuid` | C | ✅ | — |
 
 *Limited and first-visit redemptions are `redemption_confirmed` with `is_limited` or `is_first_visit` set to true (A6).*
@@ -175,7 +175,7 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `stamp_added` | `add_stamps` | `template_id`, `business_id`, `branch_id:uuid`, `count:int=2`, `card_progress:int=5`, `stamps_required:int=10`, `actor_role:enum=staff_device|owner|manager`, `is_card_filled:bool` | S | ✅ | **Punch card take-up**, repeat visits |
+| `stamp_added` | `add_stamps` | `template_id`, `business_id`, `branch_id:uuid`, `count:int=2`, `card_progress:int=5`, `stamps_required:int=10`, `actor_role:enum=staff_device\|owner\|manager`, `is_card_filled:bool` | S | ✅ | **Punch card take-up**, repeat visits |
 | `stamp_undone` | Undo on a stamp action | `count:int`, `seconds_since:int` | S | ✅ | Staff error rate |
 | `stamp_corrected` | Manual correction | `delta:int=-1`, `actor_role:enum`, `has_reason:bool=true` (reason text never sent) | S | ✅ | Fraud review |
 | `punch_card_completed` | Card reaches reward_ready | `template_id:uuid`, `stamps_required:int`, `days_to_complete:int=19` | S | ✅ | Loyalty value to businesses |
@@ -187,38 +187,38 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `report_started` | Report entry tapped | `entry:enum=deal|branch|history|error|store_refused` | C | ✅ | — |
-| `report_submitted` | `create_report` | `reason:enum`, `priority:enum=high|normal`, `attached_to_existing:bool`, `has_photo:bool`, `has_comment:bool` (no text) | S | ✅ | **Report rate per business** |
+| `report_started` | Report entry tapped | `entry:enum=deal\|branch\|history\|error\|store_refused` | C | ✅ | — |
+| `report_submitted` | `create_report` | `reason:enum`, `priority:enum=high\|normal`, `attached_to_existing:bool`, `has_photo:bool`, `has_comment:bool` (no text) | S | ✅ | **Report rate per business** |
 | `case_business_replied` | Business reply | `hours_to_reply:num=6.5`, `marked_fixed:bool`, `actor_role:enum` | S | ✅ | Reply within 48 h (D48) |
 | `case_student_replied` | Student reply | — | S | ✅ | — |
 | `case_escalated` | 48 h passed | `case_priority:enum` | S∅ | ✅ | D48 |
 | `case_resolved` | `admin_resolve_case` | `outcome:enum`, `upheld:bool`, `hours_to_resolve:num`, `given_back_count:int` | S | ✅ | Resolution time |
 | `strike_issued` | Strike recorded | `business_id`, `offer_id:uuid`, `caused_pause:bool` | S | ✅ | Quality standing (D47) |
-| `appeal_submitted` *new* | `appeal-submit` | `appellant_type:enum=business|partner`, `subject_type:enum=case|strike|auto_pause|earning|partner_suspension`, `days_since_decision:int=3` (appeal text never sent) | S | ✅ | Appeal volume (BP-104, PTR-15) |
-| `appeal_decided` *new* | `appeal-decide` | `appellant_type:enum`, `outcome:enum=upheld|overturned`, `working_days_to_reply:int=6`, `within_sla:bool` | S∅ | ✅ | 10-working-day reply (ADM-74, D47) |
+| `appeal_submitted` *new* | `appeal-submit` | `appellant_type:enum=business\|partner`, `subject_type:enum=case\|strike\|auto_pause\|earning\|partner_suspension`, `days_since_decision:int=3` (appeal text never sent) | S | ✅ | Appeal volume (BP-104, PTR-15) |
+| `appeal_decided` *new* | `appeal-decide` | `appellant_type:enum`, `outcome:enum=upheld\|overturned`, `working_days_to_reply:int=6`, `within_sla:bool` | S∅ | ✅ | 10-working-day reply (ADM-74, D47) |
 
 ### 3.8 Social, inbox, profile, help (F20, F21, F22)
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
 | `offer_saved` / `offer_unsaved` | ♥ toggled | `offer_id:uuid`, `surface:enum` | C | ✅ | Engagement |
-| `business_followed` / `business_unfollowed` | Follow toggled | `business_id:uuid`, `scope:enum=branch|all` | C | ✅ | Follower base (P2 messaging) |
-| `content_shared` | Share sheet opened | `object:enum=offer|branch|event`, `object_id:uuid` | C | ✅ | Viral loop |
+| `business_followed` / `business_unfollowed` | Follow toggled | `business_id:uuid`, `scope:enum=branch\|all` | C | ✅ | Follower base (P2 messaging) |
+| `content_shared` | Share sheet opened | `object:enum=offer\|branch\|event`, `object_id:uuid` | C | ✅ | Viral loop |
 | `share_link_opened` | Shared link landed | `object:enum`, `is_app_installed:bool` | C | ✅ | Viral loop |
 | `history_viewed` | History screen | `items_count:int` | C | ✅ | — |
-| `redemption_feedback_given` | 👍/👎 (P1b) | `offer_id:uuid`, `rating:enum=up|down` | C | ✅ | Offer quality |
-| `app_rating_prompt_shown` / `app_rating_prompt_responded` | After 3rd redemption | `response:enum=rated|dismissed` | C | ✅ | Store rating |
+| `redemption_feedback_given` | 👍/👎 (P1b) | `offer_id:uuid`, `rating:enum=up\|down` | C | ✅ | Offer quality |
+| `app_rating_prompt_shown` / `app_rating_prompt_responded` | After 3rd redemption | `response:enum=rated\|dismissed` | C | ✅ | Store rating |
 | `inbox_opened` | Inbox screen | `unread_count:int=2` | C | ✅ | — |
 | `inbox_message_opened` | Item tapped | `type_key:str=case.update` | C | ✅ | Message usefulness |
-| `help_article_viewed` | Article opened | `article_slug:str`, `audience:enum=student|business`, `entry:enum=menu|in_context|error` | C | ✅ | Self-serve support |
-| `support_contact_submitted` | Form or WhatsApp tapped | `channel:enum=form|whatsapp`, `topic:enum`, `audience:enum` | C | ✅ (message never sent) | Support load |
+| `help_article_viewed` | Article opened | `article_slug:str`, `audience:enum=student\|business`, `entry:enum=menu\|in_context\|error` | C | ✅ | Self-serve support |
+| `support_contact_submitted` | Form or WhatsApp tapped | `channel:enum=form\|whatsapp`, `topic:enum`, `audience:enum` | C | ✅ (message never sent) | Support load |
 
 ### 3.9 Events (F19, P1b)
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
 | `events_tab_viewed` | Tab opened | `is_coming_soon:bool` | C | ✅ | Demand before P1b |
-| `event_viewed` | Event page | `event_id:uuid`, `badge:enum=popup|meetup|social` | C | ✅ | — |
+| `event_viewed` | Event page | `event_id:uuid`, `badge:enum=popup\|meetup\|social` | C | ✅ | — |
 | `event_interest_marked` | "Interested" | `event_id:uuid`, `value:bool` | C | ✅ | Event value |
 | `event_calendar_added` | Add to calendar | `event_id:uuid` | C | ✅ | — |
 
@@ -236,26 +236,26 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `business_signup_started` | Wizard step 1 opened | `entry:enum=landing|claim|join|student_app_link`, `utm_source:str|null` | C | ✅ | **Business onboarding** |
+| `business_signup_started` | Wizard step 1 opened | `entry:enum=landing\|claim\|join\|student_app_link`, `utm_source:str\|null` | C | ✅ | **Business onboarding** |
 | `business_place_selected` | Google result or manual entry | `from_google:bool` | C | ✅ | Data quality |
-| `business_duplicate_detected` | Place already on STUCO | `action:enum=request_access|cancelled` | C | ✅ | — |
+| `business_duplicate_detected` | Place already on STUCO | `action:enum=request_access\|cancelled` | C | ✅ | — |
 | `business_owner_question_answered` | "Are you the owner?" | `is_owner:bool` | C | ✅ | Acting-owner share |
-| `business_signup_step_completed` | Each wizard step | `step:int=3`, `step_name:enum=find|account|branding|check_method|first_offer|plan`, `duration_s:int` | C | ✅ | Wizard drop-off |
-| `business_check_method_chosen` | Step 4 | `method:enum=swipe|offer_scan|till_code` | C | ✅ | Method mix |
+| `business_signup_step_completed` | Each wizard step | `step:int=3`, `step_name:enum=find\|account\|branding\|check_method\|first_offer\|plan`, `duration_s:int` | C | ✅ | Wizard drop-off |
+| `business_check_method_chosen` | Step 4 | `method:enum=swipe\|offer_scan\|till_code` | C | ✅ | Method mix |
 | `business_signup_submitted` | `svc_business_signup` | `is_acting_owner:bool`, `plan_chosen:enum`, `has_first_offer:bool`, `branch_count:int=1`, `duration_s:int=270` | S | ✅ | \<5 min target |
 | `business_approved` | Admin approves | `actor:str=stuco`, `hours_in_queue:num` | S | ✅ | Review time (D48) |
-| `business_went_live` | First offer live after approval | `hours_signup_to_live:num`, `path:enum=self_serve|claimed|admin_created` | S | ✅ | **% onboarding without help**, time to live |
+| `business_went_live` | First offer live after approval | `hours_signup_to_live:num`, `path:enum=self_serve\|claimed\|admin_created` | S | ✅ | **% onboarding without help**, time to live |
 | `business_first_redemption` | First confirmed redemption at the business | `days_live_to_first:int` | S | ✅ | Activation |
-| `go_live_checklist_item_completed` | Item ticked | `item:enum=logo|first_offer|first_visit_offer|hours|check_method|staff|sticker`, `percent:int=71` | C | ✅ | Onboarding quality |
+| `go_live_checklist_item_completed` | Item ticked | `item:enum=logo\|first_offer\|first_visit_offer\|hours\|check_method\|staff\|sticker`, `percent:int=71` | C | ✅ | Onboarding quality |
 | `claim_invite_opened` / `claim_completed` | Claim link | `days_since_invite:int` | C / S | ✅ | Admin-created → live |
 | `join_brand_requested` / `join_brand_decided` | F37 C | `approved:bool`, `hours_to_decide:num` | S | ✅ | — |
 | `owner_invite_sent` / `owner_handover_completed` | F37 B | `days_acting:int` | S | ✅ | Owner confirmation rate |
 | `branch_added` | `svc_add_branch` | `branch_count:int`, `plan:enum` | S | ✅ | Locations per business |
-| `manager_invited` / `manager_invite_accepted` | Invite flow | `branch_scope:enum=all|selected`, `branch_count:int` | S | ✅ | Team adoption |
+| `manager_invited` / `manager_invite_accepted` | Invite flow | `branch_scope:enum=all\|selected`, `branch_count:int` | S | ✅ | Team adoption |
 | `manager_permissions_changed` | Switches toggled | `changed:str[]=["can_promote"]` | S | ✅ | — |
 | `ownership_transferred` | Transfer done (P1b) | — | S | ✅ | — |
-| `marketing_kit_downloaded` | Asset download | `asset:enum=sticker|poster|social`, `branch_id:uuid` | C | ✅ | Sticker → QR scans |
-| `business_stats_viewed` | Stats screen | `range:enum=today|week|month|custom`, `surface:enum=app|portal` | C | ✅ | Perceived value |
+| `marketing_kit_downloaded` | Asset download | `asset:enum=sticker\|poster\|social`, `branch_id:uuid` | C | ✅ | Sticker → QR scans |
+| `business_stats_viewed` | Stats screen | `range:enum=today\|week\|month\|custom`, `surface:enum=app\|portal` | C | ✅ | Perceived value |
 | `issues_inbox_viewed` | Inbox opened | `open_count:int` | C | ✅ | — |
 | `business_marketing_opt_out_set` *new* | Owner changes the marketing opt-out | `value:bool` | S | ✅ | Promotional kit reach (BP-103) |
 | `business_closed` *new* | `business-close` | `cards_expired:int`, `offers_ended:int`, `plan:enum` | S | ✅ | Churn (D31) |
@@ -264,20 +264,20 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
-| `offer_create_started` | ＋ tapped | `entry:enum=quick_create|full|run_again|copy`, `surface:enum=business_app|portal` | C | ✅ | Quick Create \<60 s |
+| `offer_create_started` | ＋ tapped | `entry:enum=quick_create\|full\|run_again\|copy`, `surface:enum=business_app\|portal` | C | ✅ | Quick Create \<60 s |
 | `quick_create_template_selected` | Step 1 | `template_key:str=first_visit` | C | ✅ | Template usefulness |
 | `quick_create_step_completed` | Steps 2–3 | `step:int=2`, `duration_s:int` | C | ✅ | Drop-off |
 | `offer_more_options_opened` | Advanced settings | — | C | ✅ | Simplicity check |
 | `till_code_warning_shown` | Method C on a students-only offer | `proceeded:bool` | C | ✅ | Sharing risk |
 | `offer_draft_saved` | Draft saved | `is_quick_create:bool` | C | ✅ | — |
-| `offer_submitted` | `submit_offer` | `template_key:str|null`, `audience`, `check_method`, `frequency:enum`, `is_limited:bool`, `quantity_mode:enum`, `has_schedule:bool`, `actor_role:enum`, `seconds_to_create:int=52`, `next_status:enum=pending_review|awaiting_owner` | S | ✅ | Quick Create \<60 s, offers per business |
+| `offer_submitted` | `submit_offer` | `template_key:str\|null`, `audience`, `check_method`, `frequency:enum`, `is_limited:bool`, `quantity_mode:enum`, `has_schedule:bool`, `actor_role:enum`, `seconds_to_create:int=52`, `next_status:enum=pending_review\|awaiting_owner` | S | ✅ | Quick Create \<60 s, offers per business |
 | `offer_owner_reviewed` | `owner_review_offer` | `approved:bool` | S | ✅ | — |
-| `offer_moderated` | `admin_moderate` on business content | `entity:enum=offer|punch_card_template|business|branch`, `action:enum=approve|approve_with_edits|request_changes|reject|pause|archive`, `hours_in_queue:num`, `is_live_edit:bool` | S | ✅ | **% approved with edits**, review time |
-| `offer_edited_by_stuco` | `admin_edit_content` | `change_size:enum=minor|major`, `fields_count:int` | S | ✅ | Quality dashboard |
+| `offer_moderated` | `admin_moderate` on business content | `entity:enum=offer\|punch_card_template\|business\|branch`, `action:enum=approve\|approve_with_edits\|request_changes\|reject\|pause\|archive`, `hours_in_queue:num`, `is_live_edit:bool` | S | ✅ | **% approved with edits**, review time |
+| `offer_edited_by_stuco` | `admin_edit_content` | `change_size:enum=minor\|major`, `fields_count:int` | S | ✅ | Quality dashboard |
 | `offer_live_edit_submitted` | `submit_live_edit` | `fields_applied:str[]`, `fields_pending:str[]` | S | ✅ | — |
-| `offer_paused` / `offer_resumed` | Pause or resume | `actor:enum=business|stuco|system` | S | ✅ | — |
+| `offer_paused` / `offer_resumed` | Pause or resume | `actor:enum=business\|stuco\|system` | S | ✅ | — |
 | `offer_copied_to_branches` | Copy | `branch_count:int=3` | C | ✅ | — |
-| `plan_limit_hit` | `plan_limit*` error | `limit:enum=offers|locations|devices`, `plan:enum=free` | S | ✅ | **Upsell signal → FP conversion** |
+| `plan_limit_hit` | `plan_limit*` error | `limit:enum=offers\|locations\|devices`, `plan:enum=free` | S | ✅ | **Upsell signal → FP conversion** |
 | `punch_card_template_submitted` | `submit_punch_card_template` | `stamps_required:int`, `audience:enum` | S | ✅ | Punch card take-up |
 
 ### 3.13 Business app scanning and devices (F11)
@@ -286,9 +286,9 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | ----- | ----- | ----- | ----- | ----- | ----- |
 | `staff_device_link_created` | 60 s QR shown | `branch_id:uuid` | S | ✅ | Staff onboarding |
 | `staff_device_linked` | `svc_claim_device_link` | `seconds_to_claim:int=22` | S | ✅ | Staff onboarding |
-| `staff_device_revoked` | Revoke | `actor:enum=owner|manager|stuco` | S | ✅ | — |
-| `scan_performed` | `scan` Edge Function | `token_type:enum=offer_qr|id_qr|backup_code`, `result:enum=ok|expired|invalid|replay|device_not_linked|account_inactive`, `latency_ms:int=310` | S | ✅ (no token) | **Scan \<1 s**, QR reliability |
-| `scan_action_taken` | `scan-action` | `action:enum=redeem|stamp|reward`, `actions_in_session:int=2` | S | ✅ | Staff efficiency |
+| `staff_device_revoked` | Revoke | `actor:enum=owner\|manager\|stuco` | S | ✅ | — |
+| `scan_performed` | `scan` Edge Function | `token_type:enum=offer_qr\|id_qr\|backup_code`, `result:enum=ok\|expired\|invalid\|replay\|device_not_linked\|account_inactive`, `latency_ms:int=310` | S | ✅ (no token) | **Scan \<1 s**, QR reliability |
+| `scan_action_taken` | `scan-action` | `action:enum=redeem\|stamp\|reward`, `actions_in_session:int=2` | S | ✅ | Staff efficiency |
 | `backup_code_entry_opened` | Typed-code fallback | `after_seconds:int=4` | C | ✅ | Camera reliability |
 | `scan_error_shown` | Plain-language error | `error_code:str=cooldown` | C | ✅ | Staff UX |
 | `training_scan_performed` | Training mode | — | C | ✅ | Staff onboarding |
@@ -301,17 +301,17 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | ----- | ----- | ----- | ----- | ----- | ----- |
 | `city_launch_page_viewed` | `/bath` loaded (only with Analytics cookie consent, D57) | `city_slug:str`, `places_left:int=32`, `days_to_launch:int` | C | ✅ | **FP conversion** |
 | `fp_checkout_started` | `svc_reserve_fp_place` OK | `city_slug`, `locations:int=1`, `places_left:int` | S | ✅ | FP conversion |
-| `fp_checkout_blocked` | No places, wrong city, etc. | `reason:enum=fp_sold_out|city_required|city_not_open|already_founding_partner` | S | ✅ | Demand vs. supply |
+| `fp_checkout_blocked` | No places, wrong city, etc. | `reason:enum=fp_sold_out\|city_required\|city_not_open\|already_founding_partner` | S | ✅ | Demand vs. supply |
 | `founding_partner_activated` | Webhook applied | `locations:int`, `amount_minor:int=14800`, `currency:str=GBP`, `days_signup_to_fp:int` | S | ✅ | **FP sales per city (≥25 gate)** |
 | `fp_reservation_expired` | Hold lapsed unpaid | `city_slug` | S∅ | ✅ | Checkout abandonment |
 | `guarantee_progress_viewed` | Tracker opened | `percent:int=64` | C | ✅ | — |
 | `renewal_reminder_sent` | 30 / 7 days | `days:int=30` | S | ✅ | Renewal rate |
-| `renewal_choice_made` | Owner acts before renewal | `choice:enum=keep|free|loyalty_on|loyalty_off` | S | ✅ | Renewal rate |
+| `renewal_choice_made` | Owner acts before renewal | `choice:enum=keep\|free\|loyalty_on\|loyalty_off` | S | ✅ | Renewal rate |
 | `subscription_renewed` | `invoice.paid` on renewal | `plan:enum=pro`, `has_loyalty:bool`, `discount_pct:int=30`, `amount_minor:int` | S | ✅ | **FP → Pro renewal rate** |
 | `subscription_payment_failed` | Becomes past due | `attempt:int` | S | ✅ | Failed payment recovery |
 | `subscription_downgraded_to_free` | Cancelled or after retries | `offers_paused:int`, `cards_frozen:int` | S | ✅ | Churn |
 | `guarantee_checked` | Daily job per city | `city_slug`, `met:bool`, `verified:int`, `target:int` | S∅ | ✅ | D29 |
-| `billing_mid_term_change` *new* | Location added/removed or Loyalty switched mid-term | `change:enum=location_added|location_removed|loyalty_on|loyalty_off`, `invoiced_now:bool` | S | ✅ | Upsell, D31 (BP-106) |
+| `billing_mid_term_change` *new* | Location added/removed or Loyalty switched mid-term | `change:enum=location_added\|location_removed\|loyalty_on\|loyalty_off`, `invoiced_now:bool` | S | ✅ | Upsell, D31 (BP-106) |
 | `fp_launch_date_moved` *new* | Admin moves `cities.launch_at` | `city_slug`, `days_moved:int=21` | S∅ | ✅ | D28 |
 | `delayed_launch_refund_requested` *new* | Business requests the > 60-day refund | `days_delayed:int=75` | S | ✅ | BP-105 |
 | `delayed_launch_refund_issued` *new* | Admin refund tool completes | `amount_minor:int`, `currency:str=GBP` | S∅ | ✅ | ADM-75 |
@@ -322,10 +322,10 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 | Event | Trigger | Properties | Src | PII | KPI |
 | ----- | ----- | ----- | ----- | ----- | ----- |
 | `partner_application_submitted` | `/partner/apply` | `partner_type:enum`, `has_university:bool` | S | ✅ (no names or emails) | Partner pipeline |
-| `partner_application_blocked` *new* | Application refused | `reason:enum=age_confirmation_required|code_taken` | S∅ | ✅ (personless, so no profile is built about a minor) | PTR-14 |
+| `partner_application_blocked` *new* | Application refused | `reason:enum=age_confirmation_required\|code_taken` | S∅ | ✅ (personless, so no profile is built about a minor) | PTR-14 |
 | `partner_approved` | Admin approves | `partner_type:enum`, `days_to_approve:int` | S | ✅ | — |
 | `partner_dashboard_viewed` | P1b | — | C | ✅ | Partner engagement |
-| `partner_kit_downloaded` | Promo kit | `asset:enum=poster|story|post` | C | ✅ | — |
+| `partner_kit_downloaded` | Promo kit | `asset:enum=poster\|story\|post` | C | ✅ | — |
 
 *Partner sign-ups come from `partner_code_applied` and `verification_completed` with `is_referred`. Earnings, budgets, budget expiry (`expired_converted`), referral decoupling (D38a) and payouts stay in Postgres (A3). Partner appeals use `appeal_submitted` with `appellant_type = partner`.*
 
@@ -445,7 +445,7 @@ PostHog is the main flag tool. Flags marked **Mirror** must also exist in `publi
 
 | ✓ | Check |
 | ----- | ----- |
-| ☐ | **No emails, names, phone numbers, dates of birth, university email addresses or member codes** in any event or person property. CI test: the typed catalogue rejects property names matching `/email|name|phone|dob|address|postcode/`, except the allow-list (`brand_name`, `step_name`, `$screen_name`, `city_name_normalised`) |
+| ☐ | **No emails, names, phone numbers, dates of birth, university email addresses or member codes** in any event or person property. CI test: the typed catalogue rejects property names matching `/email\|name\|phone\|dob\|address\|postcode/`, except the allow-list (`brand_name`, `step_name`, `$screen_name`, `city_name_normalised`) |
 | ☐ | **No precise location.** No lat, lng, coordinates or postcode. Distance as bands only. City from settings, not GPS (A5) |
 | ☐ | **No secrets or tokens:** QR tokens, backup codes, one-time codes, till codes, affiliate click IDs, invite tokens, Stripe IDs |
 | ☐ | **No free text:** report comments, case messages, search queries, business descriptions, reasons for stamp corrections (A4) |

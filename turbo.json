@@ -1,7 +1,13 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
-  "globalDependencies": ["**/.env.*local", "tsconfig.base.json"],
+  "globalDependencies": [
+    "**/.env.*local",
+    "packages/config/tsconfig/*.json",
+    "packages/config/eslint.config.mjs",
+    "eslint.config.mjs",
+    "vitest.config.ts"
+  ],
   "globalEnv": ["NODE_ENV", "CI"],
   "tasks": {
     "build": {
@@ -9,16 +15,27 @@
       "outputs": [".next/**", "!.next/cache/**", "dist/**", "build/**"]
     },
     "lint": {
-      "dependsOn": ["^build"],
       "outputs": []
     },
     "typecheck": {
-      "dependsOn": ["^build"],
-      "outputs": ["*.tsbuildinfo"]
+      "outputs": []
     },
     "test": {
-      "dependsOn": ["^build"],
-      "outputs": ["coverage/**"]
+      "outputs": []
+    },
+    "@stuco/core#test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/supabase/migrations/**",
+        "$TURBO_ROOT$/docs/api/**",
+        "$TURBO_ROOT$/docs/architecture/analytics-events.md",
+        "$TURBO_ROOT$/docs/product/glossary.md"
+      ],
+      "outputs": []
+    },
+    "@stuco/config#test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/core/test/**"],
+      "outputs": []
     },
     "dev": {
       "cache": false,

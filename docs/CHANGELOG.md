@@ -8,6 +8,101 @@ first deployed version. Detail lives in the files linked; this log only points a
 
 Nothing yet.
 
+## [Stage E] – 2026-12-07: monorepo foundation and CI
+
+### Added
+
+- **`packages/config`** (`@stuco/config`): tsconfig presets (base, node, nextjs, react-native),
+  the shared ESLint config with the repo guardrails, Prettier config, and tests for both. Root
+  `eslint.config.mjs`, `prettier.config.mjs`, `vitest.config.ts` and `.prettierignore` extend it.
+- **`packages/core`** (`@stuco/core`), pure TypeScript, with Vitest suites and drift tests against
+  the migrations and docs ([INDEX.md](INDEX.md#code) lists the modules):
+  - `qr`: S1 QR token and `K7P4Q-42X` backup code build, parse and verify, with pure TypeScript
+    SHA-256 and HMAC ([ADR-016](decisions/adr/ADR-016-qr-token-and-backup-code.md)).
+  - `constants`: the error catalogue, SQL alias map and SQL → HTTP mapping
+    ([ADR-017](decisions/adr/ADR-017-edge-error-envelope-and-http-mapping.md)), settings catalogue,
+    rate limits and API header constants.
+  - `analytics`: the typed PostHog catalogue from
+    [analytics-events.md](architecture/analytics-events.md), consent gate (D57, D59) and privacy guard.
+  - `domain`, `schemas` and `flags`: enum mirrors and claim parser, zod schemas for API Parts 1–3
+    and Appendix A, and the seeded feature flags.
+- **`packages/api`** (`@stuco/api`): Supabase client factory with a publishable-key guard, TanStack
+  query keys and stale times ([mobile.md §4.3](architecture/mobile.md)), and the Edge invoker with
+  idempotency keys, envelope parsing and bounded retries.
+- **Edge Functions:** the shared harness in `supabase/functions/_shared/` and the `health` function,
+  with `@stuco/core` imported from source through `supabase/functions/deno.json`; a `functions`
+  section in `supabase/config.jsonc`. Environment variables are in the
+  [environment-setup runbook](runbooks/environment-setup.md) (Edge Function environment).
+- **Migration `0020_edge_harness.sql`**: Edge idempotency store helpers, `svc_health`, and the
+  security fixes below ([migrations README §8, 0020](../supabase/migrations/README.md)). pgTAP
+  `14_edge_harness.test.sql`; the suite is now 15 files, 238 tests.
+- **CI:** `.github/workflows/ci.yml` (lint, format, typecheck, Vitest, Deno check and tests of
+  Edge Functions, `pnpm audit`, gitleaks) and `.github/workflows/db-test.yml` (pgTAP, `db lint`,
+  generated-types drift); `.gitleaks.toml`.
+- **API spec Parts 1–2** imported as [edge-functions-part-1.md](api/edge-functions-part-1.md) and
+  [edge-functions-part-2.md](api/edge-functions-part-2.md).
+- **ADR-016** (QR token and backup-code formats) and **ADR-017** (error envelope and HTTP mapping).
+
+### Changed
+
+- Root `package.json` scripts, `turbo.json` tasks and `pnpm-workspace.yaml` for the new packages;
+  `packages/api/supabase/types.ts` regenerated for `0020`.
+- The planned API-support migration is renumbered `0020_api_support.sql` → `0021_api_support.sql`
+  ([migrations README §10](../supabase/migrations/README.md)), with the API docs and open questions
+  updated to match.
+- `.github/CODEOWNERS`: the QR path is now `/packages/core/src/qr/`.
+- PRQ: INF-02, INF-33 and INF-42 set to **In Progress** ([prq/README.md](prq/README.md)).
+
+### Security
+
+- `redeem_offer` (`0020`): an Idempotency-Key sent by another student no longer replays the first
+  student's redemption payload (`first_name`, `one_time_code`); replay is now per student, with
+  `redemptions_user_idem_uq` replacing the global `redemptions_idem_uq`.
+- `add_stamps` (`0020`): an action id is no longer replayed or reused across students or cards
+  (`idempotency_conflict`), and an advisory lock on the action id makes that refusal hold under
+  concurrent requests.
+- `packages/api` key guard: whitespace around a key can no longer slip a secret key past the
+  publishable-key check.
+- Edge harness: the request body-size cap also applies to chunked requests with no
+  `Content-Length`.
+
+### Docs
+
+- [security.md §8.1](architecture/security.md): replay returns `qr_replayed`, the restored `mac`
+  definition, the 5-character member code and a link to ADR-016;
+  [critical-flows.md](architecture/critical-flows.md) uses the `qr_*` codes.
+- [analytics-events.md](architecture/analytics-events.md) and
+  [edge-functions-part-3.md](api/edge-functions-part-3.md): pipes inside code spans escaped so GFM
+  tables keep their cells; meaning unchanged.
+- [INDEX.md](INDEX.md) maps the new packages, functions, workflows and ADRs.
+
+### Closed
+
+- OQ-MISS-02 (API Parts 1–2 imported). The questions raised while building Stage E are logged as
+  OQ-VER-34–36, OQ-DEC-15–27, OQ-SCOPE-07–15 and OQ-GAP-19–56
+  ([open-questions.md](decisions/open-questions.md)).
+
+## [Stage D] – 2026-12-07: local database verification
+
+### Added
+
+- `supabase/config.jsonc`: local Supabase stack (CLI 3.5.0, Postgres 17) with the dummy Vault seed,
+  anonymous sign-ins and the custom access-token hook.
+- pgTAP `13_auth_hook.test.sql`.
+- `@stuco/api` with the `gen:types` script and the generated `packages/api/supabase/types.ts`.
+
+### Changed
+
+- Migrations `0001`–`0019` executed for the first time: `supabase db reset`, `supabase test db`
+  (14 files, 204 tests) and `supabase db lint` all pass on the local stack.
+
+### Fixed
+
+- Pre-deploy fixes made in place, listed in [migrations README §5b](../supabase/migrations/README.md):
+  the access-token hook's role array (every token issue would have failed), the hook moved to
+  `private`, the `v_public_*` view grants for `anon`, `private.offer_valid_at` relabelled `stable`,
+  and two test fixtures.
+
 ## [Stage C] – 2026-12-07: legal and product update
 
 ### Added

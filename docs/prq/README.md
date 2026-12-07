@@ -6,7 +6,15 @@
 
 ## Status rule
 
-Every row is Not Started, except rows marked Cancelled. Cancelled rows are kept so IDs don't change.
+Every row is Not Started unless it is marked In Progress or Cancelled. Cancelled rows are kept so IDs don't change. A row moves to In Progress, and later Done, inside the PR that implements it.
+
+In Progress (Stage E, 2026-12-07):
+
+| ID | Requirement | What is done | Still to do |
+| ----- | ----- | ----- | ----- |
+| INF-02 | QR code service | QR token and backup-code library in `packages/core/src/qr` (ADR-016) | The `scan` Edge Function and the staff link code |
+| INF-33 | Release process | CI workflows `.github/workflows/ci.yml` and `db-test.yml` | Deploy workflows, EAS and Vercel releases, beta testing |
+| INF-42 | List of analytics events | Typed event catalogue, consent gate and privacy guard in `packages/core/src/analytics` | Capture wired into the apps and Edge Functions |
 
 ## Phases
 

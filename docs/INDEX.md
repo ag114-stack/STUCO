@@ -7,8 +7,8 @@ responsibility.
 Entries marked **[Missing]** were not in the Stage B import. They are tracked in
 [decisions/open-questions.md](decisions/open-questions.md#missing-source-documents).
 
-What changed in each stage (A scaffold, B documentation import, C legal and product update) is
-in [CHANGELOG.md](CHANGELOG.md).
+What changed in each stage (A scaffold, B documentation import, C legal and product update,
+D local database verification, E monorepo foundation and CI) is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -26,9 +26,11 @@ in [CHANGELOG.md](CHANGELOG.md).
 | File | Owns |
 | --- | --- |
 | [product-decisions.md](decisions/product-decisions.md) | Decisions register D01–D62 + D38a (all editable in ADM-67) |
-| [open-questions.md](decisions/open-questions.md) | Unresolved questions, items to verify, missing source documents, and the Closed register |
+| [open-questions.md](decisions/open-questions.md) | Unresolved questions, items to verify, schema and API gaps (including the Stage E API-vs-SQL differences), missing source documents, and the Closed register |
 | [adr/TEMPLATE.md](decisions/adr/TEMPLATE.md) | Template for new architecture decision records |
-| `adr/ADR-001-*.md` … `adr/ADR-015-*.md` | Architecture decision records |
+| `adr/ADR-001-*.md` … `adr/ADR-017-*.md` | Architecture decision records |
+| [adr/ADR-016](decisions/adr/ADR-016-qr-token-and-backup-code.md) | S1 QR token and `K7P4Q-42X` backup-code wire formats, built with pure TypeScript HMAC in `packages/core` (Stage E) |
+| [adr/ADR-017](decisions/adr/ADR-017-edge-error-envelope-and-http-mapping.md) | One error envelope, error catalogue and SQL → HTTP mapping for every API surface, with the SQL alias map (Stage E) |
 
 A decision that changes behaviour belongs here **and** in the affected feature, flow, and
 PRQ files. Use `.claude/commands/apply-decision.md` to propagate one consistently.
@@ -71,9 +73,14 @@ edge cases, tracking. Verbatim from Feature Specification v3.0.
 
 | File | Owns |
 | --- | --- |
+| [edge-functions-part-1.md](api/edge-functions-part-1.md) | §0–6: conventions (envelope, idempotency, pagination, rate limits, logging, maintenance), error code catalogue, shared schemas, auth helpers, discovery, QR codes. Imported in Stage E |
+| [edge-functions-part-2.md](api/edge-functions-part-2.md) | §7–9: redemption, punch cards, business endpoints. Imported in Stage E |
 | [edge-functions-part-3.md](api/edge-functions-part-3.md) | Billing, admin, partner, notifications core, Brand API placeholder, endpoint index |
 | [appendix-a.md](api/appendix-a.md) | Internal functions, branches/team, devices/deletion, billing, admin, partner statements, Resend webhook |
-| Parts 1–2 (auth, discovery, redemption, business endpoints, error codes) | **[Missing]** |
+
+Parts 1–2 predate the Stage C decisions and migrations `0017`–`0020`; where they disagree, the
+decisions and migrations win, and each difference is logged in
+[open-questions.md §6](decisions/open-questions.md#6-schema-and-api-gaps).
 
 ## `docs/qa/` — test plan (P1)
 
@@ -99,7 +106,7 @@ requirement.
 
 | File | Owns |
 | --- | --- |
-| [environment-setup.md](runbooks/environment-setup.md) | One-off per-environment setup: Vault secrets, first super admin, apply order |
+| [environment-setup.md](runbooks/environment-setup.md) | One-off per-environment setup: Vault secrets, first super admin, apply order, Edge Function environment variables and local function serving |
 | [incident-response-and-fraud.md](runbooks/incident-response-and-fraud.md) | Incident runbooks, communication templates, post-incident review, fraud rules |
 
 ---
@@ -109,12 +116,15 @@ requirement.
 | Path | Owns |
 | --- | --- |
 | `CLAUDE.md` | **Backend guardrails — read before touching anything here** |
-| [migrations/README.md](../supabase/migrations/README.md) | File map (design-doc names → repo files), apply order, corrections log, Stage C in-place edits (§5a), error codes, settings keys, notes to verify, items for `0020` |
-| `migrations/0001`–`0019` | Numbered, forward-only SQL. The authoritative schema. Never executed yet; patched in place once, in Stage C, before any deploy |
-| `functions/_shared/` | Shared Edge Function helpers: auth, idempotency, validation |
+| [migrations/README.md](../supabase/migrations/README.md) | File map (design-doc names → repo files), apply order, corrections log, Stage C and Stage D in-place edits (§5a, §5b), error codes, settings keys, notes to verify per migration (§8, including `0020`), items for `0021` (§10) |
+| `migrations/0001`–`0020` | Numbered, forward-only SQL. The authoritative schema. Executed locally (Stage D), not yet deployed. `0001`–`0019` were patched in place in Stages C and D before any deploy and are now immutable |
+| `migrations/0020_edge_harness.sql` | Stage E: Edge idempotency store helpers (`svc_idempotency_get` / `svc_idempotency_put`, `idempotency_keys.request_hash`), `svc_health`, and the per-student idempotent replay fix in `redeem_offer` and `add_stamps` |
+| `functions/_shared/` | Edge Function harness: one `serve()` wrapper (`http.ts`) plus `auth`, `idempotency`, `validate`, `env`, `errors`, `cors`, `rate-limit`, `logger`, `db`, `crypto`, `context`, `app-config` and `result`. Imports `@stuco/core` from source through `functions/deno.json` |
+| `functions/health/` | `health` function (Appendix A2, Part 1 §6.4): public `?time=1` clock check; full check needs `x-cron-secret` and calls `svc_health` |
 | `functions/notify/` | The **only** place Resend and Expo Push are called |
+| `config.jsonc` | Local Supabase stack configuration (Stage D): Vault seed, anonymous sign-ins, access-token hook, and per-function settings (Stage E) |
 | `seed/` | Local and preview-only fixtures (reference data for every environment is migration `0019`) |
-| `tests/database/` | pgTAP tests `00000_setup` and `01`–`11` (`10_policies`, `11_stage_c` added in Stage C) |
+| `tests/database/` | pgTAP tests `00000_setup` and `01`–`14`, 15 files (`10`–`12` added in Stage C, `13_auth_hook` in Stage D, `14_edge_harness` in Stage E). Coverage per file: [migrations README §9](../supabase/migrations/README.md) |
 | `tests/load/` | `concurrency_first_n.sh` — run against local Supabase only |
 
 ## `apps/web/content/legal/` — published legal copy (drafts)
@@ -130,10 +140,17 @@ Student Terms, Partner Terms, Privacy Notice, Cookie Policy. All marked
 | `apps/student/` | Expo student app |
 | `apps/business/` | Expo business app |
 | `apps/web/` | Next.js site |
-| `packages/core/` | Shared domain logic; `core/qr/` is owner-reviewed |
-| `packages/api/` | API clients and generated `supabase/types.ts` |
+| `packages/core/` | Shared domain logic (`@stuco/core`), pure TypeScript with no platform imports. Modules below |
+| `packages/core/src/qr/` | QR token and backup-code build, parse and verify; SHA-256 and HMAC; base64url and UUID packing (ADR-016). **Owner-reviewed** (`/packages/core/src/qr/` in CODEOWNERS) |
+| `packages/core/src/constants/` | Error catalogue and SQL → HTTP mapping (`errors.ts`, ADR-017), settings catalogue from `0019`, API Part 1 §1.10 rate limits, API headers, version and envelopes |
+| `packages/core/src/domain/` | TypeScript mirrors of the public enums in `0001`, CHECK value sets, check-method letters, offer block reasons, `stuco` claim parser |
+| `packages/core/src/schemas/` | zod request and response schemas from API Parts 1–3 and Appendix A |
+| `packages/core/src/analytics/` | Typed PostHog catalogue from [analytics-events.md](architecture/analytics-events.md), consent gate, `analytics_id` branding and the forbidden-property guard |
+| `packages/core/src/flags/` | The feature flags seeded in `0019` and their defaults |
+| `packages/core/test/` | Vitest suites, including drift tests against the migrations, API Part 1 §2 and the analytics dictionary |
+| `packages/api/` | `@stuco/api`: Supabase client factory with auth presets and a publishable-key guard (`supabase/`), TanStack query keys and stale times (`queries/`), Edge invoker with idempotency, envelope parsing and bounded retries (`edge/`), and the generated `supabase/types.ts` |
 | `packages/ui/` | Shared UI primitives |
-| `packages/config/` | Shared TS, ESLint, and build configuration |
+| `packages/config/` | `@stuco/config`: shared tsconfig presets (base, node, nextjs, react-native), ESLint config with the repo guardrails, Prettier config, and tests for both |
 | `e2e/web/`, `e2e/mobile/` | End-to-end test suites |
 
 ## Root
@@ -143,5 +160,9 @@ Student Terms, Partner Terms, Privacy Notice, Cookie Policy. All marked
 | `CLAUDE.md` | Project summary, stack, non-negotiable rules, commit format |
 | [docs/CHANGELOG.md](CHANGELOG.md) | Stage-by-stage change history (Keep a Changelog style) |
 | `turbo.json`, `pnpm-workspace.yaml` | Workspace and task configuration |
+| `eslint.config.mjs`, `prettier.config.mjs`, `vitest.config.ts` | Root lint, format and test entry points (extend `packages/config`) |
+| `.github/workflows/ci.yml` | Every PR and push to `main`: lint, format check, typecheck, Vitest, Deno check and tests of Edge Functions, `pnpm audit` (high), gitleaks history scan |
+| `.github/workflows/db-test.yml` | PRs that touch `supabase/**`, generated types or the lockfile: local Supabase, `db reset`, pgTAP, `db lint --fail-on error`, generated-types drift |
+| `.gitleaks.toml` | Gitleaks default rules; the only allowlist is the `local-dummy-*-not-secret` Vault values in `supabase/seed/local_vault.sql` |
 | `.github/CODEOWNERS` | Paths requiring owner review |
 | `.claude/commands/apply-decision.md` | Propagate a decision across every affected file |

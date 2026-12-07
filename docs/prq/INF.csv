@@ -1,6 +1,6 @@
 ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
 INF-01,F31,Security,Sessions,Backend,Must,P1,Not Started,• Short-lived • HTTPS
-INF-02,F05,Security,QR code service,Backend,Must,P1,Not Started,• ID and offer QR codes (30 s) • Staff link code (60 s) • Signed
+INF-02,F05,Security,QR code service,Backend,Must,P1,In Progress,• ID and offer QR codes (30 s) • Staff link code (60 s) • Signed
 INF-03,F31,Security,CAPTCHA and rate limits,Backend,Must,P1,Not Started,• Public forms
 INF-04,F31,Security,Security test,All,Must,P1,Not Started,• OWASP Top 10
 INF-05,F32,Security,Separate environments and secrets,Backend,Must,P1,Not Started,• Secrets manager
@@ -31,7 +31,7 @@ INF-29,F27,Operations,Sponsored placement system,Backend,Should,P2,Not Started,�
 INF-30,F32,Operations,Map costs,Backend,Should,P1,Not Started,• Caching
 INF-31,F32,Operations,Feature switches,All,Must,P1,Not Started,• Per city and per notification type
 INF-32,F32,Operations,Forced update,App,Must,P1,Not Started,• Maintenance mode
-INF-33,F32,Operations,Release process,All,Must,P1,Not Started,• Beta testing
+INF-33,F32,Operations,Release process,All,Must,P1,In Progress,• Beta testing
 INF-34,F14,Growth,Linking sign-ups to partners,Backend,Must,P1,Not Started,"• Recorded once per student; a second code can never be added • Paid in two halves • Link cleared once both halves settle past the 14-day hold (no fraud flag) or after 12 months, whichever comes first (INF-47) • Second 5p only for first redemptions within 12 months of sign-up"
 INF-35,F14,Growth,Partner fraud checks,Backend,Must,P1,Not Started,• Earnings held when flagged • Flagged referrals only decoupled at the 12-month limit • Partners can appeal within 14 days
 INF-36,F32,Quality,Accessibility,All,Must,P1,Not Started,• WCAG 2.2 AA
@@ -40,7 +40,7 @@ INF-38,F32,Quality,Search engine,Backend,Must,P1,Not Started,• Tolerates typos
 INF-39,F22,Support,Shared support inbox,Backend,Should,P1,Not Started,• All channels in one place • Privacy complaints logged in the complaints register (ADM-73)
 INF-40,F24,Finance,VAT,Backend,Should,P1,Not Started,• Correct VAT on invoices
 INF-41,F30,Privacy,Inactive accounts,Backend,Should,P1b,Not Started,"• Warning, then deletion"
-INF-42,F32,Data,List of analytics events,All,Must,P1,Not Started,"• Every ""Track"" event • Sent only after opt-in • No PII; keyed by analytics_id"
+INF-42,F32,Data,List of analytics events,All,Must,P1,In Progress,"• Every ""Track"" event • Sent only after opt-in • No PII; keyed by analytics_id"
 INF-43,F05,Location,Location check service,Backend,Must,P1,Not Started,• Radius and accuracy check • Unconfirmed-location flag
 INF-44,"F07, F31",Security,Stamp and redemption fraud flags,Backend,Should,P1b,Not Started,• As in F07 and F31
 INF-45,"F01, F31",Accounts,Login identities and linking,Backend,Must,P1,Not Started,"• Apple, Google, email • Same email merged • Unlink in Settings"

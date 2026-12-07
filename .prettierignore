@@ -1,0 +1,14 @@
+# Prettier formats code only. Docs, SQL and generated files keep their own formatting.
+node_modules/
+coverage/
+.turbo/
+_import/
+docs/
+**/*.md
+**/*.sql
+pnpm-lock.yaml
+packages/api/supabase/types.ts
+supabase/config.jsonc
+supabase/.temp/
+supabase/tests/
+apps/web/content/

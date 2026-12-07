@@ -201,7 +201,7 @@ Idempotent per subscription. Links: ADM-47 · D29.
 | Field | Value |
 | ----- | ----- |
 | **Purpose** | Full pre-launch refund when the city launches more than 60 days after the date published at payment |
-| **Business side** | BP-105: the billing page shows the request button only when `get_billing_summary` reports eligibility. ⚠️ The request endpoint is not yet named (planned for `0020`); until then requests reach admins through support |
+| **Business side** | BP-105: the billing page shows the request button only when `get_billing_summary` reports eligibility. ⚠️ The request endpoint is not yet named (planned for `0021`); until then requests reach admins through support |
 | **Admin side** | `admin-refund-delayed-launch` (Edge Function, **planned**, ADM-75), see [Appendix A](appendix-a.md) A5 |
 | **Eligibility (server)** | `cities.launch_at > subscriptions.published_launch_at_purchase + fp.launch_delay_refund_days` (60). ⚠️ D28 calls it a "pre-launch" refund: confirm whether a request is still accepted once the delayed launch has happened |
 | **Effect** | Refunds the Year 1 payment in full through Stripe, **cancels the renewal schedule**, sets `discount_pct = 0`, moves the business to Free (content over the limit paused, never deleted), audit `billing.delayed_launch_refund` |
@@ -317,7 +317,7 @@ Links: ADM-24, 28.
 | `admin-set-plan` (Edge Function, new) | `{ business_id, plan, loyalty, plan_exception?, reason }` | Manual plan changes and exceptions. Updates Stripe where a subscription exists (ADM-41) |
 | `admin-fp-settings` → table `cities` + business fields | places per city, discount, duration | ADM-45 |
 | `branch-create` with admin rights | `{ business_id, branch }` | Add a branch to an owner's account (ADM-69). Owner notified |
-| `admin-branch-move` (Edge Function) | `{ branch_id, target_business_id, mode: "move" | "merge_into", target_branch_id? , reason }` | Moves branch with offers (where only valid there), punch cards (stamps kept), history, devices, managers. Billing credit via `billing-sync`. **Reversible for 30 days** with `{ undo_move_id }`. Errors: `move_conflict` (slug clash), `forbidden` |
+| `admin-branch-move` (Edge Function) | `{ branch_id, target_business_id, mode: "move" \| "merge_into", target_branch_id? , reason }` | Moves branch with offers (where only valid there), punch cards (stamps kept), history, devices, managers. Billing credit via `billing-sync`. **Reversible for 30 days** with `{ undo_move_id }`. Errors: `move_conflict` (slug clash), `forbidden` |
 | `GET` accounts with `owner_confirmed = false` | List with days since sign-up | ADM-72 |
 
 Links: ADM-25–27, 41, 45, 69, 70, 72 · F37.
@@ -351,7 +351,7 @@ Links: ADM-61, 62, 63, 67.
 
 | Function | Purpose |
 | ----- | ----- |
-| `admin-partner-decide` (Edge Function, new) `{ partner_id, decision: approve | reject | suspend | reactivate, code?, rate_override_minor?, note? }` | Approve sets `status = active`, confirms the code (`partner_code_taken` if used), emails the partner |
+| `admin-partner-decide` (Edge Function, new) `{ partner_id, decision: approve \| reject \| suspend \| reactivate, code?, rate_override_minor?, note? }` | Approve sets `status = active`, confirms the code (`partner_code_taken` if used), emails the partner |
 | `PATCH /rest/v1/partners`, `partner_campaigns` | Rates and time-boxed campaigns |
 | `partner-payout-export` (Edge Function) `{ period: "YYYY-MM" }` | CSV of due payouts (partner, amount, decrypted bank or PayPal details, reference) to Storage `exports/payouts/`, 24 h signed URL. **finance or super_admin only.** Download is audited |
 | RPC `admin_mark_payout_paid(p_payout, p_reference)` (new) | Payout → `paid`, its earnings → `paid`. Queues `partner.statement` |
@@ -508,7 +508,7 @@ Resend bounce and complaint events (signature checked) → `private.email_suppre
 
 ## 14. Migration `0017_api_support.sql`: gaps found while writing this spec
 
-> **Repo note:** `0017` is already taken by `0017_service_rpcs.sql`, so this migration will be written as **`supabase/migrations/0020_api_support.sql`**. Not yet written. This section is the source of truth for its contents.
+> **Repo note:** `0017` is already taken by `0017_service_rpcs.sql` and `0020` by `0020_edge_harness.sql` (Stage E), so this migration will be written as **`supabase/migrations/0021_api_support.sql`**. Not yet written. This section is the source of truth for its contents.
 
 Everything below is referenced in Parts 1–3. **Re-run the grants block afterwards** (service-only for `svc_*`, authenticated for user RPCs, admin RPCs check `is_admin()` inside).
 
@@ -867,7 +867,7 @@ components:
 | ----- | ----- |
 | ☐ | Put all zod schemas from this spec into `packages/core/schemas/` and import them in Edge Functions (Deno import map) |
 | ☐ | Build `_shared/` once: auth context, zod wrapper, error mapper (§1.5, §2), idempotency (§1.6), rate limiter, logger without PII, Sentry |
-| ☐ | Add migration `0020_api_support.sql` (§14; called 0017 in this spec) and re-run the function grants |
+| ☐ | Add migration `0021_api_support.sql` (§14; called 0017 in this spec) and re-run the function grants |
 | ☐ | Create Stripe products and prices with the lookup keys in §10.0 **in test mode**, and test the full Founding Partner → year-2 renewal with **test clocks** (including a launch date move, the > 60-day refund, Guarantee extension, mid-term additions and removals, and failed payment) |
 | ☐ | Write contract tests: each Edge Function returns the documented errors for its main refusal paths |
 | ☐ | Generate typed clients in `packages/api/edge/` from the schemas |
