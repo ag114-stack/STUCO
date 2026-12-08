@@ -56,6 +56,11 @@ jobs:
       #   plpgsql_check in `supabase db lint` reports the missing function as an error.
       # Type generation and `db lint` connect straight to Postgres, so postgres-meta, PostgREST
       # and Kong are not needed. No migration or test touches Storage.
+      - name: Reserve Supabase ports on runner
+        run: |
+          sudo systemctl stop postgresql || true
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports="54320-54329"
+
       - name: Start local Supabase (database services only)
         run: >-
           pnpm exec supabase start
