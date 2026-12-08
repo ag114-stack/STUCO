@@ -9,8 +9,8 @@
 | Business | The brand. It owns the plan, billing and brand profile |
 | Branch | One physical location. A business with one location never sees the word "branch" |
 | Brand page / Branch page | The page for a business with several locations / the page for one location |
-| Owner / Manager / Staff | Full rights / rights for assigned branches only / scanning only |
-| Acting owner | A manager who signed the business up before the real owner. The account shows "Owner not confirmed". Reminded to invite the owner at 60 days; if ownership stays unconfirmed, an admin may restrict features or suspend the account after review (D62) |
+| Owner / Manager / Staff | Full rights / content, branch profile, issues, stats and staff devices for assigned branches only / scanning only: scan, stamp, today's activity, training mode and help, never pause, edit or billing (D63). Billing, team, the Loyalty switch and closing the account are owner only |
+| Acting owner | A manager who signed the business up before the real owner. The account shows "Owner not confirmed". Reminded to invite the owner at 60 days; if ownership stays unconfirmed, an admin may restrict features or suspend the account after review (D62). P1b: at launch the founder uses claim invites instead |
 | Member | Account without student verification (including people who said "not a student") |
 | Verified Student | Verified by university email (or, from P2, a student ID photo) |
 | Alumni | Former Verified Student whose verification has expired |
@@ -19,7 +19,8 @@
 | Limited quantity | Only the **first N people to redeem** in store get the offer. There's no claiming in advance |
 | First visit | A setting allowing each person to use the offer once per business |
 | Scheduled offer | An offer with a future start time, shown with a countdown |
-| Check method | How staff confirm a redemption: **A** swipe and look at the screen · **B** scan with the STUCO Business app · **C** type the business's own till code |
+| Check method | How staff confirm a redemption: **A** swipe and look at the screen · **B** scan with the STUCO Business app · **C** type the business's own till code. The redemption method setting (D11) is `swipe` (A), `staff_scan` (B), `both` (A+B, the default) or `code` (C); how these map to the stored `check_method` values is in ADR-019 |
+| Member code | The code staff can type when a QR can't be scanned, `K7P4Q-42X`: 5 Crockford base32 characters plus a 3-character suffix that rotates every 60 s (D10). Called the backup code in ADR-016 and the API |
 | ID QR | The student's personal QR code. Changes every 30 s. Used for punch cards, proving student status, and as a backup |
 | Offer QR | A personal QR code for one offer. Changes every 30 s. Used with method B |
 | Punch card / Stamp | Digital stamp card / one stamp, added by staff only |

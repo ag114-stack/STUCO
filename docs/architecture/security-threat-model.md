@@ -12,7 +12,9 @@ This builds on the Technical Architecture §8 and §12, the database design (RLS
 
 ## 0. Decisions and gaps
 
-### Decisions (to confirm)
+### Decisions
+
+S1–S7 are **confirmed** (D72, founder decisions 2026-12-08 §2.10; OQ-DEC-08 closed).
 
 | # | Decision | Why |
 | ----- | ----- | ----- |
@@ -28,14 +30,14 @@ This builds on the Technical Architecture §8 and §12, the database design (RLS
 
 | # | Gap | Fix | Owner |
 | ----- | ----- | ----- | ----- |
-| SG1 | Fraud flags are written to `audit_log`, but there's **no admin screen to review and close them** | Add a "Fraud review" view in admin (filter `audit_log` where `action like 'fraud.%'`, with "dismiss" / "action taken" notes in `internal_notes`). P1, small | Developer |
-| SG2 | **No account recovery procedure for business owners** who lose access to their email (risk of social engineering) | Ownership checks (ADM-27) used for recovery too. Documented in §5.6 | Founder |
-| SG3 | **Unused anonymous staff-device users** pile up in Auth (abandoned "Join as staff" attempts) | Weekly clean-up in `cron-dispatch`: delete anonymous users with no `staff_devices` row older than 24 h | Developer |
+| SG1 | Fraud flags are written to `audit_log`, but there's **no admin screen to review and close them** | **Decided (OQ-GAP-09 closed):** a **read-only** fraud-flags view over `audit_log` for admins (`0022`) and a read-only list in admin (Stage G). Review only, never automatic bans (S3). Notes on what was done go in `internal_notes` | Developer |
+| SG2 | **No account recovery procedure for business owners** who lose access to their email (risk of social engineering) | **Decided:** locked-out owner recovery (D66, ADM-76; OQ-GAP-10 closed). Runbook and admin action in §5.6 | Founder |
+| SG3 | **Unused anonymous staff-device users** pile up in Auth (abandoned "Join as staff" attempts) | **Decided (OQ-GAP-11 closed):** weekly clean-up in `cron-dispatch` (Stage G): delete anonymous users with no `staff_devices` row older than 24 h | Developer |
 | SG4 | **Supabase log retention** on the Pro plan may be short | ⚠️ Check. If short, ship Edge Function logs to the backup bucket nightly, or accept and rely on `audit_log` | Developer |
 | SG5 | **No security.txt or security mailbox** yet | Create before launch (§7.1) | Founder |
 | SG6 | The **ICO data protection fee / registration** hasn't been checked | ⚠️ Check whether STUCO must pay it before processing personal data at launch | Founder |
 | SG7 | **No written record of processing (ROPA) or DPIA** yet. The breach runbook needs them to judge risk quickly | Legal pack (data protection documents) | Founder |
-| SG8 | `fraud.*` thresholds are in `settings` but **some rules in §12 aren't built yet** (e.g. reveal spikes, swipe unconfirmed rate per branch) | Add to `job_fraud_flags` before launch, or mark as manual weekly checks | Developer |
+| SG8 | `fraud.*` thresholds are in `settings` but **some rules in §12 aren't built yet** (e.g. reveal spikes, swipe unconfirmed rate per branch) | Add to `job_fraud_flags` before launch, or mark as manual weekly checks (OQ-GAP-12 closed 2026-12-08). A mocked location is a fraud signal only, never a block (D75) | Developer |
 
 ---
 
@@ -261,7 +263,7 @@ Where each control lives, so anyone can check it's really there.
 | ----- | ----- |
 | Founder's main phone lost | Break-glass super admin account (S5) on a second device. Vendor accounts recovered with recovery codes |
 | Recovery codes | Printed, sealed, kept somewhere safe offline. Also in the password manager's emergency kit |
-| Founder unreachable for a long time | ⚠️ Decide who can be trusted with an emergency access envelope (e.g. a family member or an advisor) and what they may do. Put this in writing |
+| Founder unreachable for a long time | **Decided (D71, OQ-DEC-11 closed).** The founder holds the main kit. A **deputy** (chosen by the founder) holds a **sealed, containment-only envelope**: they may switch on maintenance mode, rotate keys and revoke sessions, and nothing else: no data export and no customer contact. Every use is logged, and keys are rotated afterwards |
 
 ---
 
@@ -276,7 +278,7 @@ Where each control lives, so anyone can check it's really there.
 | Session length | Re-authenticate every 12 h (middleware) |
 | Separate host | `admin.stuco.app`, separate cookies |
 | No self sign-up | Only a super admin can create admins (`admin_set_admin`), and it's audited |
-| Business owners | MFA optional in P1, **strongly encouraged** in help articles. ⚠️ Consider requiring it for owners of multi-branch businesses in P1b |
+| Business owners | MFA not offered at launch; **optional TOTP MFA for business owners comes in P1b** (D72, OQ-DEC-12 closed). Strongly encouraged in help articles once available. Admins always need MFA |
 
 ### 5.2 Enrolling an admin
 
@@ -315,12 +317,12 @@ These are the most likely target for social engineering.
 
 | Request | Verification required before acting |
 | ----- | ----- |
-| "I've lost access to my email" | Call the phone number on the business's Google listing (not a number given in the request). Plus one of: email from the website domain, or a document showing the business name |
+| "I've lost access to my email" / owner locked out (ADM-76, D66) | Verify **any two** of: (1) **photo ID** of the owner; (2) a **callback to the phone number on the Google listing or the STUCO profile** (never a number given in the request); (3) the **Companies House record** or **proof of trading** (bank statement or utility bill in the business name). Then the admin action resets the owner's login methods and revokes all their sessions. Logged in `audit_log` |
 | "Make me owner instead of X" | Current owner confirms, **or** the ownership check above plus a 48-hour notice email to the current owner |
 | "Remove this manager" from someone who isn't the owner | Refuse. Only the owner can, in the app |
 | Any request with urgency or pressure ("we're losing money right now") | Slow down. Pressure is a warning sign |
 
-Every recovery action is logged with an `internal_notes` entry describing the evidence.
+Every recovery action is logged in `audit_log` (ADM-76) with an `internal_notes` entry describing the evidence (never copies of the documents themselves). The runbook steps are in [incident-response-and-fraud.md](../runbooks/incident-response-and-fraud.md#98-locked-out-owner-recovery-adm-76).
 
 ---
 

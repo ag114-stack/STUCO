@@ -38,8 +38,8 @@
 
 /business
 /business/signup                    Wizard steps 1–6 (BP-05)
-/business/claim/[token]             Claim invite (BP-13)
-/business/join/[token]              Join-brand / owner handover acceptance (BP-97/98)
+/business/claim/[token]             Claim invite (BP-13): stuco.app/business/claim/{token}; business.stuco.app short links redirect here (D64)
+/business/join/[token]              Join-brand / owner handover acceptance (BP-97/98, P1b)
 /business/login, /business/forgot
 /business                           Dashboard + go-live checklist
 /business/offers                    List, filters, statuses
@@ -62,7 +62,7 @@ admin.stuco.app (rewritten to /admin)
 /admin/queue                        Moderation queue
 /admin/content/[type]/[id]          Edit any field, versions, restore
 /admin/cases[/id]
-/admin/appeals[/id]                 Business and partner appeals, reviewed by a different admin where possible (ADM-74)
+/admin/appeals[/id]                 Business and partner appeals (ADM-74 screen, P1b; email workflow with the D47 checklist at launch)
 /admin/privacy-complaints[/id]      s. 164A register, 30-day acknowledgement SLA, day-21 alert (ADM-73)
 /admin/businesses[/id]              Accounts, plans, branches, move/merge, ownership, delayed-launch refund (ADM-75)
 /admin/students[/id]
@@ -108,7 +108,8 @@ admin.stuco.app (rewritten to /admin)
 ```
 
 * **Fine-grained checks** (owner or manager, which branches) happen in server components using `get_my_business_context()`, which reads the tables. RLS enforces the same rules at query time.
-* **Admin sessions:** re-authentication every 12 h, enforced in middleware from the token's `iat` if Supabase can't set it per user type (open question 9).
+* **Sessions (D75):** `@supabase/ssr` manages the Next.js session cookies (OQ-DEC-24 closed). The cookie is **not** `httpOnly`, because the browser client has to read it; this is offset by a **strict CSP** and by running admin on its own host (`admin.stuco.app`).
+* **Admin sessions:** re-authentication every **12 h**, enforced in middleware from the token's `iat` (D75, OQ-ARCH-09 closed).
 * **Admin pages** use `dynamic = 'force-dynamic'`, are never cached and are never indexed.
 * **CAPTCHA:** Cloudflare Turnstile on student web sign-up, business sign-up, the partner application and the privacy complaint form (⚠️ verify Supabase Auth integration).
 
@@ -134,7 +135,7 @@ admin.stuco.app (rewritten to /admin)
 * **Tailwind CSS** with the shared preset, plus **shadcn/ui (Radix)** for accessible tables, dialogs and forms in the portal and admin.
 * **Admin tables:** TanStack Table with filtering and cursor pagination done in the database.
 * **Image upload:** the browser asks the **`media-sign` Edge Function** for a signature. It checks the caller can edit the target business, branch or offer, then signs a Cloudinary upload with a fixed folder, preset and aspect ratio (1:1 logo, 16:9 banner and offer image). The browser uploads straight to Cloudinary. The mobile apps use exactly the same function, so there's one code path and no service-role key in the web app.
-* **Maps in the portal:** Google Maps JS on branch screens, and Places Autocomplete during sign-up through `places-proxy` (server key never reaches the browser).
+* **Maps in the portal (D75):** Google Maps loads only through a **click-to-load wrapper** (nothing is fetched from Google until the user asks for the map). Places search and details go **only through `places-proxy`** (server key never reaches the browser); STUCO stores the place id, not cached Places content.
 
 ### 5.6 Cookie consent (D57)
 
@@ -145,7 +146,7 @@ Strict opt-in ("Option B"). The banner and the consent state live in `apps/web`;
 | Before consent | Only **Strictly Necessary** cookies (Supabase session, CSRF, the consent choice itself). PostHog is **not initialised** |
 | Categories | Strictly Necessary (always on) · Preferences (default Off) · Analytics (default Off). **No marketing cookies** exist |
 | Banner | Equal-weight **Accept all / Reject all / Customise** buttons, same size and prominence. No pre-ticked boxes |
-| Analytics | PostHog EU starts only after Analytics consent, identified by `analytics_id` when signed in (D59). Withdrawing consent stops capture immediately |
+| Analytics | PostHog EU starts only after Analytics consent, identified by `analytics_id` when signed in (D59). Withdrawing consent stops capture immediately. The banner also covers the **business portal and partner pages**: it is where business users and partners give web analytics consent (INF-17, D59) |
 | Re-prompt | Every 12 months (`cookies.reprompt_months`) |
 | Withdrawal | Footer link **"Cookie settings"** on every page reopens the Customise panel |
 | Referrals | **No persistent referral cookie.** `/r/[code]` passes `?ref={code}` in the URL (or session storage for the current tab) straight into `/signup`, which shows an attribution notice and a manual code field |

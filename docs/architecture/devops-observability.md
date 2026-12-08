@@ -13,16 +13,42 @@
 | **Staging** | Separate project `stuco-staging` (London) | `staging.stuco.app` | EAS channel `staging`, internal distribution, TestFlight | Test mode | Beta testing, QA, App Review demo |
 | **Production** | `stuco-prod` (London), Pro plan | `stuco.app`, `admin.stuco.app` | Store builds, channel `production` | Live mode | Real users |
 
+**Beta and launch (D70, founder decisions 2026-12-08 §2.9):** the beta runs on the **separate staging project** with Stripe in test mode. **Production goes live before launch** with Bath in `pre_launch`, for business onboarding, claim invites and live Founding Partner payments. No student sign-up in production until Bath is Live (OQ-DEC-10 closed).
+
 **Data:** production data **never** goes into staging. Staging uses seed data plus fake businesses ("STUCO Test Café", with a large geofence radius for App Review).
 
 ### 11.2 GitHub Actions pipelines
 
+Rewritten on 2026-12-08 to match the workflows in `.github/workflows/` (OQ-SCOPE-07 closed; founder decisions 2026-12-08 §6 "CI / tooling").
+
+**In CI today**
+
+| Workflow | Trigger | Jobs and steps |
+| ----- | ----- | ----- |
+| `ci.yml` | Every PR and every push to `main` | **`checks`** (Node 22, pnpm from `packageManager`, cached install with `--frozen-lockfile`): `pnpm lint` (turbo `lint` for the packages, plus ESLint over `supabase/functions` with the guardrails) → `pnpm format:check` (Prettier) → `pnpm typecheck` → `pnpm test` (Vitest, including the doc drift tests that compare `errors.ts`, `rate-limits.ts`, the analytics catalogue and the query keys with the API spec, `analytics-events.md` and `mobile.md`) → Deno set-up → `pnpm check:functions` (`deno check` of the Edge Functions) → `pnpm test:functions` (Deno tests of the Edge Functions) → `pnpm audit --audit-level=high`. **`secrets`**: gitleaks (official CLI image, full history, `.gitleaks.toml`, `--redact`) |
+| `db-test.yml` | PRs that change `supabase/**`, `packages/api/supabase/**`, the root `package.json`, `pnpm-lock.yaml` or the workflow itself; or run by hand | Supabase CLI from the lockfile → start local Supabase with database services only (Postgres, Auth, Realtime) → `supabase db reset` (migrations + seed) → **pgTAP** (`supabase test db`) → `supabase db lint --schema public,private,tests --fail-on error` → `pnpm --filter @stuco/api gen:types` (keeps `--local`) → fail if `packages/api/supabase/types.ts` differs from the commit |
+
+`supabase db lint` and the generated-types drift check therefore run in `db-test.yml`, not in `ci.yml`.
+
+**Decided, not yet in CI (Stage G / tooling)**
+
+| Item | Where it lands |
+| ----- | ----- |
+| Add `packages/api/package.json` to the `db-test.yml` paths filter, so a change to the `gen:types` script cannot escape the drift check | `db-test.yml` |
+| Run `pnpm turbo build` in CI for `apps/web` once it exists; native builds stay on EAS (`mobile-build.yml`) | `ci.yml` (OQ-SCOPE-08 closed) |
+| Each app gets a turbo `lint` task that uses the root `eslint.config.mjs`; CI fails if an app drops the guardrails | `package.json`, `turbo.json`, `packages/config` (OQ-SCOPE-09 closed) |
+| Server-only secrets are allowed only under `apps/web/src/server/**`, through a narrow ESLint path override (guardrail 3 stays strict everywhere else) | `packages/config/eslint.config.mjs` (OQ-SCOPE-10 closed) |
+| A PostHog lint rule (no direct `posthog.capture`, only catalogue event names) when the apps add PostHog | `packages/config` (OQ-SCOPE-14 closed) |
+| A Markdown table cell-count check for `docs/**/*.md` | `ci.yml` or `packages/config/test` (OQ-SCOPE-15 closed) |
+| Keep `gen:types --local` | `packages/api/package.json` (OQ-VER-36: verify on staging) |
+| The deploy workflow sets `STUCO_VERSION` and `STUCO_COMMIT` for the Edge Functions | `deploy-db.yml` (OQ-SCOPE-12 closed) |
+
+**Planned workflows (not written yet)**
+
 | Workflow | Trigger | Steps |
 | ----- | ----- | ----- |
-| `ci.yml` | Every PR | pnpm install (cached) → lint → typecheck → unit tests (Vitest) → `supabase db lint` → check generated types are up to date → `gitleaks` → `pnpm audit` (fail on high) |
-| `db-test.yml` | PR touching `supabase/` | Start local Supabase → apply migrations → seed → **pgTAP tests (RLS + RPC)** |
 | `e2e-web.yml` | PR to `main` (and nightly) | Playwright against the Vercel preview + staging DB |
-| `deploy-db.yml` | Merge to `main` → staging. Manual approval → production | `supabase db push` and `supabase functions deploy`. Production needs a GitHub Environment approval from the founder |
+| `deploy-db.yml` | Merge to `main` → staging. Manual approval → production | `supabase db push` and `supabase functions deploy`, setting `STUCO_VERSION` and `STUCO_COMMIT`. Production needs a GitHub Environment approval from the founder |
 | `mobile-build.yml` | Tag `student-v*` / `business-v*`, or manual | `eas build --profile production` → `eas submit` (to TestFlight and the Play internal track) |
 | `ota.yml` | Manual only | `eas update --channel production` with a release note. Blocked if the fingerprint changed (needs a store build) |
 | `e2e-mobile.yml` | Nightly | Maestro flows on an EAS build in the cloud, or a local emulator runner |

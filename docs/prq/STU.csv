@@ -3,7 +3,7 @@ STU-01,F01,Sign-up,Short sign-up flow,App+Web,Must,P1,In Progress,• Under 60 s
 STU-02,F01,Sign-up,Email login with a one-time code,App+Web,Must,P1,Not Started,• Any email address • New accounts start as Member
 STU-03,"F01, F31",Sign-up,Code security,App+Web,Must,P1,Not Started,• Expires after 10 min • 5 wrong attempts lock for 15 min • Resend every 60 s
 STU-04,F01,Sign-up,Name and date of birth,App+Web,Must,P1,Not Started,• Minimum age 16 • Filled in from Apple or Google where possible
-STU-05,"F01, F14",Sign-up,Referral code,App+Web,Must,P1,Not Started,"• Filled in from the partner link (?ref= via URL/session, no referral cookie) • Attribution notice shown at sign-up • Manual code entry fallback in the app • Recorded once (referral_recorded_at); a second code can never be added • Partner link later cleared by the decoupling job"
+STU-05,"F01, F14",Sign-up,Referral code,App+Web,Must,P1,Not Started,• URL/session on web sign-up (no persistent referral cookie) or typed manually • Invalid code never blocks sign-up (partner_applied: false) • Can be added once within 7 days if none recorded; never changed • Attribution notice shown • Decoupled per D38a
 STU-06,F01,Sign-up,Location permission screen,App,Must,P1,Not Started,"• Explains why first • ""Choose my city"" option"
 STU-07,"F01, F30",Sign-up,"Terms, marketing and analytics opt-in",App+Web,Must,P1,Not Started,• Version accepted is saved • Marketing box unticked by default • App analytics box unticked by default; PostHog only starts after opt-in (STU-83) • Consents logged in consent_records
 STU-08,F21,Sign-up,Choose interests,App,Should,P1b,Not Started,• Up to 5 • Can skip
@@ -47,7 +47,7 @@ STU-45,F06,Offers,First-visit offers,App,Must,P1,Not Started,"• Once per perso
 STU-46,F06,Offers,Limited quantity (first N to redeem),App,Must,P1,Not Started,"• Live ""X left"" per branch from real server counts • ""Live count — not reserved; first N to redeem in store"" next to the count, never behind a tap • ""Running low"" at ≤20% • No claiming"
 STU-47,F05,Wallet,Digital ID (ID QR),App,Must,P1,In Progress,• Changes every 30 s • Backup code • Works offline
 STU-48,F05,Wallet,ID works offline,App,Should,P1,Not Started,• QR still works without internet
-STU-49,F05,Wallet,In-store redemption,App,Must,P1,In Progress,• Uses the business's method (A/B/C) • Checked on the server
+STU-49,F05,Wallet,In-store redemption,App,Must,P1,In Progress,"• Uses the offer's method (swipe, staff_scan, both, code) • ID QR, Offer QR and member code accepted for staff scan • Checked on the server"
 STU-50,"F05, F28",Wallet,Till codes and barcodes,App+Web,Must,P1 / P2,Not Started,• Till code in P1 (can be limited to the branch) • Unique codes and barcodes in P2
 STU-51,F05,Wallet,Confirmation screen,App,Must,P1,In Progress,• Live clock • 4-digit code • Amber label if location not confirmed
 STU-52,F07,Wallet,Punch card wallet,App,Must,P1,Not Started,"• Stamps added by staff only • Updates straight away • Loyalty off: incomplete cards frozen for 12 months; ""Reward ready"" cards stay visible and redeemable for 30 days • Business closes its account: stamps and unclaimed rewards expire immediately"
@@ -67,8 +67,8 @@ STU-65,F03,Navigation,Bottom menu,App,Must,P1,Not Started,"• Discover, Browse,
 STU-66,F21,Navigation,Settings,App+Web,Must,P1,Not Started,"• Sections as in F21 • Privacy section with App analytics toggle, default Off; turning it off stops capture immediately • Legal links include the privacy complaint form (and Cookie settings on web)"
 STU-67,F22,Navigation,About page,Web,Could,P1,Not Started,• Public
 STU-68,F09,Navigation,Link to business sign-up,Web+App,Should,P1,Not Started,• Tracked link (UTM)
-STU-69,F21,Growth,App store rating prompt,App,Could,P1b,Not Started,• After 3rd redemption • At most every 90 days
-STU-70,F01,Onboarding,First-run tips,App,Could,P1b,Not Started,• 3 tips • Can skip
+STU-69,F21,Growth,App store rating prompt,App,Could,P1,Not Started,• After 3rd redemption • At most every 90 days
+STU-70,F01,Onboarding,First-run tips,App,Could,P1,Not Started,• 3 tips • Can skip
 STU-71,F35,Deals,Branch page,App+Web,Must,P1,Not Started,• Own web address and QR code
 STU-72,F05,Wallet,"""You're here"" card",App,Must,P1,Not Started,• Appears inside the branch area • Swipe from the card
 STU-73,F20,Deals,Follow one branch or all,App,Should,P1,Not Started,• Branch is the default

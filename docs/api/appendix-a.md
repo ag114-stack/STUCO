@@ -2,6 +2,7 @@
 
 > Source: STUCO API & Edge Functions Specification v1.0, Appendix A.
 > **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** A1 (jobs refused in Bath Lite, PostHog ledger, heartbeats), A5 (`business-close` re-authentication), and the build status of A5, A9 and A10. Deviations still open are in [open-questions.md](../decisions/open-questions.md) §6, "Stage F".
+> **Founder decisions (2026-12-08, [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)):** A1 (P1b jobs, staff-user clean-up), A2 (`health` confirmed), A3 (`team-remove` IN), A4, A5 (refund window; `admin-refund-delayed-launch` P1b; `already_closed` removed from `business-close`; `reauth_required`), A6, A8 (Svix signature), A9 (appeals procedure, 3 per day), A10 (limits confirmed, never silently blocked) and the checklist are amended. [`docs/decisions/2026-12-08-founder-decisions.md`](../decisions/2026-12-08-founder-decisions.md) wins where they disagree.
 
 The API spec is already complete across **Parts 1–3**, so there's no numbered Part 4. Part 3 did list some Edge Functions in the index without full schemas. This appendix fills those gaps so the developer isn't left guessing. It follows the same conventions as Parts 1–3: zod request and response, errors from the §2 catalogue, side effects, idempotency and rate limits.
 
@@ -11,8 +12,8 @@ The API spec is already complete across **Parts 1–3**, so there's no numbered 
 | A2 | `health` and `revalidate-web` (internal) |
 | A3 | Business: `branch-set-status`, `team-remove` |
 | A4 | Student: `student-device-revoke`, `account-delete-cancel` |
-| A5 | Billing: `billing-choose-free`, `billing-resume`, `admin-refund-delayed-launch` (Stage G), `business-close` (built in Stage F) |
-| A6 | Admin: `admin-set-plan`, `admin-user-signout`, `admin-business-create`, `admin-business-import`, `admin-branch-move`, `admin-edit`, `admin-restore` |
+| A5 | Billing: `billing-choose-free` (P1b), `billing-resume` (P1b), `admin-refund-delayed-launch` (P1b), `business-close` (built in Stage F) |
+| A6 | Admin: `admin-set-plan`, `admin-user-signout`, `admin-business-create`, `admin-business-import`, `admin-branch-move` (P1b), `admin-edit`, `admin-restore` (IN, ADM-07) |
 | A7 | Partner: `partner-statement` |
 | A8 | Inbound: `resend-webhook` |
 | A9 | Appeals: `appeal-submit`, `appeal-decide` (built in Stage F) |
@@ -47,12 +48,15 @@ export const CronDispatchRes = z.object({ job: z.string(), processed: z.number()
 | ----- | ----- | ----- |
 | `billing_phase_sync` | Rebuilds the renewal items (and checks the start date) of each subscription or FP schedule renewing within 8 days, only if it differs. **Refused in Bath Lite** (403 `feature_disabled`): renewal is P1b and no renewal can start before September 2028 | §10.3 |
 | `billing_reconcile` | Compares Stripe with `businesses.plan`, Loyalty and location count. Differences go to the admin queue, **never auto-fixed** | §10.3 |
-| `guarantee_extend` | Pushes the renewal schedule's start back 6 months for each **eligible** Founding Partner in the city (active, paid-up, in Good Standing on the Guarantee Date), once per subscription. Never a cash refund | §10.7, B3, D29 |
+| `guarantee_extend` | Pushes the renewal schedule's start back 6 months for each **eligible** Founding Partner in the city (active, paid-up, in Good Standing on the Guarantee Date), once per subscription. Never a cash refund. **Built in Stage F, but the automation (ADM-47) is P1b in scope v2**: at launch the Guarantee is calculated by hand at the Guarantee Date. Whether `guarantee_check` stays scheduled or is gated in `0022` is OQ-SCOPE-23 | §10.7, B3, D29 |
 | `retention_storage` | Deletes rejected ID photos after 30 days and report photos with closed cases. Clears `photo_path` and `id_image_path` afterwards. **Stage F:** `svc_queue_retention_storage` moves expired report photos into `private.storage_deletions`, then every pending object (retention and failed account-deletion removals) is removed and confirmed (`svc_confirm_storage_deletion`). Rejected ID photos are not queued yet (P2; OQ-GAP-61) | D50 |
 | `account_delete_finalise` | Calls `svc_prepare_account_deletion` (refuses with `last_owner` if the user is still the last owner of a live business), deletes storage paths, deletes the person in PostHog by `analytics_id`, then deletes the auth user. Sentry is not called: Edge and app events never carry a user id or other personal data (CLAUDE.md rule 3), so there is nothing to delete there. **Stage F (ADR-018 decision E):** PostHog is deleted here, after the 7-day grace, never at request. `svc_prepare_account_deletion` records each `analytics_id` in `private.analytics_deletions` (pseudonymous id only) and the row is confirmed after the PostHog call; unconfirmed rows are retried daily. A Storage object that fails to delete stays in `private.storage_deletions` for `retention_storage` and does not stop the account being deleted | D05 |
 | `business_user_delete` | Same as above for owners and managers whose business closed 30+ days ago | Migration 0016, C20 |
 | `partner_statements` | Sends monthly summary emails and CSVs. **Refused in Bath Lite** (403 `feature_disabled`): P1b, with no SQL wrapper or schedule | §12.4 |
-| `acting_owner_reminders` | Owner-invite reminder after 60 days for acting-owner accounts, plus an admin list update. If ownership stays unconfirmed, admin may restrict features or suspend after review (manual, never automatic). **Refused in Bath Lite** (403 `feature_disabled`): the acting-owner path is LATER (D62, OQ-GAP-14) | ADM-72, D62 |
+| `acting_owner_reminders` | Owner-invite reminder after 60 days for acting-owner accounts, plus an admin list update. If ownership stays unconfirmed, admin may restrict features or suspend after review (manual, never automatic). **Refused in Bath Lite** (403 `feature_disabled`): the acting-owner path is **P1b** (scope v2; D62, OQ-GAP-14) | ADM-72, D62 |
+| Staff-device user clean-up (Stage G; job name set when built) | Weekly: deletes unused anonymous staff-device auth users (never linked, or linked and revoked) | OQ-GAP-11, ADR-007 |
+
+**SQL jobs in P1b rows (no `cron-dispatch` job):** `partner_budget_expiry` (INF-48, `0015`, daily 04:30 UTC) is P1b in scope v2 but already scheduled; it cannot act until about 12.5 months after launch. Whether it stays scheduled is OQ-SCOPE-23. `case_deadlines` (BP-45) **runs at launch**.
 
 **Errors:** `unauthenticated` (bad secret), `validation_failed`, `feature_disabled` (a job refused in Bath Lite). Partial failures are returned in `failed` and written to `job_heartbeats` (`svc_job_heartbeat` writes `dispatch:<job>` with status `ok`, `partial` or `error` and counts only), so one bad user never stops the job. `cron-dispatch` skips maintenance mode.
 
@@ -71,6 +75,7 @@ export const CronDispatchRes = z.object({ job: z.string(), processed: z.number()
 | **Response** | `{ server_time, version, commit, checks?: { db, vault, stripe, resend, places } }` |
 | **Caching** | Dependency checks cached 60 s |
 | **Errors** | 503 `maintenance` when `app_config.maintenance_mode` is on |
+| **Built (Stage E; confirmed 2026-12-08, OQ-DEC-20 closed; INF-49)** | `?time=1` (the public clock-offset fallback the QR screens rely on) always answers 200, even in maintenance. The full check (needs `x-cron-secret`) returns 503 `maintenance`, or 503 `dependency_unavailable` with `details.checks` (Vault presence as name → boolean) when `svc_health` fails or a Vault secret is missing, so uptime alerts fire. The uptime monitor polls it (devops §12.3) |
 
 ### `revalidate-web`
 
@@ -124,8 +129,8 @@ export const BranchSetStatusRes = z.object({
 
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Remove a manager or owner from the business (BP-24, F18) |
-| **Caller / auth** | Owner only |
+| **Purpose** | Remove a manager or owner from the business (BP-24, F18). **IN at launch** with the `manager` invite kind (scope v2, 2026-12-08; built in Stage G) |
+| **Caller / auth** | Owner only (team management is owner only, D63) |
 
 ```ts
 export const TeamRemoveReq = z.object({
@@ -160,7 +165,7 @@ export const StudentDeviceRevokeRes = z.object({ device_id: Uuid, revoked_at: z.
 
 |  |  |
 | ----- | ----- |
-| **Errors** | `not_found` (also for another user's device), `conflict` (already revoked, returned as success with the original timestamp) |
+| **Errors** | `not_found` (also for another user's device), `conflict` (already revoked, returned as success with the original timestamp). Built in Stage G with a student device revoke RPC (`0022`, OQ-GAP-37) |
 | **Side effects** | Sets `student_devices.revoked_at`, deletes `private.device_secrets` row, broadcasts `device:{id}` `revoked` so the phone wipes its secret and signs out. The **current** device can revoke itself, which signs it out too |
 | **Idempotency** | Required |
 | **Rate limit** | 20 per hour per user |
@@ -185,6 +190,7 @@ export const AccountDeleteCancelRes = z.object({ status: z.enum(["active", "susp
 | **Side effects** | `svc_cancel_account_deletion`. Restores the status held before the request (`active`, or `suspended` for a suspended student) and clears `deletion_requested_at`. Sends `account.deletion` email with stage `cancelled`. Audit entry |
 | **Idempotency** | Required |
 | **Rate limit** | 5 per hour per user |
+| **App copy (STU-22)** | The app must explain both behaviours (OQ-GAP-79, confirmed as built): signing in again inside the 7-day window cancels the deletion (auth hook), and a 401 straight after a successful `account-delete` means the deletion was accepted, because every session is signed out |
 
 ---
 
@@ -194,7 +200,7 @@ export const AccountDeleteCancelRes = z.object({ status: z.enum(["active", "susp
 
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Founding Partner or Pro chooses Free at the end of the paid period (D30). The 30% discount ends permanently when Free starts |
+| **Purpose** | Founding Partner or Pro chooses Free at the end of the paid period (D30). The 30% discount ends permanently when Free starts. **P1b** (flag off at launch; renewal automation must be live before September 2028) |
 | **Caller / auth** | Owner only |
 
 ```ts
@@ -218,18 +224,18 @@ export const BillingChooseFreeRes = z.object({
 
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Undo a Free choice before the period ends |
+| **Purpose** | Undo a Free choice before the period ends. **P1b** with `billing-choose-free` |
 | **Caller / auth** | Owner only |
 | **Request / response** | `{ business_id }` → `{ plan, renews_at }` |
 | **Rules** | Only allowed while the Free choice is pending and `ends_at` is in the future. Re-creates the renewal schedule from current state (same logic as `billing_phase_sync`), keeping the 30% discount because the business never left a paid plan |
 | **Errors** | `subscription_not_found`, `not_allowed` (period already ended: *"Your plan has ended. Start a new plan from the billing page."*) |
 | **Idempotency** | Required |
 
-### `admin-refund-delayed-launch` (planned; Stage G)
+### `admin-refund-delayed-launch` (planned; **P1b**)
 
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Full pre-launch refund of Founding Partner Year 1 when the city's launch is more than 60 days past the date published at payment (D28, ADM-75). Handles the business's request (BP-105) |
+| **Purpose** | Full refund of Founding Partner Year 1 when the city's launch slips more than 60 days past the date published at payment (D28, ADM-75). Handles the business's request (BP-105). **P1b in scope v2** (flag off): at launch the founder refunds from the Stripe dashboard and logs it, applying the same window rule |
 | **Roles** | `super_admin`, `finance` (aal2) |
 
 ```ts
@@ -247,9 +253,9 @@ export const AdminRefundDelayedLaunchRes = z.object({
 
 |  |  |
 | ----- | ----- |
-| **Eligibility** | Computed on the server, never sent by the client: `cities.launch_at − subscriptions.published_launch_at_purchase > fp.launch_delay_refund_days` (60) |
+| **Window (D28, decided 2026-12-08)** | Computed on the server, never sent by the client. Opens at `subscriptions.published_launch_at_purchase + fp.launch_delay_refund_days` (60 days) and closes at `cities.launch_at + 14 days`; while the city has not launched yet, it stays open once opened. Outside the window → `refund_window_closed`; not a delayed Founding Partner Year 1 payment → `refund_not_eligible` (Part 1 §2.10) |
 | **Rules** | Refunds the Year 1 payment in full (Stripe refund on the original PaymentIntent), **cancels the renewal Subscription Schedule**, sets `discount_pct = 0`, moves the business to Free (content over the limit paused, never deleted). Stripe and DB changes use the same idempotency key |
-| **Errors** | `refund_not_eligible` (new), `already_refunded` (new), `subscription_not_found`, `stripe_error`, `forbidden` |
+| **Errors** | `refund_window_closed` (new, D74), `refund_not_eligible`, `already_refunded` (409 once Part 1 §2.10 lands), `subscription_not_found`, `stripe_error`, `forbidden` |
 | **Side effects** | Email + inbox to the owner, audit `billing.delayed_launch_refund`. `charge.refunded` webhook confirms the state |
 | **Idempotency** | Required |
 
@@ -258,13 +264,13 @@ export const AdminRefundDelayedLaunchRes = z.object({
 | Field | Value |
 | ----- | ----- |
 | **Purpose** | Owner closes the business account (D30, D31) |
-| **Caller / auth** | Owner only, with re-authentication: `reauth_token` is the access token of a fresh sign-in (email OTP, Apple or Google) under 5 minutes old, checked as in `account-delete` (Part 1 §4.9). An admin (`super_admin`, `support`) may close on an aal2 session without it. Calls `public.svc_close_business(p_actor, p_business)` |
+| **Caller / auth** | Owner only (closing the account is owner only, D63), with re-authentication: `reauth_token` is the access token of a fresh sign-in (email OTP, Apple or Google) under 5 minutes old, checked as in `account-delete` (Part 1 §4.9). An admin (`super_admin`, `support`) may close on an aal2 session without it. Calls `public.svc_close_business(p_actor, p_business)` |
 
 ```ts
 export const BusinessCloseReq = z.object({
   business_id: Uuid,
   confirm_name: z.string(),             // must match the business display name
-  reauth_token: z.string().max(8192).optional(),  // Stage F: required for the owner path; refused → validation_failed on reauth_token (OQ-GAP-63)
+  reauth_token: z.string().max(8192).optional(),  // required for the owner path; refused → reauth_required (D74; Stage F returns validation_failed on reauth_token until errors.ts lands it)
 });
 export const BusinessCloseRes = z.object({
   closed_at: z.string().datetime(),
@@ -278,7 +284,7 @@ export const BusinessCloseRes = z.object({
 |  |  |
 | ----- | ----- |
 | **Rules** | One transaction: ends live and scheduled offers, revokes staff devices, sets `businesses.deleted_at`, expires every non-completed punch card (`private.expire_business_cards`: stamps and unclaimed rewards, no 30-day grace), sets `discount_pct = 0` permanently. Then cancels the Stripe subscription or schedule with no refund (⚠️ confirm the closure wording in the Business Terms). Owner and manager data is removed 30 days later (`business_user_delete`, C20). Closing is also how a last owner unblocks their own account deletion (`last_owner`) |
-| **Errors** | `forbidden`, `not_found`, `confirmation_mismatch` (new), `already_closed` (new), `validation_failed` (missing or stale `reauth_token`), `mfa_required` (admin path). Stage F: an already closed business is an SQL replay (200, zero counts) rather than `already_closed` (OQ-GAP-80) |
+| **Errors** | `forbidden`, `not_found`, `confirmation_mismatch` (new), `reauth_required` (missing or stale `reauth_token`; decided, D74, Part 1 §2.10; Stage F returns `validation_failed` on `reauth_token` until then), `mfa_required` (admin path). **An already closed business is a replay: 200 with zero counts, never an error** (decided 2026-12-08; OQ-GAP-80 closed), so `already_closed` is not raised here |
 | **Side effects** | Email to owners and managers (`business.closed`, queued in SQL), `biz:{id}` broadcast, audit `business.close`, `revalidate-web` for the brand and branches (deferred to Stage G with `revalidate-web`). Each revoked staff device is signed out with `svc_sign_out_all` before its anonymous auth user is deleted |
 | **Idempotency** | Required |
 
@@ -354,6 +360,7 @@ export const AdminBusinessCreateRes = z.object({
 
 |  |  |
 | ----- | ----- |
+| **Build** | Stage G (ADM-26). The claim link is `https://stuco.app/business/claim/{token}`; `business.stuco.app` short links redirect to it (D64). A `whatsapp_link` claim may be accepted with a different email and is then flagged for the ownership check (ADM-27, D64; `0022` records the channel) |
 | **Rules** | Business created with `owner_confirmed = false` and `status = pending` (or `approved` if `pre_approve`). Offers saved as drafts in `pending_review` (or `draft` if incomplete). **No owner is attached until the claim is accepted.** Claim invite created with `claim_business` (14 days) |
 | **Errors** | `slug_reserved` (server picks another automatically), `duplicate_place`, `validation_failed` (per-row details), `forbidden` |
 | **Idempotency** | Required |
@@ -376,7 +383,7 @@ export const AdminBusinessCreateRes = z.object({
 
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Moves or merges a branch between businesses (F37 scenario D, ADM-70) |
+| **Purpose** | Moves or merges a branch between businesses (F37 scenario D, ADM-70). **P1b** (scope v2): at launch the admin deactivates the duplicate branch and recreates it under the right business; history loss is accepted and there are no manual SQL merges in production. Founding Partner places on a merge follow D67 |
 | **Roles** | `super_admin`, `sales` (move); `super_admin` only for merging two live branches |
 
 ```ts
@@ -411,7 +418,7 @@ export const AdminBranchMoveUndoRes = z.object({ move_id: Uuid, restored: z.lite
 
 ### `admin-edit` and `admin-restore`
 
-These are thin Edge Function wrappers around `admin_edit_content` and `admin_restore_version` (Part 3 §11.2). They exist so the Edge layer can call `revalidate-web` and the image pipeline.
+These are thin Edge Function wrappers around `admin_edit_content` and `admin_restore_version` (Part 3 §11.2). They exist so the Edge layer can call `revalidate-web` and the image pipeline. Both are **IN** and built in Stage G (`admin-restore` for ADM-07, scope v2).
 
 ```ts
 export const AdminEditReq = z.object({
@@ -476,7 +483,7 @@ export const PartnerStatementRes = z.object({
 | ----- | ----- |
 | **Purpose** | Records bounces and complaints so the app stops mailing people who can't receive it (INF-17, STU-17) |
 | **Caller** | Resend only |
-| **Auth** | Webhook signature header checked against the raw body ⚠️ **verify Resend's current signing method and header names before building** |
+| **Auth** | **Svix signature checked on the raw body** before parsing (decided 2026-12-08; built in Stage G). ⚠️ Confirm the header names on staging (OQ-VER-17) |
 | **Events handled** | `email.bounced` (hard), `email.complained`, `email.delivery_delayed` (logged only) |
 
 | Event | Action |
@@ -496,6 +503,8 @@ export const PartnerStatementRes = z.object({
 ## A9. Appeals (built in Stage F)
 
 Businesses can appeal an upheld report (case), a strike or an auto-pause (D47, BP-104). Partners can appeal held or rejected earnings, or a suspension (D38, PTR-15). Both get human review and a reasoned written reply within 10 working days (ADM-74). Rows live in `public.appeals`; clients never insert directly.
+
+**Procedure at launch (D47, D38; decided 2026-12-08).** BP-104: upheld cases, strikes and automatic pauses show an **"Appeal this decision"** link to `appeal-submit` (or a pre-filled support form, category Appeal) with the 14-day window. The founder is notified by email; the ADM-74 admin screen is **P1b**. Every appeal is reviewed fresh against a written checklist (original evidence, new evidence, rule applied, would the outcome be the same without the original decision?), recorded in `audit_log`, with a written reply within 10 working days. Permanent bans and partner earning rejections over £20 need a second reviewer (the deputy).
 
 ### `appeal-submit` (built in Stage F)
 
@@ -524,13 +533,13 @@ export const AppealSubmitRes = z.object({
 | **Errors** | `appeal_window_closed` (new), `appeal_exists` (an open appeal for the same subject already exists; `svc_submit_appeal`, unique index `appeals_one_open_per_subject_uq`, `0021`), `forbidden`, `not_found`, `validation_failed`, `rate_limited` |
 | **Side effects** | `appeal.received` (inbox + email), admin queue broadcast, audit `appeal.submit` |
 | **Idempotency** | Required |
-| **Rate limit** | ⚠️ To set. Provisional: 10 per day per user (OQ-GAP-62) |
+| **Rate limit** | Confirmed 2026-12-08 (D76; was ⚠️ To set): **3 per day per user**. `rate-limits.ts` still holds the provisional Stage F value of 10 per day until Phase 2 (OQ-GAP-83) |
 
 ### `appeal-decide` (built in Stage F)
 
 | Field | Value |
 | ----- | ----- |
-| **Roles** | `super_admin`, `moderator`, `support`, `sales` (aal2). A **different admin** from the one who made the original decision where possible |
+| **Roles** | `super_admin`, `moderator`, `support`, `sales` (aal2). With one admin at launch, the written checklist above replaces "a different admin where possible"; permanent bans and partner earning rejections over £20 need the deputy as second reviewer (D47, D38) |
 
 ```ts
 export const AppealDecideReq = z.object({
@@ -581,10 +590,10 @@ export const PrivacyComplaintSubmitRes = z.object({
 |  |  |
 | ----- | ----- |
 | **Rules** | Inserts `public.privacy_complaints` (`ack_due_at` = now + `privacy_complaints.ack_days`). The body is free text: it is **never logged, never sent to Sentry or PostHog**. The confirmation screen uses plain wording suitable for readers aged 16+. `privacy_complaint_alerts` alerts admins on day 21 if it hasn't been acknowledged |
-| **Errors** | `validation_failed` (e.g. `email` missing when signed out, or the CAPTCHA check failed), `rate_limited` |
+| **Errors** | `validation_failed` (e.g. `email` missing when signed out, or the CAPTCHA check failed), `rate_limited`. **Never silently blocked:** on `rate_limited` the form shows "Email privacy@stuco.app instead" (D76; copy in Part 1 §2.10) |
 | **Side effects** | Admin queue broadcast, audit `privacy_complaint.submit` (id only). Acknowledgement (`privacy_complaint.acknowledged`) and the written outcome (`privacy_complaint.outcome`) are sent by admins from the register |
 | **Idempotency** | Required |
-| **Rate limit** | ⚠️ To set, generous enough never to block a genuine complaint. Provisional: 10 per day per signed-in user; 20 per hour per IP with CAPTCHA when signed out (OQ-GAP-62) |
+| **Rate limit** | Confirmed 2026-12-08 (D76; was ⚠️ To set, generous enough never to block a genuine complaint): 10 per day per signed-in user; 20 per hour per IP with CAPTCHA when signed out. Until `TRUSTED_PROXY_HOPS` is verified on staging, per-user limits stay alongside the IP limit (OQ-GAP-64) |
 
 ---
 
@@ -597,6 +606,7 @@ export const PrivacyComplaintSubmitRes = z.object({
 | ☐ | Store `CRON_SHARED_SECRET` and `REVALIDATE_SECRET` in Vault and in each function's environment, never in code |
 | ☐ | Confirm which admin functions are allowed through the admin host only (middleware) **and** by role inside the function |
 | ☐ | Ask a solicitor to check the account deletion wording in A4 and the Free-plan transition in A5 against consumer and subscription rules before launch |
-| ☐ | Add error codes `refund_not_eligible`, `already_refunded`, `confirmation_mismatch`, `already_closed`, `appeal_window_closed`, `age_confirmation_required` and `last_owner` to the §2 error catalogue |
+| ☐ | Add error codes `refund_not_eligible`, `already_refunded`, `confirmation_mismatch`, `already_closed`, `appeal_window_closed`, `age_confirmation_required` and `last_owner` to the §2 error catalogue. **2026-12-08:** `appeal_window_closed` is now in Part 1 §2.9; the rest, with `refund_window_closed`, `reauth_required` and their copy, are in Part 1 §2.10 and land with `errors.ts` in Phase 2 (D74, INF-49) |
 | ☐ | Add audit actions `billing.delayed_launch_refund`, `billing.refunded`, `business.close`, `appeal.submit`, `appeal.decide`, `privacy_complaint.submit` |
-| ☑ | Build the five planned Stage C functions (A5, A9, A10) with the RPCs they need in `0021_api_support.sql`: done in Stage F except `admin-refund-delayed-launch` (Stage G) |
+| ☑ | Build the five planned Stage C functions (A5, A9, A10) with the RPCs they need in `0021_api_support.sql`: done in Stage F except `admin-refund-delayed-launch` (P1b in scope v2) |
+| ☐ | Stage G: `team-remove`, `admin-restore`, `admin-business-create`, `admin-business-import`, `student-device-revoke`, `branch-set-status`, `resend-webhook` (Svix), the weekly staff-device user clean-up job (founder decisions §6) |

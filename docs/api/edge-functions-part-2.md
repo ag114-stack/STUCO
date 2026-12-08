@@ -5,6 +5,7 @@
 > Where it disagrees with [product-decisions.md](../decisions/product-decisions.md) or `supabase/migrations/`, those win;
 > known differences are logged in [open-questions.md](../decisions/open-questions.md).
 > **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** §8.4 (Loyalty wrapper), §9.5 (`team.invite`, invite token format, the built `claim_business` errors), §9.6 (`branch-create`: client place ids, SQL idempotency). Deviations still open are in open-questions.md §6, "Stage F".
+> **Founder decisions (2026-12-08, [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)):** §7.0–§7.2 (redemption methods `swipe` / `staff_scan` / `both` / `code`, D11), §7.6 (broadcasts from the Edge Function), §9.1, §9.3, §9.5–§9.8 (SQL error codes, no aliases; manager role IN; acting owner, join brand and handover P1b; WhatsApp claim channel; admin `branch-create`), §9.10 (pause, resume and end by role), §9.12 (per-branch limits), §9.14 (Issues inbox in the Business app) and §9.15 (small-group hiding) are amended. [`docs/decisions/2026-12-08-founder-decisions.md`](../decisions/2026-12-08-founder-decisions.md) wins where they disagree; the Bath Lite tier of every endpoint is in [bath-lite-scope.md](../product/bath-lite-scope.md) v2.
 
 **Sections 7–9: redemption, punch cards, business.** Part 1 (§0–6: conventions, error catalogue, shared schemas, auth, discovery, QR) is the previous reply.
 
@@ -21,6 +22,8 @@
 ## Gaps I found while writing this part
 
 These go into migration `0017` (listed in full in Part 3 §14). I've written the endpoints as if they exist.
+
+**Status (2026-12-08):** G3, G4, G6, G7 and G8 are built (`0017`, `0021`). G1 (`get_business_cases`), G2 (`get_device_today`) and G5 (`duplicate_offer`) are scheduled for Stage G with `set_template_paused`, the page loaders and the student device revoke RPC (founder decisions §4 and §6; OQ-GAP-37 closed). The Business app Issues inbox (BA-22) and "My reports" (STU-60) are IN at launch, so G1 is a launch dependency.
 
 | # | Gap in the DB design | Fix |
 |---|---|---|
@@ -39,16 +42,20 @@ These go into migration `0017` (listed in full in Part 3 §14). I've written the
 
 ### 7.0 Overview
 
+**Redemption methods (D11, decided 2026-12-08).** Each business picks a default and can override it per offer: **`swipe`** (A) · **`staff_scan`** (B) · **`both`** (A+B, the default and the recommended choice) · **`code`** (C, till or online). For `staff_scan` and `both`, the ID QR (staff pick the offer), the Offer QR (offer pre-selected) and the typed member code all work. An offer set to `staff_scan` only refuses a swipe with **`swipe_not_allowed`**. The portal suggests `staff_scan` only for high-value offers (BP-99). Kill switches (`kill_swipe_redemption`, `kill_code_reveal`, `kill_affiliate`) come from `public.feature_flags`.
+
+**Mapping to the schema today** (the full table and the open points are in [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md) and OQ-GAP-82): `both` is stored as `check_method = 'swipe'` with `allow_swipe = true` (the current default, which already accepts swipes and staff scans); `staff_scan` is `check_method = 'offer_scan'` (or `swipe` with `allow_swipe = false`); `code` is `till_code` in store, or `online_link` / `online_code` online (`unique_code` is P2). `0022` adds `both` as the default and the `staff_scan`-only refusal; until then SQL refuses that swipe with `swipe_disabled`. Whether a `swipe`-only offer refuses staff scans is open (OQ-GAP-82): today `redeem_offer` rule R1 accepts a scan on any `swipe` or `offer_scan` offer.
+
 | Method | Endpoint | Student does | Counts when |
 |---|---|---|---|
-| **A** swipe | `redeem-swipe` | Swipes at the branch | Server confirms (geofence passes or unconfirmed-location allowed) |
-| **B** offer QR | `scan` → `scan-action` (`redeem`) | Shows Offer QR | Staff tap Confirm |
-| ID QR fallback | `scan` → `scan-action` (`redeem`) | Shows ID QR | Staff pick the offer and confirm |
-| **C** till code | `reveal-code` | Taps "Show code" | Code revealed (re-showing in the same window doesn't count again) |
+| **A** swipe (`swipe`, `both`) | `redeem-swipe` | Swipes at the branch | Server confirms (geofence passes or unconfirmed-location allowed) |
+| **B** offer QR (`staff_scan`, `both`) | `scan` → `scan-action` (`redeem`) | Shows Offer QR | Staff tap Confirm |
+| ID QR or typed member code (`staff_scan`, `both`) | `scan` → `scan-action` (`redeem`) | Shows ID QR, or reads out `K7P4Q-42X` | Staff pick the offer and confirm |
+| **C** till code (`code`) | `reveal-code` | Taps "Show code" | Code revealed (re-showing in the same window doesn't count again) |
 | Online code | `reveal-code` (no branch) | Taps "Get code" | Code revealed |
 | Online link / affiliate | `affiliate-click` | Taps "Go to site" | Link opened (click recorded) |
 
-**Every path ends in `redeem_offer`** (service-only SQL function) [2]. It checks audience, tier, age, status, timing, valid times, frequency, cooldown, overall, per-branch and daily limits, and first-N quantity, with row locks in a fixed order. The Edge Functions only add what SQL can't do: authenticate the device, check location, decrypt QR secrets, and broadcast.
+**Every path ends in `redeem_offer`** (service-only SQL function) [2]. It checks audience, tier, age, status, timing, valid times, frequency, cooldown, overall, per-branch and daily limits, and first-N quantity, with row locks in a fixed order. The Edge Functions only add what SQL can't do: authenticate the device, check location, decrypt QR secrets, and broadcast. Per-branch limits (total and daily, BP-32) are IN at launch and enforced in `redeem_offer`; `0022` adds any check still missing there.
 
 ---
 
@@ -58,7 +65,7 @@ These go into migration `0017` (listed in full in Part 3 §14). I've written the
 |---|---|
 | **Purpose** | Redeem an offer by swiping at the branch. Returns the live confirmation screen payload |
 | **Caller / auth** | Student (Member or Verified, depending on audience), authenticated. `X-Stuco-Installation` must match an **active** `student_devices` row |
-| **Links** | F05, F06 · STU-49, 51, 72 · INF-07, 43 · D11, D12, D13 |
+| **Links** | F05, F06 · STU-49, 51, 72 · INF-07, 43 · D11, D12, D13 · Offer method `swipe` or `both` only |
 
 ```ts
 export const RedeemSwipeReq = z.object({
@@ -75,15 +82,15 @@ export const RedeemSwipeRes = RedemptionResult;   // §3 (Part 1)
 2. Idempotency lookup (§1.6). A replay returns the stored confirmation with `replayed: true`. The app then shows the **same** confirmation screen, so a dropped connection never loses the code.
 3. Installation header → active device for this user. Otherwise `device_revoked` (the app signs out).
 4. `location.captured_at` older than 60 s → `location_stale`.
-5. `svc_geofence_result(branch, lat, lng, accuracy, is_mocked)` → `confirmed | unconfirmed | too_far` plus `distance_m`.
+5. `svc_geofence_result(branch, lat, lng, accuracy, is_mocked)` → `confirmed | unconfirmed | too_far` plus `distance_m`. A mocked location is a **fraud signal only, never a block** (D75): it is stored with the sample and feeds `fraud_flags`.
 6. `redeem_offer(p_user, offer, branch, 'swipe', idem_key, geo_result, distance, accuracy)`. SQL refuses `unconfirmed` if the business has `allow_unconfirmed_location = false` (`location_unconfirmed`), and refuses `too_far`.
 7. Insert `private.location_samples` (raw coordinates, purged after 24 h) **for every attempt including refusals**, with `outcome`. This feeds fraud review (D50).
-8. Broadcast `stock:offer:{id}` (if limited). Partner earning #2 happens inside `redeem_offer` on the student's first ever redemption.
+8. Broadcast `stock:offer:{id}` (if limited) **from the Edge Function after the RPC returns**, never from SQL (D75). Partner earning #2 happens inside `redeem_offer` on the student's first ever redemption.
 
 | | |
 |---|---|
-| **Errors** | All §2.5 codes, plus `location_stale`, `too_far`, `location_unconfirmed`, `swipe_disabled`, `device_revoked`, `account_inactive` |
-| **Refusal UX** | For `too_far` / `location_unconfirmed`, `details.fallback = "offer_qr"` so the app offers "Ask staff to scan your offer QR" (method B fallback, rule R1 [2]) |
+| **Errors** | All §2.5 codes, plus `location_stale`, `too_far`, `location_unconfirmed`, `swipe_disabled` (becomes `swipe_not_allowed` for a `staff_scan`-only offer in `0022`, D74; OQ-GAP-82), `device_revoked`, `account_inactive` |
+| **Refusal UX** | For `too_far` / `location_unconfirmed`, `details.fallback = "offer_qr"` so the app offers "Ask staff to scan your offer QR" (method B fallback, rule R1 [2]). For `swipe_not_allowed` the app shows the Offer QR and ID QR straight away |
 | **Side effects** | `redemptions` row (with `geo_result`, `distance_m`, `accuracy_m`, 4-digit `one_time_code`), counters, sold-out flags, audit row when sold out, location sample, partner earning, broadcast |
 | **Idempotency** | Required. Key created **when the swipe completes**, reused on retries |
 | **Rate limit** | 10 per minute per user |
@@ -125,13 +132,14 @@ export const ScanActionRes = z.discriminatedUnion("type", [
 | Action | SQL called | Notes |
 |---|---|---|
 | `redeem` | `svc_scan_redeem(session, scanner, offer, idem)` | Offer QR session: offer must match (`offer_mismatch`). Method recorded as `offer_scan` or `id_scan`. `geo_result = confirmed` (staff saw the student) |
-| `stamp` | `svc_scan_stamp(session, scanner, template, count, action_id)` | **ID QR or backup code only** (`use_id_qr` for Offer QR sessions). `action_id` = the `Idempotency-Key` (must be a UUID) |
+| `stamp` | `svc_scan_stamp(session, scanner, template, count, action_id)` | **ID QR or member (backup) code only** (`use_id_qr` for Offer QR sessions). `action_id` = the `Idempotency-Key` (must be a UUID). An action id already used on another card → 409 `idempotency_conflict` (D75) |
 | `redeem_reward` | `svc_scan_reward(session, scanner, card)` | Card must belong to the scanned student |
 
 | | |
 |---|---|
 | **Errors** | `session_expired`, `session_exhausted` (max 10 actions), `offer_mismatch`, `use_id_qr`, `device_not_linked`, `not_allowed`, all §2.5 and §2.6 codes |
-| **Side effects** | As in `redeem_offer` / `add_stamps` / `redeem_reward`. Broadcasts `wallet:user:{id}` (`redemption_confirmed`, `stamp_added`, `reward_redeemed`), so the student's phone updates instantly |
+| **Side effects** | As in `redeem_offer` / `add_stamps` / `redeem_reward`. Broadcasts `wallet:user:{id}` (`redemption_confirmed`, `stamp_added`, `reward_redeemed`) from the Edge Function after the RPC returns (D75), so the student's phone updates instantly |
+| **Training mode (BA-18, IN)** | Staff training mode uses a test QR that is never counted: no `redemptions` or `stamps` row, no counters, no partner earning. Built in Stage G |
 | **Idempotency** | Required. Double taps on slow signal return the same result |
 | **Rate limit** | 60 per minute per scanner |
 | **`undo_until`** | `created_at + business.undo_window_minutes`. `null` when the window is 0 (undo switched off for staff) |
@@ -245,7 +253,7 @@ export const UndoRes = z.discriminatedUnion("type", [
 | `wallet:user:{uid}` (private) | `redemption_confirmed` | `RedemptionResult` | Student shows the confirmation screen after a method B scan |
 | `biz:{businessId}` (private) | `offer_sold_out`, `offer_status_changed` | `{ id, status, branch_id? }` | Business app Offers tab |
 
-⚠️ **Verify** that `realtime.send` delivers after commit. If not, send these from the Edge Function after the RPC returns (open question 2 in the architecture) [1].
+**Decided (D75, 2026-12-08; OQ-ARCH-02 closed):** these broadcasts are sent **from the Edge Function after the RPC returns, never from SQL**, so a rolled-back transaction can never announce a redemption.
 
 ---
 
@@ -342,11 +350,11 @@ Students see frozen cards greyed out: *"Paused by {business}. Your stamps are ke
 | Step | What the user sees | Calls |
 |---|---|---|
 | 1 Find your business | Search box, "Can't find it?" | `places-proxy` (autocomplete, details) → `business-signup` with `mode: "check"` (duplicate and brand match) |
-| 1b Owner? | "I own this business" / "I manage this location" / "This is part of {brand}" | Decides `role` in step 3, or sends a join request (§9.5) |
+| 1b Owner? | "I own this business" / "I manage this location" / "This is part of {brand}" | Decides `role` in step 3, or sends a join request (§9.5). **Bath Lite: owner path only**; "I manage this location" (acting owner) and "Part of {brand}" (join brand) are **P1b**, flag off; at launch the founder creates those businesses and sends claim invites (Flow 14) |
 | 2 Account | Google, Apple or email + password | Supabase Auth (§4.1), then confirm email |
 | 3 Create | (automatic) | `business-signup` with `mode: "create"` → business, first branch, team member |
 | 4 Branding | Logo and banner with cropper | `media-sign` → Cloudinary upload → `PATCH businesses` (`logo_url`, `banner_url`) |
-| 5 How staff check offers | A / B / C (A recommended) + punch card default gap | `PATCH businesses` (`default_check_method`, `allow_unconfirmed_location`, `stamp_gap_minutes`) |
+| 5 How staff check offers | `swipe` / `staff_scan` / `both` / `code`, with **`both` pre-selected and recommended** (D11, BP-99) + punch card default gap | `PATCH businesses` (`default_check_method`, `allow_unconfirmed_location`, `stamp_gap_minutes`) |
 | 6 First offer | Quick Create (first-visit suggested, limited freebie optional) | `quick_create_offer` (§9.11) with `submit: false` (held until the business is approved) |
 | 7 Plan | Free or Founding Partner | Free: nothing. Founding Partner: `stripe-checkout` (Part 3) |
 | 8 Terms and submit | Accept business terms → submit for review | `POST consent_records (business_terms)` → `business-submit` |
@@ -434,12 +442,13 @@ export const BusinessSignupRes = z.union([
 
 | | |
 |---|---|
-| **Brand match** | Same Google chain hint, same website domain, or close name match within approved businesses (trigram ≥ 0.6) |
+| **Brand match** | Same Google chain hint, same website domain, or close name match within approved businesses (trigram ≥ 0.6). **P1b** (chain hint, `svc_business_signup_check`, OQ-GAP-57): at launch `check` reports only an exact `duplicate_place` |
+| **`mode: "check"`** | Accepts an **anonymous session with CAPTCHA**, so the wizard can check before an account exists (confirmed 2026-12-08, OQ-GAP-71). For a rejected or suspended business, `duplicate_place` returns `business_name: ""`, so the check cannot list them (OQ-GAP-72). Client place ids are never trusted: every self-service branch gets the admin address check (BP-07) until `places-proxy` resolves place ids on the server (Stage G) |
 | **Create** | Inserts `business_users` (if missing), `businesses (status pending, plan free, owner_confirmed = (i_am = owner))`, `branches (status pending)`, `team_members (role owner, acting_owner = (i_am = manager), all_branches true, accepted_at now())`. Slug from the name, made unique (`costa-2`), checked against reserved and city slugs |
-| **Errors** | `duplicate_place` (also on `create` if raced), `slug_reserved` (server picks another automatically, so rare), `validation_failed`, `rate_limited` |
+| **Errors** | `duplicate_place` (also on `create` if raced), `slug_reserved` / `slug_taken` (the server retries with another slug, so rare), `validation_failed`, `rate_limited`. `i_am: manager` is refused at launch (acting owner, P1b) |
 | **Side effects** | Audit log entries. Admin queue broadcast once submitted (§9.4) |
 | **Idempotency** | Required for `create` |
-| **Rate limit** | 5 per hour per IP + CAPTCHA |
+| **Rate limit** | 5 per hour per IP + CAPTCHA. `mode: "check"`: 30 per hour per IP and 30 per hour per user, own counter (confirmed, D76) |
 
 ### 9.4 `business-submit` (Edge Function)
 `{ business_id }` → `{ status: "pending" }`. Owner (or acting owner) only. Requires: confirmed email, business terms consent, logo, at least one branch. Moves the first branch and any held offers into the review queue (`submit_offer` for drafts created in step 6). Errors: `image_required`, `not_allowed`, `validation_failed` with `details.missing[]`. Idempotent. Links: BP-05, 14.
@@ -450,12 +459,14 @@ export const BusinessSignupRes = z.union([
 
 **One pair of functions for all invite kinds.** Tokens are random, sent only in the link, and stored as SHA-256 hashes in `private.invites` [2].
 
+**Bath Lite (scope v2, 2026-12-08):** `claim_business` (built) and `manager` (Stage G, with `team-remove`) are **IN**. `owner_handover`, the acting-owner path and join brand are **P1b**, flag off (BP-96, BP-97, BP-98, ADM-72). **Join brand is not an invite kind in SQL:** it is a request and decide pair, `svc_request_join_brand` (raises `request_pending`) and `svc_decide_join_brand`; the `join_brand` row below describes the product flow (OQ-GAP-35 closed). **Claim link host (D64):** `https://stuco.app/business/claim/{token}` (`{WEB_URL}/business/claim/{token}`, web route `/business/claim/[token]`); `business.stuco.app` short links redirect to it (OQ-GAP-73 closed).
+
 | Kind | Created by | Accepted by | Expiry | Result |
 |---|---|---|---|---|
 | `claim_business` | Admin (profile created for the business, ADM-26) | The real owner | 14 days | Becomes owner, `owner_confirmed = true`, business live if already approved |
-| `manager` | Owner | Invitee | 7 days | Manager with chosen branches and permissions |
-| `owner_handover` | Acting owner | Real owner | 14 days | Ownership moves. Acting owner becomes manager of their branch (F37 B) |
-| `join_brand` | New branch's manager (request) | **An owner approves** | 7 days, then admin decides | Branch added under the brand, requester becomes manager (F37 C) |
+| `manager` (IN) | Owner | Invitee | 7 days | Manager with chosen branches (D63: content, branch profile, issues, stats and staff devices for those branches only) |
+| `owner_handover` (P1b) | Acting owner | Real owner | 14 days | Ownership moves. Acting owner becomes manager of their branch (F37 B) |
+| `join_brand` (P1b; request/decide pair, not an invite) | New branch's manager (request) | **An owner approves** | 7 days, then admin decides | Branch added under the brand, requester becomes manager (F37 C) |
 
 #### `invite-send` (Edge Function)
 ```ts
@@ -476,19 +487,19 @@ export const InviteSendRes = z.object({ invite_id: Uuid, expires_at: z.string().
 | | |
 |---|---|
 | **Permission** | `manager`: owner only. `owner_handover`: acting owner only. `join_brand`: any signed-in business user. `claim_business`: admin (`super_admin`, `sales`) |
-| **Errors** | `forbidden`, `mfa_required` (admin without `aal2`), `feature_disabled` (every kind but `claim_business` in Bath Lite), `owner_not_confirmed`, `already_claimed` (`claim_business`: the business already has an accepted owner), `not_found` (`claim_business`: the business is missing or closed), `validation_failed`, `rate_limited`. An open invite of the same kind for the same email is **not** a `conflict`: it is revoked and replaced by the new one (a re-send; `svc_create_invite`, `0021`) |
-| **Side effects** | Invite row, essential email (`team.invite`, via `notify`; the seeded and used type name, `0017`). The invite token travels in the message payload for the link and is blanked once the message is final (`0021`). `join_brand` also notifies every owner of the target business (inbox + email). Bath Lite builds the admin-only `claim_business` kind only (OQ-SCOPE-16) |
+| **Errors** | `forbidden`, `mfa_required` (admin without `aal2`), `feature_disabled` (`owner_handover` and `join_brand`: P1b; `manager` until it is built in Stage G), `owner_not_confirmed`, `already_claimed` (`claim_business`: the business already has an accepted owner; 409 once §2.10 lands), `mismatched_business` (`svc_create_invite`: a branch from another business), `invalid_kind`, `not_found` (`claim_business`: the business is missing or closed), `validation_failed`, `rate_limited`. An open invite of the same kind for the same email is **not** a `conflict`: it is revoked and replaced by the new one (a re-send; `svc_create_invite`, `0021`) |
+| **Side effects** | Invite row, essential email (`team.invite`, via `notify`; the seeded and used type name, `0017`). The invite token travels in the message payload for the link and is blanked once the message is final (`0021`). `join_brand` also notifies every owner of the target business (inbox + email). Stage F built the admin-only `claim_business` kind; Stage G adds `manager` (scope v2, OQ-SCOPE-16 closed). **WhatsApp channel (D64):** `0022` records the invite channel (`email` / `whatsapp_link`) |
 | **Idempotency** | Required |
 | **Rate limit** | 20 per hour per business |
 
 #### `invite-accept` (Edge Function)
-`{ token }` (48 lower-case hex characters, from `private.random_token(24)`; was `string(43)`) → `{ kind, business_id, role, branch_ids }`. Caller must be signed in, and the email must match the invite (except `claim_business` sent by WhatsApp link, which then asks for a phone check by admin, ADM-27). Errors: `invite_invalid`, `invite_expired`, `forbidden` (email mismatch). Single use. Audit logged. Links: BP-13, 25, 98.
+`{ token }` (48 lower-case hex characters, from `private.random_token(24)`; was `string(43)`) → `{ kind, business_id, role, branch_ids }`. Caller must be signed in, and the email must match the invite. **Exception (D64, OQ-GAP-58 closed):** a `claim_business` invite sent as a `whatsapp_link` may be accepted with a different email; the claim is then flagged for the admin ownership check (ADM-27). Until `0022` records the channel, SQL refuses every mismatch. Errors (the SQL codes, unaliased, D74): `invite_invalid`, `invite_expired`, `invite_email_mismatch`, `invite_used`, `already_claimed`, `already_member`, `invalid_kind`. Single use. Audit logged. Links: BP-13, 25, 98.
 
-#### `join-request-decide` (Edge Function, new)
-`{ invite_id, decision: "approve" | "decline", note? }`. Owner of the target business. Approve → creates the branch under the brand (`branch-create` logic), team member as manager of that branch, notifies the requester. If no decision in 7 days, it appears in the admin queue (ADM-70 tools). Errors: `forbidden`, `invite_expired`. Links: BP-97.
+#### `join-request-decide` (Edge Function, new, **P1b**)
+`{ invite_id, decision: "approve" | "decline", note? }` (calls `svc_decide_join_brand`; the request is `svc_request_join_brand`, which raises `request_pending` for a second open request). Owner of the target business. Approve → creates the branch under the brand (`branch-create` logic), team member as manager of that branch, notifies the requester. If no decision in 7 days, it appears in the admin queue (ADM-70 tools). Errors: `forbidden`, `invite_expired`. Links: BP-97.
 
 #### Acting owner reminder
-The admin list "Accounts with unconfirmed owner" (ADM-72) and a reminder email after 60 days are cron and admin features (Part 3).
+**P1b** with the acting-owner path. The admin list "Accounts with unconfirmed owner" (ADM-72) and a reminder email after 60 days are cron and admin features (Part 3; Appendix A1 `acting_owner_reminders`, OQ-GAP-14). Acting-owner restrictions are capability checks on `owner_confirmed` (no publishing, billing or team invites), raising `owner_unconfirmed`, with no new status value (D62).
 
 #### `ownership-transfer` (Edge Function, P1b)
 `{ business_id, to_user_id }` (must be an existing team member). Both sides confirm by email link. An admin approves in ADM-68. A business always keeps at least one owner (`last_owner`). Links: BP-83.
@@ -500,16 +511,17 @@ The admin list "Accounts with unconfirmed owner" (ADM-72) and a reminder email a
 | Action | Call | Who | Rules |
 |---|---|---|---|
 | List | `GET /rest/v1/branches?business_id=eq.X` (RLS `branches_read`) | Team members, staff device (own branch) | |
-| **Create** | `branch-create` (Edge Function) | Owner | Plan limit: Free = 1 location (`plan_limit`). Google place dedupe (`duplicate_place`, with no business id): a client `google_place_id` is used only to refuse a place a live branch already has and is never stored, so every owner-added branch gets the admin address check (BP-07) until `places-proxy` resolves place ids (Stage F review). Slug unique per business. Status `pending`. Idempotent in SQL too: `svc_add_branch` takes a hash of the caller and Idempotency-Key (`branches.client_ref`) and returns the branch already created for it, so a retry can never create or bill a second branch. Founding Partner: extra-location price change goes through Stripe (Part 3 §10.4) |
+| **Create** | `branch-create` (Edge Function) | Owner; **admins** (`super_admin`, `sales`, aal2) once `svc_add_branch` accepts admin callers in `0022` (D65, OQ-GAP-60) | Plan limit: Free = 1 location (`plan_limit_locations`, the SQL code, D74). A branch without coordinates → `location_required` today, `branch_location_required` once §2.10 lands (OQ-GAP-33). Google place dedupe (`duplicate_place`, with no business id): a client `google_place_id` is used only to refuse a place a live branch already has and is never stored, so every owner-added branch gets the admin address check (BP-07) until `places-proxy` resolves place ids (Stage F review). Slug unique per business. Status `pending`. Idempotent in SQL too: `svc_add_branch` takes a hash of the caller and Idempotency-Key (`branches.client_ref`) and returns the branch already created for it, so a retry can never create or bill a second branch. Founding Partner: extra-location price change goes through Stripe (Part 3 §10.4). Returns 201 with **`billing_pending`** in the body: a Stripe failure never blocks the branch, which stays flagged for the admin queue (OQ-GAP-77). Mid-term location billing is **P1b** in scope v2 (BP-106); whether the built Year 1 charge stays live at launch is OQ-SCOPE-24 |
 | Edit hours, phone, banner, Instagram, short description | `PATCH /rest/v1/branches?id=eq.X` | Owner, or manager with content permission for that branch | RLS `branches_manage_update` |
 | Edit name, address, map location | Same PATCH | **Owner only** (trigger `branch_owner_fields`) | Address changes → `address_verified = false` and an admin check |
 | Change radius | Admin only (`ADM-71`) | Admin | 10–50 m. Protected column |
-| **Deactivate / reactivate** | `branch-set-status` (Edge Function, new) `{ branch_id, active }` | Owner | Offers that only cover this branch are paused. Staff devices on it are revoked. Students' stamps are kept |
+| **Deactivate / reactivate** | `branch-set-status` (Edge Function, new; Stage G) `{ branch_id, active }` | Owner | Offers that only cover this branch are paused. Staff devices on it are revoked. Students' stamps are kept. At launch an admin also uses deactivation instead of a move or merge: deactivate the duplicate and recreate it under the right business (history loss accepted; no manual SQL merges in production; Flow 22, ADM-70 P1b) |
 
 ```ts
 export const BranchCreateReq = z.object({ business_id: Uuid, branch: BranchInput,
   slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(60).optional() });
-export const BranchCreateRes = z.object({ branch_id: Uuid, slug: z.string(), status: z.literal("pending") });
+export const BranchCreateRes = z.object({ branch_id: Uuid, slug: z.string(), status: z.literal("pending"),
+  billing_pending: z.boolean() });                 // OQ-GAP-77
 ```
 Idempotency required on create and status changes. Links: BP-21, 87, 88 · BA-30 · F35.
 
@@ -517,13 +529,15 @@ Idempotency required on create and status changes. Links: BP-21, 87, 88 · BA-30
 
 ### 9.7 Team and permissions
 
+**Roles (D63, IN at launch).** Owner: everything. Manager: content, branch profile, issues, stats and staff devices for **their own branches only**. Staff mode (anonymous staff device) is **scan only**: scan, stamp, today's activity, training mode and help; never pause, edit or billing. **Billing, team management, the Loyalty switch and closing the account are owner only.** Manager permission switches (BP-79) and owner approval of manager content (BP-80, D35) are P1b.
+
 | Action | Call | Who | Notes |
 |---|---|---|---|
 | List team | `GET /rest/v1/team_members?business_id=eq.X&select=*,team_member_branches(branch_id)` | Owner (all), member (self) | Names via `business_users` (RLS lets owners see team members) |
 | Invite manager | `invite-send` (`manager`) | Owner | §9.5 |
-| Change permissions / all-branches | `PATCH /rest/v1/team_members?id=eq.X` (`can_edit_content`, `can_reply_issues`, `can_view_stats`, `can_manage_devices`, `can_promote`, `all_branches`) | Owner | Membership columns are protected by trigger |
+| Change permissions / all-branches | `PATCH /rest/v1/team_members?id=eq.X` (`can_edit_content`, `can_reply_issues`, `can_view_stats`, `can_manage_devices`, `can_promote`, `all_branches`) | Owner | Membership columns are protected by trigger. The per-permission switches are **P1b** (BP-79); at launch a manager has the D63 set for their branches |
 | Change branch scope | `POST/DELETE /rest/v1/team_member_branches` | Owner | Branch must belong to the same business |
-| Remove member | `team-remove` (Edge Function, new) `{ team_member_id }` | Owner | Sets `removed_at`. Access ends immediately (helpers read tables). Their content stays and belongs to the business. Can't remove the last owner (`last_owner`) |
+| Remove member | `team-remove` (Edge Function, new; **IN**, Stage G; Appendix A3) `{ team_member_id }` | Owner | Sets `removed_at`. Access ends immediately (helpers read tables). Their content stays and belongs to the business. Can't remove the last owner (`last_owner`) |
 | Owner approval switch | `PATCH businesses { owner_approval_required }` | Owner | P1b (D35) |
 
 Links: F18 · BP-24, 25, 78–82 · BA-28.
@@ -541,15 +555,18 @@ export const DeviceLinkCreateRes = z.object({ nonce: z.string(), expires_at: z.s
 | | |
 |---|---|
 | **Caller** | Owner, or manager with the devices permission for that branch |
-| **Rules** | Nonce = 32 random bytes, **expires in 60 s, single use** (D10). The app requests a new one every 55 s while the screen is open. Free plan: 1 staff device per business (`plan_limit`) |
-| **Errors** | `not_allowed`, `plan_limit`, `rate_limited` |
-| **Rate limit** | 10 per hour per business (the screen's auto-refresh calls count once per screen opening, not per refresh: the refresh reuses the same idempotency key + `refresh: true`) |
+| **Rules** | Nonce = 32 random bytes, **expires in 60 s, single use** (D10). The app requests a new one every 55 s while the screen is open. Free plan: 1 staff device per business (`plan_limit_devices`, raised when the link is claimed) |
+| **Refresh (built; OQ-GAP-70 closed)** | Each refresh sends its **own** Idempotency-Key and `refresh_of` (the opening's first key). A refresh skips the per-business count only within the refresh cap of **13 per 10-minute opening** (confirmed, D76) |
+| **Errors** | `not_allowed`, `rate_limited` |
+| **Rate limit** | 10 per hour per business; refreshes 13 per 10-minute screen opening (`refresh_of`, D76) |
 
 #### `device-link-claim` (Edge Function)
-`{ nonce }` → `{ staff_device_id, business_id, branch_id, branch_name, business_name }`. Caller: **anonymous** session created with CAPTCHA on the new phone. Locks the token, checks it's unused and unexpired, and that the creator still has permission. Inserts `staff_devices`, marks the token used. The phone then calls `auth.refreshSession()` so the `stuco.staff` claim appears and the app opens staff mode. Errors: `invite_expired` (code expired), `invite_invalid` (already used), `forbidden`. Idempotent. Links: BA-02.
+`{ nonce }` → `{ staff_device_id, business_id, branch_id, branch_name, business_name }`. Caller: **anonymous** session created with CAPTCHA on the new phone. Locks the token, checks it's unused and unexpired, and that the creator still has permission. Inserts `staff_devices`, marks the token used. The phone then calls `auth.refreshSession()` so the `stuco.staff` claim appears and the app opens staff mode. Errors (the SQL codes, unaliased, D74; OQ-GAP-35 closed): `link_expired` (unknown, used or expired code), `already_linked` (409 once §2.10 lands), `plan_limit_devices` (Free plan), `not_allowed`. Idempotent. Links: BA-02.
 
 #### `device-revoke` (Edge Function)
-`{ staff_device_id }`. Owner, or manager (devices permission). Sets `revoked_at`, broadcasts `device:{id}` `revoked`, and **deletes the anonymous auth user** so its refresh token stops working. Audit logged. Links: BA-03.
+`{ staff_device_id }`. Owner, or manager (devices permission). Sets `revoked_at`, broadcasts `device:{id}` `revoked`, and **deletes the anonymous auth user** so its refresh token stops working. Audit logged. An unknown device id and a caller outside the business both get **404 `not_found`**, so nobody can probe for device ids (confirmed, OQ-GAP-74). Links: BA-03.
+
+**Clean-up:** unused anonymous staff-device users are removed weekly by `cron-dispatch` (Stage G; OQ-GAP-11 closed).
 
 #### Reads
 | Call | Purpose |
@@ -593,9 +610,9 @@ Folder, preset (`logo_1x1`, `banner_16x9`, `offer_16x9`) and `public_id` are fix
 | `pending_review` → `scheduled` / `live` / `changes_requested` / `rejected` | Admin | `admin_moderate` (Part 3) |
 | `scheduled` → `live` | System (every minute) | cron `offers_go_live` |
 | `live` → `sold_out` | System (inside `redeem_offer`) | |
-| `live` / `scheduled` / `sold_out` → `paused` → back | Business (own pauses only) | `set_offer_paused` |
+| `live` / `scheduled` / `sold_out` → `paused` → back | Business (own pauses only): **owner** any branch, **manager** own branches, **staff never** (D63, BA-20) | `set_offer_paused` |
 | any → `paused` (`paused_by = stuco/system`) | Admin, strike rule | Part 3 |
-| any live state → `ended` | Business ("End now"), system (end date) | `submit_live_edit { end_now }`, cron |
+| any live state → `ended` | Business ("End now"; owner any branch, manager own branches, staff never), system (end date) | `submit_live_edit { end_now }`, cron |
 | `draft` → deleted | Owner, manager (in scope) | `DELETE offers` (RLS) |
 
 The business sees **"Live – edited by STUCO"** when `edited_by_stuco = true` (a label, not a status).
@@ -658,12 +675,12 @@ export const QuickCreateRes = z.object({
 | Action | Call | Rules |
 |---|---|---|
 | Create draft | `POST /rest/v1/offers` (RLS `offers_insert_draft`: `status = draft`, `created_by = auth.uid()`, counters at 0) | Owner, or manager with content permission |
-| Attach branches and per-branch quantities/limits | `POST /rest/v1/offer_branches` `{ offer_id, branch_id, quantity?, total_limit?, daily_limit? }` | Parent must be `draft`/`changes_requested`. Branch in scope |
+| Attach branches and per-branch quantities/limits | `POST /rest/v1/offer_branches` `{ offer_id, branch_id, quantity?, total_limit?, daily_limit? }` | Parent must be `draft`/`changes_requested`. Branch in scope. **Per-branch limits (total and daily) are IN** at launch (BP-32, D22); "All gone" shows only at that branch |
 | Edit draft | `PATCH /rest/v1/offers?id=eq.X` | Only `draft`/`changes_requested`. Managers only if **every** branch is in scope (otherwise read-only "Managed by owner") |
 | Delete draft | `DELETE /rest/v1/offers?id=eq.X` | `draft` only |
 | Submit | RPC `submit_offer(p_offer)` | Checks image, end date, branches, per-branch quantities, **Free plan limit**. Returns `{ status }` |
-| Owner review (P1b) | RPC `owner_review_offer(p_offer, p_approve, p_note)` | Owner only. Note required when sending back |
-| Pause / resume | RPC `set_offer_paused(p_offer, p_paused)` | Can't resume a STUCO or system pause (`paused_by_stuco`) |
+| Owner review (P1b) | RPC `owner_review_offer(p_offer, p_approve, p_note)` | Owner only. Note required when sending back. Drafts and copying (BP-37) are P1b too |
+| Pause / resume | RPC `set_offer_paused(p_offer, p_paused)` | Can't resume a STUCO or system pause (`paused_by_stuco`). Also in the Business app (BA-20, IN): owner any branch, manager own branches, staff never. Punch card templates: `set_template_paused` (Stage G) |
 | Versions | `GET /rest/v1/offer_versions?offer_id=eq.X&order=version.desc` | Business members of that business (RLS on `content_versions`). Shows before/after for "STUCO improved your offer" |
 | Edits by STUCO | Inbox message `content.edited_by_stuco` (major: immediately, minor: daily digest) | §13 in Part 3 |
 
@@ -735,7 +752,7 @@ export const ReportCreateReq = z.object({
 export const ReportCreateRes = z.object({ case_id: Uuid, attached: z.boolean(),
                                            priority: z.enum(["high", "normal"]) });
 ```
-"Store wouldn't accept this" = `reason: "store_refused"` with offer and branch filled in → **high priority**. Coordinates are stripped from `context` on the server. Same offer and branch within 24 h → added to the existing case. Rate limit 10 per day per user. Idempotent. Student reads: `GET /rest/v1/cases` (RLS: own reports) and `case_messages` (`visible_to in (student, both)`), reply with RPC `case_student_reply`. Links: F08 · STU-58–60.
+"Store wouldn't accept this" = `reason: "store_refused"` with offer and branch filled in → **high priority**. Coordinates are stripped from `context` on the server. Same offer and branch within 24 h → added to the existing case. Rate limit 10 per day per user. Idempotent. Student reads: `GET /rest/v1/cases` (RLS: own reports) and `case_messages` (`visible_to in (student, both)`), reply with RPC `case_student_reply`. **"My reports" (STU-60) is IN** at launch (Stage G data). Links: F08 · STU-58–60.
 
 #### Business side
 | Action | Call | Who |
@@ -757,7 +774,7 @@ export const BusinessCase = z.object({
   outcome: z.string().nullable(),
 });
 ```
-Report photos are **not** shown to businesses unless an admin shares them in a message. Errors: `case_closed`, `body_required`, `not_allowed`. Reminders at 24 h and 44 h, escalation at 48 h are cron jobs (Part 3). Links: F08 · BP-44, 45 · BA-22.
+Report photos are **not** shown to businesses unless an admin shares them in a message. Errors: `case_closed`, `body_required`, `not_allowed`. Reminders at 24 h and 44 h, escalation at 48 h are cron jobs (Part 3) and **run at launch** (BP-45 IN; `private.job_case_deadlines`, `0015`, delivered by `notify`). The **Issues inbox is IN in the Business app** too (BA-22): `get_business_cases` is built in Stage G. Upheld cases, strikes and automatic pauses carry an **"Appeal this decision"** link to `appeal-submit` (or a pre-filled support form, category Appeal) that shows the 14-day window (BP-104, D47; Appendix A9). Links: F08 · BP-44, 45, 104 · BA-22.
 
 ---
 
@@ -767,7 +784,7 @@ Report photos are **not** shown to businesses unless an admin shares them in a m
 | Section | Contents |
 |---|---|
 | `redemptions` | confirmed (swipe and scans), location unconfirmed, code reveals, online clicks, by method, daily series |
-| `people` | unique students, first-time, repeat (2+ in 30 days), followers, saves. **Any count from 1 to 9 is returned as `null`** (privacy, F23) |
+| `people` | unique students, first-time, repeat (2+ in 30 days), followers, saves. **Any count from 1 to 9 is returned as `null`** (privacy, F23). Small-group hiding applies to **people-counts only**; redemption and stamp totals are always shown (D68, OQ-DEC-04 closed) |
 | `views` | Sum of hourly-deduplicated views (estimate) |
 | `punch_cards` | Stamps given, rewards redeemed, active cards (owners only) |
 | `offers[]` | Per offer: redemptions, left, per-branch left and time to sell out |

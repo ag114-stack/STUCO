@@ -5,8 +5,8 @@ BA-03,F11,Access,Manage devices,Biz App+Portal,Must,P1,In Progress,• Remove in
 BA-04,F11,Access,Staff PIN or name,Biz App,Could,P2,Not Started,• Shows who scanned
 BA-05,F11,Access,Staff mode,Biz App,Must,P1,Not Started,• Scanning only
 BA-06,F11,Access,Branch switcher,Biz App,Should,P1,Not Started,• Only branches they can access
-BA-07,F11,Scan,Scan offer QR and ID QR,Biz App,Must,P1,In Progress,• Offer QR pre-selects the offer • Backup code box after 4 s
-BA-08,"F11, F31",Scan,Check the code is genuine,Backend,Must,P1,Done,• Less than 30 s old • Can't be reused
+BA-07,F11,Scan,Scan offer QR and ID QR,Biz App,Must,P1,In Progress,"• Offer QR pre-selects the offer • Backup code box after 4 s • Typed member code (K7P4Q-42X) accepted, suffix ±1 window • App canonicalises, server re-parses"
+BA-08,"F11, F31",Scan,Check the code is genuine,Backend,Must,P1,Done,"• Signed code for current 30 s window, accepted ±1 window for clock skew (max ~90 s) • Single use (replay rejected)"
 BA-09,F11,Scan,Show who it is,Biz App,Must,P1,In Progress,"• First name, tier, university • No photo"
 BA-10,F11,Scan,Choose what to redeem (ID QR),Biz App,Must,P1,In Progress,• Unavailable items greyed out with the reason
 BA-11,F11,Scan,Record the redemption,Backend,Must,P1,Done,• Counted once only
@@ -18,7 +18,7 @@ BA-16,F11,Scan,Today's activity,Biz App,Should,P1,Not Started,• Per device
 BA-17,F11,Scan,Error messages,Biz App,Must,P1,Not Started,• Table in F11
 BA-18,F11,Scan,Training mode,Biz App,Should,P1,Not Started,• Test scans not counted
 BA-19,F28,Scan,Check unique codes,Biz App,Should,P2,Not Started,• Mark as redeemed
-BA-20,F10,Manage,Quick changes,Biz App,Should,P1,Not Started,• Pause or resume
+BA-20,F10,Manage,Quick changes,Biz App,Should,P1,Not Started,"• Pause, resume or end • Owner: any branch • Manager: own branches • Staff: never"
 BA-21,F15,Manage,Business inbox,Biz App,Must,P1,Not Started,"• Reports, edits, sold out"
 BA-22,F08,Manage,Issues inbox,Biz App,Must,P1,Not Started,• Their branches
 BA-23,F23,Manage,Stats,Biz App,Should,P1,Not Started,"• Day, week, month"
@@ -30,3 +30,4 @@ BA-28,F18,Manage,Tabs by role,Biz App,Must,P1,Not Started,• Scan / Offers / Is
 BA-29,F07,Manage,Correct stamps,Biz App,Should,P1,Not Started,• Reason required • Logged
 BA-30,F35,Manage,Edit branch profile,Biz App,Must,P1,Not Started,• Within the person's permissions
 BA-31,F07,Scan,Several stamps per scan,Biz App,Must,P1,In Progress,"• +1/+2/+3, up to the owner's maximum"
+BA-32,"F11, F30",Privacy,Business app analytics opt-in,Biz App,Must,P1,Not Started,"• Owners/managers: toggle, default Off • Staff devices never send analytics • Logged in consent_records"

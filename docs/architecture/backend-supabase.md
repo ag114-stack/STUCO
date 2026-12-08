@@ -185,7 +185,7 @@ All functions share `_shared/` code for: resolving the auth context, a zod valid
 | `undo` | Business app | `undo_action` within the business's undo window | Same device, or an owner or manager |
 | `stamp-correct` | Business app, portal | Manual add or remove, reason required | Owner or manager only |
 | `device-link-create` / `device-link-claim` / `device-revoke` | Business app | Staff device linking (§7.7) | 60 s, single use. Creator still has permission |
-| `places-proxy` | Portal, Business app | Google Places autocomplete and details with the server key. Caches results 30 days (per Places terms, ⚠️ verify what caching is allowed) | Rate limit, session tokens |
+| `places-proxy` | Portal, Business app | Google Places autocomplete and details with the server key. Short in-function cache only; **no cache table**, and STUCO stores the place id (D75; OQ-ARCH-06 closed) | Rate limit, session tokens |
 | `business-signup` | Portal | Creates the business, first branch and team member (owner or acting owner). Detects duplicates and existing brands | Duplicate `google_place_id`, CAPTCHA |
 | `invite-send` / `invite-accept` | Portal, admin | Claim profile, manager invite, owner handover, join-brand request | Hashed token, expiry, single use |
 | RPC `submit_offer` (not an Edge Function; ADR-018) | Portal, Business app | Draft → (awaiting owner) → pending review. Quick Create uses the RPC `quick_create_offer` (`client_ref` required). Live text or image edits go to `pending_changes` (`offer-live-edit`) | Plan limits (Free plan: 1 live offer), checked in SQL |
@@ -252,7 +252,7 @@ All times are **UTC**. UK local time is UTC+1 in summer, so jobs aimed at a loca
 | `biz:{businessId}` | Private (owner, or manager filtered in the payload by branch) | Business app, portal | `case_new`, `offer_sold_out`, `offer_status_changed`, `edited_by_stuco` |
 | `admin:queue` | Private (admins with aal2) | Admin | Queue counts, new high-priority cases |
 
-Messages are sent from SQL with `realtime.send(payload, event, topic, private)` inside the RPCs, after the transaction commits (⚠️ verify the function name and whether it respects commit timing; otherwise send from the Edge Function after the RPC returns).
+**Decided (D75, OQ-ARCH-02 closed):** broadcasts are sent **from the Edge Function after the RPC returns**, never from SQL, so a message can never describe a transaction that rolled back. (The `private.broadcast()` helper in `0013` that calls `realtime.send` remains in the schema until Stage G moves the remaining callers to the Edge layer.)
 
 ### 6.7 Storage buckets
 
@@ -349,7 +349,7 @@ Both tables are created in migration 0009 with RLS enabled, audited and given `u
 
 | Table | Purpose | Key rules | Access |
 | ----- | ----- | ----- | ----- |
-| `public.appeals` | Business appeals of upheld cases, strikes and auto-pauses (D47, BP-104); partner appeals of held/rejected earnings and suspensions (D38, PTR-15) | `submitted_at` must be within 14 days of `decision_at` (CHECK constraint as a backstop; `appeals.window_days` enforced by the RPC). `reply_due_at` = 10 working days (`appeals.reply_working_days`). Statuses `submitted` → `in_review` → `upheld` / `overturned` (or `withdrawn`). Reviewed by a different admin where possible (ADM-74) | Admins (`super_admin`, `moderator`, `support`, `sales`; separate select/insert/update/delete policies). Business owners and managers with the reply-to-issues permission, and partner members, read their own appeals |
+| `public.appeals` | Business appeals of upheld cases, strikes and auto-pauses (D47, BP-104); partner appeals of held/rejected earnings and suspensions (D38, PTR-15) | `submitted_at` must be within 14 days of `decision_at` (CHECK constraint as a backstop; `appeals.window_days` enforced by the RPC). `reply_due_at` = 10 working days (`appeals.reply_working_days`). Statuses `submitted` → `in_review` → `upheld` / `overturned` (or `withdrawn`). Each appeal is reviewed fresh against the D47 checklist and recorded in `audit_log`; permanent bans and partner earning rejections over £20 need a second reviewer (D47, D38). The ADM-74 screen is P1b; the founder works by email at launch | Admins (`super_admin`, `moderator`, `support`, `sales`; separate select/insert/update/delete policies). Business owners and managers with the reply-to-issues permission, and partner members, read their own appeals |
 | `public.privacy_complaints` | s. 164A DPA 2018 complaints from `/legal/privacy-complaint` or email (D58, INF-46) | `ack_due_at` = submission + 30 days; `privacy_complaint_alerts` fires once at day 21 if unacknowledged. Statuses `received` → `acknowledged` → `investigating` → `resolved` → `closed`, with a written `outcome`. Deleted 24 months after closure by `retention` (D50) | Admins (`super_admin`, `support`) only (ADM-73) |
 
 Notification types `appeal.received`, `appeal.decided`, `privacy_complaint.acknowledged` and `privacy_complaint.outcome` are seeded in 0019 and sent only through `notify`.

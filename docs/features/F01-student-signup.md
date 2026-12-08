@@ -24,7 +24,7 @@
 
 * Accounts with the same email are merged automatically. Users can link or unlink Apple and Google in Settings.
 * If someone signs in with Apple's "Hide my email", the hidden address works for login. Their university email is collected separately when they verify.
-* A referral code can only be added at sign-up, and a student can only ever have **one** referral: once it's recorded, a second code can never be added (D38a). The server decides, not the app.
+* A student can only ever have **one** referral (D38a). An invalid code **never blocks sign-up**: the account is created with `partner_applied: false`. A student who signed up without a code can **add one later, once, within 7 days of sign-up**, and only while no referral is recorded (`referral_recorded_at` is empty), through `referral-attach` (Stage G). Once a code is recorded it can **never be changed**. The server decides, not the app.
 * **App analytics are Off by default.** PostHog only starts after the student ticks the analytics box (or later turns on Settings → Privacy → App analytics, F21). The choice is saved in `consent_records` (`analytics`). PostHog only ever sees the random `analytics_id`, never the account ID (D59).
 * Sign-up resumes from the last completed step if the app is closed.
 * Under 16: no account is created, and the app explains why.
@@ -33,7 +33,7 @@
 
 * The email already has an account → they're simply logged in.
 * The code email doesn't arrive → "Check your spam folder" + Resend + "Use a different email".
-* Invalid referral code → shown as an error, but sign-up can continue.
+* Invalid referral code → shown as an error, but sign-up continues without it (`partner_applied: false`); the student can add a valid code within 7 days.
 * The `?ref=` page address is lost (e.g. the student opens the link in a different browser) → they can still type the code into "Got a referral code?" before the account is created.
 * Apple or Google login fails → offer the email code instead.
 

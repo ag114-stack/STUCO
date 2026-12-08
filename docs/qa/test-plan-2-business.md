@@ -52,12 +52,12 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 | TC-BP-13-3 | Open the same link a second time with a different account | Refused (`invite_used`) | I | T0 |
 | TC-BP-13-4 | Open the link while logged in with a different email than the invite | Refused (`invite_email_mismatch`) | I | T0 |
 | TC-BP-14-1 | Complete each checklist item one by one | Percentage goes up each time. Items: logo, first offer, first-visit offer, opening hours, check method, staff set up, sticker | W | T2 |
-| TC-BP-96-1 | Max answers "No, I manage this location" | Business created with Max as **acting owner**, `owner_confirmed = false`. Banner prompts "Invite the owner" | I + W | T1 |
-| TC-BP-97-1 | New user signs up a branch of a brand already on STUCO → "Part of Test Café?" → Yes | Join request sent. Olive gets an inbox message and email | I + W | T1 |
-| TC-BP-97-2 | Olive approves | Branch added under Test Café. Requester becomes **manager of that branch only** | DB + W | T1 |
-| TC-BP-97-3 | Olive declines | No branch created. Requester told | I | T1 |
-| TC-BP-97-4 | Nobody answers for 7 days, admin decides | Admin can approve only after expiry. Owner can approve anytime | I | T2 |
-| TC-BP-98-1 | Max invites the real owner → owner accepts | Owner becomes Owner. Max becomes **manager of his branches**, no longer acting owner. `owner_confirmed = true` | I + DB | T1 |
+| TC-BP-96-1 | Max answers "No, I manage this location" | Business created with Max as **acting owner**, `owner_confirmed = false`. Banner prompts "Invite the owner" | I + W | T1 · **Deferred** (P1b, scope v2) |
+| TC-BP-97-1 | New user signs up a branch of a brand already on STUCO → "Part of Test Café?" → Yes | Join request sent. Olive gets an inbox message and email | I + W | T1 · **Deferred** (P1b, scope v2) |
+| TC-BP-97-2 | Olive approves | Branch added under Test Café. Requester becomes **manager of that branch only** | DB + W | T1 · **Deferred** (P1b, scope v2) |
+| TC-BP-97-3 | Olive declines | No branch created. Requester told | I | T1 · **Deferred** (P1b, scope v2) |
+| TC-BP-97-4 | Nobody answers for 7 days, admin decides | Admin can approve only after expiry. Owner can approve anytime | I | T2 · **Deferred** (P1b, scope v2) |
+| TC-BP-98-1 | Max invites the real owner → owner accepts | Owner becomes Owner. Max becomes **manager of his branches**, no longer acting owner. `owner_confirmed = true` | I + DB | T1 · **Deferred** (P1b, scope v2) |
 | TC-BP-102-1 | Owner signs up with Google, logs out, logs in with Apple using the same email | Same business account | X | T1 |
 | TC-BP-102-2 | A student (Sam) signs into the business portal with the same Google account and creates a business | Same login works in both apps. Claim contains both roles. Student data and business data stay separate | X | T0 |
 
@@ -170,8 +170,8 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 | TC-BP-100-3 | Founding Partner with Loyalty off tries to stamp | Refused (C22: Loyalty switch applies to Founding Partners too) | DB | T0 |
 | TC-BP-100-4 | Sam has a "Reward ready" card when Olive switches Loyalty off (business stays on STUCO) | Card frozen with `reward_grace_until` = now + 30 days (`loyalty.reward_honour_days`). Sam still sees "Reward ready — redeem by {date}". Incomplete cards frozen for 12 months with no grace date (D31, see TC-BA-13-3) | DB + M | T0 |
 | TC-BP-100-5 | Olive switches Loyalty back on during the grace period | Cards restored to their earlier status. `reward_grace_until` cleared | DB | T1 |
-| TC-BP-100-6 | Test Café on Pro switches Loyalty **on** mid-term | Stripe invoices the pro-rata Loyalty amount **immediately** (`proration_behavior: 'always_invoice'`). Price worked out by the server, not taken from the request (D31) | I | T0 |
-| TC-BP-100-7 | Test Café on Pro switches Loyalty **off** mid-term | No refund or credit note (`proration_behavior: 'none'`). Next renewal invoice excludes Loyalty | I | T0 |
+| TC-BP-100-6 | Test Café on Pro switches Loyalty **on** mid-term | Stripe invoices the pro-rata Loyalty amount **immediately** (`proration_behavior: 'always_invoice'`). Price worked out by the server, not taken from the request (D31) | I | T0 · **Deferred** (P1b Pro billing, scope v2) |
+| TC-BP-100-7 | Test Café on Pro switches Loyalty **off** mid-term | No refund or credit note (`proration_behavior: 'none'`). Next renewal invoice excludes Loyalty | I | T0 · **Deferred** (P1b Pro billing, scope v2) |
 
 ### 8.8 Issues inbox (F08, business side)
 
@@ -220,17 +220,17 @@ These came up when PRQ rows were mapped to the database design. They need a deci
 | TC-BP-65-2 | Owner swaps which offer is live | Pause one, resume another, works within the limit | DB | T1 |
 | TC-BP-66-1 | After payment, open Billing | Invoice listed with PDF, VAT number shown if entered, VAT calculated by Stripe Tax | W | T0 |
 | TC-BP-69-1 | Founding Partner badge | Shown on the business page and portal | W + M | T2 |
-| TC-BP-105-1 | Founding Partner paid when the published launch date was 1 Sep. Admin moves the launch to 1 Nov (61 days later) | Billing shows "Request a refund" with the reason. Request creates a refund case for admin (ADM-75). Owner told the reply time | W + I | T0 |
-| TC-BP-105-2 | Launch moved exactly 60 days later | No refund option. Request through the API refused (eligibility is more than 60 days, `fp.launch_delay_refund_days`) | DB + I | T0 |
-| TC-BP-105-3 | Two delays: +40 days, then a further +25 days | Eligible: compared with the date published **at payment** (`published_launch_at_purchase`), not the previous delay | DB | T0 |
-| TC-BP-105-4 | Manager (Mo) or a business that isn't a Founding Partner tries to request | Option not shown. API refused | I | T0 |
-| TC-BP-105-5 | Submit the request twice (same or new idempotency key) | One request only | I | T0 |
-| TC-BP-106-1 | Test Café on Pro adds a third location mid-term | Pro-rata invoice raised and charged **immediately** (`proration_behavior: 'always_invoice'`). Amount from the server's prices, not the client (D31) | I | T0 |
-| TC-BP-106-2 | Test Gym (Founding Partner, Year 1) adds a location | £49 charged pro rata for the rest of Year 1, immediately | I | T0 |
-| TC-BP-106-3 | Test Café removes a location mid-term | No refund or credit note (`proration_behavior: 'none'`). Billing shows the lower price from the next renewal | I + W | T0 |
-| TC-BP-106-4 | After TC-BP-106-3, add a different location before the renewal date | Uses the freed slot: **no new charge** until renewal | I | T0 |
-| TC-BP-106-5 | After the renewal, add a location | Charged pro rata again (slot no longer reserved) | I | T1 |
-| TC-BP-106-6 | Send a tampered location count or price in the request | Ignored. Server counts active branches and reads prices itself | I | T0 |
+| TC-BP-105-1 | Founding Partner paid when the published launch date was 1 Sep. Admin moves the launch to 1 Nov (61 days later) | Billing shows "Request a refund" with the reason. Request creates a refund case for admin (ADM-75). Owner told the reply time | W + I | T0 · **Deferred** (P1b, scope v2) |
+| TC-BP-105-2 | Launch moved exactly 60 days later | No refund option. Request through the API refused (eligibility is more than 60 days, `fp.launch_delay_refund_days`) | DB + I | T0 · **Deferred** (P1b, scope v2) |
+| TC-BP-105-3 | Two delays: +40 days, then a further +25 days | Eligible: compared with the date published **at payment** (`published_launch_at_purchase`), not the previous delay | DB | T0 · **Deferred** (P1b, scope v2) |
+| TC-BP-105-4 | Manager (Mo) or a business that isn't a Founding Partner tries to request | Option not shown. API refused | I | T0 · **Deferred** (P1b, scope v2) |
+| TC-BP-105-5 | Submit the request twice (same or new idempotency key) | One request only | I | T0 · **Deferred** (P1b, scope v2) |
+| TC-BP-106-1 | Test Café on Pro adds a third location mid-term | Pro-rata invoice raised and charged **immediately** (`proration_behavior: 'always_invoice'`). Amount from the server's prices, not the client (D31) | I | T0 · **Deferred** (P1b, scope v2) |
+| TC-BP-106-2 | Test Gym (Founding Partner, Year 1) adds a location | £49 charged pro rata for the rest of Year 1, immediately | I | T0 · **Deferred** (P1b, scope v2) |
+| TC-BP-106-3 | Test Café removes a location mid-term | No refund or credit note (`proration_behavior: 'none'`). Billing shows the lower price from the next renewal | I + W | T0 · **Deferred** (P1b, scope v2) |
+| TC-BP-106-4 | After TC-BP-106-3, add a different location before the renewal date | Uses the freed slot: **no new charge** until renewal | I | T0 · **Deferred** (P1b, scope v2) |
+| TC-BP-106-5 | After the renewal, add a location | Charged pro rata again (slot no longer reserved) | I | T1 · **Deferred** (P1b, scope v2) |
+| TC-BP-106-6 | Send a tampered location count or price in the request | Ignored. Server counts active branches and reads prices itself | I | T0 · **Deferred** (P1b, scope v2) |
 | TC-BP-99-1 | Change the default check method in Settings | New offers use it. Existing offers unchanged | DB | T1 |
 | TC-BP-99-2 | Untick "Allow unconfirmed location" | Poor-accuracy swipes now refused (links to TC-STU-49-4) | DB✓ | T0 |
 

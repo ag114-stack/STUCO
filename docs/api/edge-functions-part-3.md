@@ -2,6 +2,7 @@
 
 > Source: STUCO API & Edge Functions Specification v1.0, Part 3 of 3. Parts 1 and 2 were imported in Stage E as [Part 1](edge-functions-part-1.md) and [Part 2](edge-functions-part-2.md).
 > **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** the billing functions (§10.1, §10.2, §10.4, §10.7), the Guarantee target lock (§10.7, §11.6), the notification type names (§13.3), the build status of every §14 item (`0021_api_support.sql`) and of the §16.1 index. Deviations still open are in [open-questions.md](../decisions/open-questions.md) §6, "Stage F".
+> **Founder decisions (2026-12-08, [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)):** §10.1–§10.4 and §10.7–§10.8 (Checkout Session kept; mid-term billing, Guarantee automation and the refund tool are P1b; the D28 refund window), §11.0, §11.2, §11.5, §11.6, §11.10 (appeals procedure, D47), §12.1, §13.5, §14 (migration `0022`) and §16 (Bath Lite tier and Stage G list) are amended. [`docs/decisions/2026-12-08-founder-decisions.md`](../decisions/2026-12-08-founder-decisions.md) wins where they disagree; tiers are in [bath-lite-scope.md](../product/bath-lite-scope.md) v2.
 
 **Sections 10–16: billing and Stripe, admin, partner, notifications core, migration 0017, outbound brand webhooks (P2), OpenAPI 3.1 skeleton, endpoint index and developer checklist.**
 
@@ -14,9 +15,11 @@
 | B1 | ~~Switching Loyalty on while on Pro is added at the next renewal~~ **Superseded by D31:** switching Loyalty ON mid-term on Pro activates punch cards straight away **and is billed immediately pro rata** (`proration_behavior: 'always_invoice'`). Switching it OFF gives no refund and reduces billing at the next renewal (`proration_behavior: 'none'`) | D31 (amended in Stage C) |
 | B2 | **Decided (D31, BP-106).** **Adding an extra location mid-term** (Founding Partner or Pro) **is charged pro rata straight away**: on Pro via Stripe proration invoiced immediately (`always_invoice`); in FP Year 1 as a one-off £49 pro rata charge. Removing a location gives no refund (`proration_behavior: 'none'`), lowers the price at the next renewal, and the slot can be reassigned until renewal | Otherwise a business could add 10 locations for free until renewal ⚠️ verify Stripe proration settings in test mode |
 | B3 | **Student Guarantee** is applied by **pushing the renewal Subscription Schedule's start date back 6 months** (Year 1 is a one-off payment, so there is no phase 1 to extend), not with a coupon | Matches "6 extra months free" exactly and doesn't touch the 30% lifetime coupon ⚠️ test with Stripe test clocks |
-| B4 | **Acting owners can buy Founding Partner.** The invoice goes to the business, not the person. If ownership changes, the subscription stays with the business | Blocking payment until the real owner turns up would lose early sales |
+| B4 | **P1b with the acting-owner path; superseded for launch by D62:** acting-owner accounts cannot publish, bill or invite (capability checks on `owner_confirmed`, `owner_unconfirmed`). As written: **Acting owners can buy Founding Partner.** The invoice goes to the business, not the person. If ownership changes, the subscription stays with the business | Blocking payment until the real owner turns up would lose early sales |
 | B5 | **Partners must sign in** (email code) before applying, so every partner has an auth user | Simpler than creating accounts after approval |
 | B6 | **Help articles and legal document versions** get their own tables in migration 0017 | ADM-61 and ADM-62 need them and the DB design doesn't have them yet |
+
+**Status (2026-12-08):** B1–B3 are settled by D31 and ADR-012; B5 and B6 stand as written (OQ-DEC-06 closed). B4 applies only once the acting-owner path is built (P1b, D62).
 
 ---
 
@@ -43,8 +46,9 @@
 
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Start Founding Partner checkout with a 30-minute place reservation so two businesses can't buy the last place. A Stripe **Checkout Session**, never a Payment Link (ADR-018 decision C) |
-| **Caller / auth** | Owner or acting owner (B4) |
+| **Purpose** | Start Founding Partner checkout with a 30-minute place reservation so two businesses can't buy the last place. A Stripe **Checkout Session**, never a Payment Link (ADR-018 decision C). **IN for launch as built in Stage F** (Checkout Session + `private.fp_reservations`; founder decisions 2026-12-08 §1, Flow 23): do not revert to a static Payment Link |
+| **Caller / auth** | Owner (billing is owner only, D63). Acting owner only once the P1b acting-owner path exists (B4, D62) |
+| **Environments (D70)** | Live Founding Partner payments run in **production** while Bath is `pre_launch`; beta uses the staging project with Stripe in test mode. Stripe Tax is switched on before live payments; no VAT is shown until STUCO is VAT-registered (OQ-LEG-02) |
 | **Links** | F13 · BP-56, 57, 60, 69, 105 · ADM-45, 75 · D28 |
 
 ```ts
@@ -71,7 +75,7 @@ export const CheckoutRes = z.object({
 4. Lock the city row. `places_left = founding_partner_places − paid FP businesses − unexpired reservations`. Zero → `fp_sold_out`.
 5. Insert `private.fp_reservations` (30 min, `locations` = active branch count).
 6. Create or reuse the Stripe Customer (`stripe_customer_id`).
-7. Create a Checkout Session: **`mode = 'payment'`** (one-off Year 1), `payment_intent_data.setup_future_usage = 'off_session'` (card saved for the renewal schedule), line items FP first ×1 and FP extra × (locations − 1), `automatic_tax`, `tax_id_collection`, invoice creation on (⚠️ verify for payment mode), metadata as above plus `published_launch_at` (the `launch_at` shown at payment), `expires_at` = reservation expiry **plus 31 minutes** (Stripe refuses an expiry under 30 minutes; a session paid after its reservation lapsed is refunded by the webhook when the places have run out, OQ-GAP-75).
+7. Create a Checkout Session: **`mode = 'payment'`** (one-off Year 1), `payment_intent_data.setup_future_usage = 'off_session'` (card saved for the renewal schedule), line items FP first ×1 and FP extra × (locations − 1), `automatic_tax`, `tax_id_collection`, invoice creation on (⚠️ verify for payment mode), metadata as above plus `published_launch_at` (the `launch_at` shown at payment), `expires_at` = reservation expiry **plus 31 minutes** (Stripe refuses an expiry under 30 minutes; a session paid after its reservation lapsed is refunded by the webhook when the places have run out; confirmed 2026-12-08, OQ-GAP-75 closed).
 8. Save `stripe_session_id` on the reservation.
 
 |  |  |
@@ -110,9 +114,9 @@ export const CheckoutRes = z.object({
 | `customer.subscription.updated` | Sync `status`, `current_period_*`, `cancel_at_period_end`, item quantities (extra locations), Loyalty item presence |
 | `customer.subscription.deleted` | `subscriptions.status = cancelled`, **`discount_pct = 0` permanently** (D30: downgrade, closure or non-payment ends 30% for life). Business `plan = free`, `loyalty_enabled = false`, `founding_partner_discount_pct = 0`. Cards are frozen inside `svc_sync_subscription` by `private.downgrade_to_free` (`private.freeze_cards`; audit `billing.downgrade_to_free`; restorable for 12 months), not through the `svc_set_loyalty_state` wrapper. **Pause content over the Free limit**, keeping the most recently redeemed offer live unless the owner had chosen another. Inbox + email explaining what happened |
 | `subscription_schedule.updated` / `.released` / `.completed` / `.canceled` | Keep `subscriptions.stripe_schedule_id` in sync (Stage F decision C adds `.canceled`). Re-fetch the schedule and call `svc_sync_fp_schedule(business, schedule_id, schedule.status)`: `not_started` / `active` record the id on the live Founding Partner row when none is recorded; `released`, `completed` and `canceled` clear it, so the Guarantee, `business-close` and `billing_phase_sync` never act on a dead schedule. A schedule matching no row is a no-op (200), never an error |
-| `charge.refunded` | Record the refund against the invoice (`svc_record_refund`). A charge whose invoice is not recorded yet returns `{recorded: false, reason: "no_invoice"}` and is answered 200, never retried; `invoice.paid` records the refund when it stores the invoice. A charge with no Stripe invoice at all records nothing. For a delayed-launch refund (ADM-75) confirm the schedule is cancelled and the business is on Free. Audit `billing.refunded` |
-| `charge.dispute.created` | Flag for finance, audit log, admin queue broadcast |
-| `customer.tax_id.created` / `.updated` | Store the VAT number on the business |
+| `charge.refunded` | Record the refund against the invoice (`svc_record_refund`). At launch a delayed-launch refund is made by the founder from the Stripe dashboard under the D28 window (§10.8) and arrives here like any other refund. A charge whose invoice is not recorded yet returns `{recorded: false, reason: "no_invoice"}` and is answered 200, never retried; `invoice.paid` records the refund when it stores the invoice. A charge with no Stripe invoice at all records nothing. For a delayed-launch refund (ADM-75) confirm the schedule is cancelled and the business is on Free. Audit `billing.refunded` |
+| `charge.dispute.created` | Flag for finance (`svc_flag_dispute`), audit log, admin queue broadcast |
+| `customer.tax_id.created` / `.updated` | Store the VAT number on the business. Only `gb_vat` and `eu_vat` tax ids are stored (`svc_set_business_vat`). A VAT number SQL rejects is recorded on the event row as `finance_vat_number_invalid` and answered 200, so Stripe does not retry (OQ-GAP-78, closed 2026-12-08) |
 
 **Response:** always `{ "received": true }` with 200 when processed or already processed.
 
@@ -124,11 +128,13 @@ export const CheckoutRes = z.object({
 | ----- | ----- | ----- |
 | Reminders 30 and 7 days before | cron `renewal_reminders` | Inbox + email showing the new price (e.g. "From 20 Sep 2028: Pro with Loyalty £139.30/yr after your 30% discount") |
 | Safety net 8 days before | cron `billing_phase_sync` → `cron-dispatch` job `billing_phase_sync` | For each renewing subscription or schedule, rebuild the renewal items from the current state: Pro first + Pro extra × (locations − 1) + Loyalty if `loyalty_enabled`, coupon only if Founding Partner **and** `discount_pct = 30`. Check the start date is `cities.launch_at + 12 months` (plus any Guarantee extension). Update the schedule only if it differs |
-| Launch date moves | Admin (`PATCH cities.launch_at`) → `billing-sync` | Appends the old date to `cities.published_launch_history`. Year 1 and the Guarantee Date shift. Every FP schedule in the city gets the new start date (`launch_at + 12 months`) and `subscriptions.year1_*` are updated |
+| Launch date moves | Admin RPC **`admin_set_city_launch_date`** (`0022`, Stage G; OQ-GAP-16 closed) → queues `billing-sync` | Updates `cities.launch_at`, appends to `cities.published_launch_history`, shifts Year 1 (`subscriptions.year1_*`) and the Guarantee Date, queues `billing-sync` to move every FP schedule's start to the new `launch_at + 12 months`, and flags businesses that become refund-eligible under the D28 window (§10.8). Audited. A direct `PATCH cities.launch_at` is not the path |
 | Renewal | Stripe | The schedule starts (FP) or the Pro period renews, invoice is created and paid → `invoice.paid` sets `plan = pro` |
 | Payment fails | Stripe Smart Retries (~14 days) | `invoice.payment_failed` → dunning. After retries, `customer.subscription.deleted` → Free |
 
-#### `billing-choose-free` (Edge Function)
+#### `billing-choose-free` (Edge Function, **P1b**)
+
+Renewal and conversion automation (Flow 24, BP-101) is P1b and must be live before the first renewals in September 2028. `billing-choose-free` and `billing-resume` are P1b with it.
 
 `{ business_id }` → `{ ends_at }`. Owner only. In FP Year 1 it cancels the not-yet-started renewal schedule; on Pro it sets `cancel_at_period_end = true`. The business keeps everything until the paid period ends and then moves to Free, and the 30% discount ends permanently at that point (D30). Can be undone before the period ends with `billing-resume` `{ business_id }` (recreates the renewal schedule with the discount, because the business never left a paid plan). Idempotent. Links: BP-64, 101.
 
@@ -157,11 +163,13 @@ export const LoyaltyToggleRes = z.object({
 | **Founding Partner (year 1)** | Included. Cards restored at once. The renewal schedule gets the Loyalty item | Cards frozen at once (12 months); Reward ready cards honoured for 30 days (`reward_grace_until`). The renewal schedule loses the Loyalty item (renewal price drops) |
 | **Pro** | Cards active at once. Loyalty item added **and billed immediately pro rata** (`proration_behavior: 'always_invoice'`, D31) | Cards frozen at once (12 months); Reward ready cards honoured for 30 days. Item removed at renewal (`proration_behavior: 'none'`). No refund |
 
-**Bath Lite (ADR-018 decision B):** only the Founding Partner Year 1 row is built. The Pro path answers 403 `feature_disabled`; no Pro subscription can exist before Year 1 ends in September 2028.
+**Bath Lite (ADR-018 decision B; scope v2):** only the Founding Partner Year 1 row is built. The Pro path answers 403 `feature_disabled`; no Pro subscription can exist before Year 1 ends in September 2028. The Loyalty switch itself is **IN**: it still freezes and unfreezes cards at launch. Its Pro billing part is P1b. **Owner only** (D63). On Free, SQL raises `plan_required` (the SQL code, D74; copy in Part 1 §2.10).
 
 Calls `public.svc_set_loyalty_state` (the service wrapper of `private.set_loyalty_state`, Part 2 §8.4; freezing sets `reward_grace_until` on Reward ready cards) and then updates Stripe. Owner only. Idempotent: a retry with the same Idempotency-Key after a Stripe failure returns the original `cards_affected`; a new request for the state Loyalty is already in returns `cards_affected: 0`. Audit `billing.loyalty_toggled` (carries a hash of the Idempotency-Key, never the key). Links: BP-100, BA-13 · D31.
 
 #### `billing-sync` (internal, called by `branch-create` and `branch-set-status`)
+
+**Scope v2 (2026-12-08):** mid-term billing for added or removed locations (BP-106) is **P1b**; the launch workaround is that an admin changes the plan (`admin-set-plan`, ADM-41) and invoices by hand in Stripe. Stage F already built the Year 1 extra-location charge below and `branch-create` calls it; it is **not reverted**. Whether that automatic charge stays live at launch or is gated so the branch goes to the admin queue (`billing_pending`) is **OQ-SCOPE-24**. Launch-date moves come through `admin_set_city_launch_date` (§10.3).
 
 | Change | Stripe |
 | ----- | ----- |
@@ -174,7 +182,7 @@ The server computes every amount; the client only shows the preview. If Stripe f
 
 ---
 
-### 10.5 `stripe-portal` (Edge Function, P1b)
+### 10.5 `stripe-portal` (Edge Function, P1b; flag off at launch)
 
 `{ business_id, return_path }` → `{ url }`. Owner only. Opens the Stripe customer portal for card changes and invoice downloads. **Plan switching is turned off in the portal**, because STUCO controls plans. Links: BP-64.
 
@@ -190,6 +198,8 @@ The server computes every amount; the client only shows the preview. If Stripe f
 
 `guarantee_check` (daily) finds cities past their Guarantee Date that missed the target and calls `cron-dispatch` job `guarantee_extend { city_id }`.
 
+**Scope v2 (2026-12-08):** the automation (ADM-47) is **P1b**; at launch the founder calculates the Guarantee by hand at the Guarantee Date. Stage F already built `guarantee_extend` and `0015` schedules `guarantee_check` (03:10 UTC); neither is reverted. Whether they stay scheduled (they cannot act before the Guarantee Date) or are gated behind a flag in `0022` is **OQ-SCOPE-23**. **HESA figure (D29):** the latest published figure for the University of Bath and Bath Spa University combined, all modes of study; the city launch page shows the table, the academic year, a source link and the lock time.
+
 | Rule | Detail |
 | ----- | ----- |
 | **Target** | Based on the latest published HESA student population (`cities.student_population`, source in `student_population_source`), fixed and locked (`student_population_locked_at`) on the city launch page **before** Founding Partner sales open. It is never edited afterwards: `cities.guarantee_target` can be edited until `student_population_locked_at` is set, then it is locked with the population, including a change from null to a value (trigger `private.tg_lock_student_population`, `0021`; ADR-018 decision D) |
@@ -203,10 +213,11 @@ Idempotent per subscription. Links: ADM-47 · D29.
 
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Full pre-launch refund when the city launches more than 60 days after the date published at payment |
-| **Business side** | BP-105: the billing page shows the request button only when `get_billing_summary` reports eligibility. ⚠️ The request endpoint is not yet named (planned for `0021`); until then requests reach admins through support |
-| **Admin side** | `admin-refund-delayed-launch` (Edge Function, **planned**, ADM-75), see [Appendix A](appendix-a.md) A5 |
-| **Eligibility (server)** | `cities.launch_at > subscriptions.published_launch_at_purchase + fp.launch_delay_refund_days` (60). ⚠️ D28 calls it a "pre-launch" refund: confirm whether a request is still accepted once the delayed launch has happened |
+| **Purpose** | Full refund of the Year 1 payment when the city's launch slips more than 60 days past the date published at payment |
+| **Scope v2** | The request (BP-105) and the admin tool (ADM-75) are **P1b**, flag off. **At launch the founder refunds from the Stripe dashboard** and logs it, applying the same window rule; `stripe-webhook` records the refund (§10.2) |
+| **Business side** | BP-105 (P1b): the billing page shows the request button only when `get_billing_summary` reports eligibility. Until then requests reach the founder through support |
+| **Admin side** | `admin-refund-delayed-launch` (Edge Function, **P1b**, ADM-75), see [Appendix A](appendix-a.md) A5 |
+| **Window (D28, decided 2026-12-08)** | Opens at **`subscriptions.published_launch_at_purchase` + 60 days** (`fp.launch_delay_refund_days`) and closes at **`cities.launch_at` + 14 days**. While the city has not launched yet, the window stays open once it has opened. Outside it: **`refund_window_closed`**; a payment that is not a Founding Partner Year 1 payment, is already refunded or belongs to a business whose launch was not delayed: **`refund_not_eligible`** (Part 1 §2.10). A request is still accepted after the delayed launch, until launch + 14 days |
 | **Effect** | Refunds the Year 1 payment in full through Stripe, **cancels the renewal schedule**, sets `discount_pct = 0`, moves the business to Free (content over the limit paused, never deleted), audit `billing.delayed_launch_refund` |
 | **Links** | F13 · BP-105 · ADM-75 · D28 |
 
@@ -219,7 +230,9 @@ Idempotent per subscription. Links: ADM-47 · D29.
 | Rule | Detail |
 | ----- | ----- |
 | Host | Admin UI on `admin.stuco.app`. Same Supabase API |
-| MFA | **Every** admin call requires `aal2`. Otherwise `mfa_required` |
+| MFA | **Every** admin call requires `aal2`. Otherwise `mfa_required`. TOTP MFA is **required for admins** (D72) |
+| Session | Admin sessions last at most **12 h**, enforced in the web middleware from the token's `iat` (D75); `@supabase/ssr` cookies (non-httpOnly by necessity), strict CSP, admin on its own host |
+| Second reviewer | Permanent bans and partner earning rejections over £20 need a second reviewer (the deputy) before they take effect (D47, D38) |
 | Roles | Checked with `private.is_admin(roles)` against `admin_users` |
 | Audit | Every write records actor, action, entity, changed fields, `reason`, `request_id` |
 | Revalidation | Anything that changes public pages calls `revalidate-web` with the affected tags (`offer:{id}`, `branch:{id}`, `city:{slug}`) |
@@ -277,7 +290,7 @@ Errors: `invalid_action`, `reason_required`, `note_required`, `nothing_to_approv
 | Function | Request | Notes |
 | ----- | ----- | ----- |
 | `admin-edit` → `admin_edit_content` | `{ entity, id, expected_version, changes, reason, change_size }` | Whitelisted fields per entity. Geography values as `'SRID=4326;POINT(lng lat)'`. Major edits notify the business at once; minor ones go into the daily digest |
-| `admin-restore` → `admin_restore_version` | `{ entity, id, version, reason }` | Creates a **new** version with the old content. History is never rewritten |
+| `admin-restore` → `admin_restore_version` | `{ entity, id, version, reason }` | Creates a **new** version with the old content. History is never rewritten. **IN at launch** (ADM-07, scope v2; built in Stage G) |
 | Image re-crop | Admin UI uses `media-sign` with admin rights, then `admin-edit` with the new URL | ADM-05 |
 | Versions list | `GET /rest/v1/content_versions?entity=eq.offer&entity_id=eq.X&order=version.desc` | Before/after and changed fields |
 
@@ -305,7 +318,7 @@ Links: ADM-18–23 · D47, D48.
 | RPC `admin_set_user_status(p_user, p_status, p_reason)` (new) | Suspend, ban, reactivate | super_admin, support |
 | RPC `admin_set_verification(p_user, p_action, p_expires_at?, p_reason)` (new) | Extend expiry, expire now, mark alumni | super_admin, support |
 | `admin-user-signout` (Edge Function, new) `{ user_id }` | Revoke all devices and sessions | super_admin, support |
-| `data-export` / `account-delete` with `{ user_id }` (admin variants) | Data requests received by email | super_admin, support |
+| `data-export` / `account-delete` with `{ user_id }` (admin variants) | Data requests received by email. Admin mode is the launch path (Stage G); self-service export is P1b | super_admin, support |
 | `admin-view-as` (P1b) | Read-only session as the user, red banner, fully logged | super_admin, support |
 
 Links: ADM-24, 28.
@@ -319,9 +332,13 @@ Links: ADM-24, 28.
 | RPC `admin_mark_owner_verified(p_business, p_method, p_note)` (new) | method: `phone`, `email_domain`, `google_listing` | Ownership check (ADM-27). Sets `owner_confirmed = true` if it was an acting-owner account |
 | `admin-set-plan` (Edge Function, new) | `{ business_id, plan, loyalty, plan_exception?, reason }` | Manual plan changes and exceptions. Updates Stripe where a subscription exists (ADM-41) |
 | `admin-fp-settings` → table `cities` + business fields | places per city, discount, duration | ADM-45 |
-| `branch-create` with admin rights | `{ business_id, branch }` | Add a branch to an owner's account (ADM-69). Owner notified |
-| `admin-branch-move` (Edge Function) | `{ branch_id, target_business_id, mode: "move" \| "merge_into", target_branch_id? , reason }` | Moves branch with offers (where only valid there), punch cards (stamps kept), history, devices, managers. Billing credit via `billing-sync`. **Reversible for 30 days** with `{ undo_move_id }`. Errors: `move_conflict` (slug clash), `forbidden` |
-| `GET` accounts with `owner_confirmed = false` | List with days since sign-up | ADM-72 |
+| `branch-create` with admin rights | `{ business_id, branch }` | Add a branch to an owner's account (ADM-69). Owner notified. **Decided (D65):** admins (`super_admin`, `sales`, aal2) may call `branch-create`; `0022` lets `svc_add_branch` accept admin callers (OQ-GAP-60 closed) |
+| Owner recovery (ADM-76, IN; Stage G admin action) | Schema written in Stage G | Locked-out owner recovery (D66): the admin verifies **any two** of photo ID, a callback to the phone on the Google listing or the STUCO profile, and a Companies House record or proof of trading (bank statement or utility bill); then resets the owner's login methods and revokes their sessions. Logged in `audit_log` (check types only, no document contents). Runbook: [incident-response-and-fraud.md §9.8](../runbooks/incident-response-and-fraud.md) |
+| Fraud flags (read only) | `GET` the admin fraud-flags view over `audit_log` (`0022`) | Review only in P1 (S3, D72; OQ-GAP-09 closed) |
+| `admin-branch-move` (Edge Function, **P1b**, ADM-70) | `{ branch_id, target_business_id, mode: "move" \| "merge_into", target_branch_id? , reason }` | Moves branch with offers (where only valid there), punch cards (stamps kept), history, devices, managers. Billing credit via `billing-sync`. **Reversible for 30 days** with `{ undo_move_id }`. Errors: `move_conflict` (slug clash), `forbidden` |
+| `GET` accounts with `owner_confirmed = false` | List with days since sign-up | ADM-72 (**P1b** with the acting-owner path) |
+
+**Move or merge at launch (Flow 22):** `admin-branch-move` is P1b. An admin deactivates the duplicate branch (`branch-set-status`) and recreates it under the right business; history loss is accepted and there are **no manual SQL merges in production**. The Founding Partner rule for merges (D67) is designed with ADM-70.
 
 Links: ADM-25–27, 41, 45, 69, 70, 72 · F37.
 
@@ -329,7 +346,7 @@ Links: ADM-25–27, 41, 45, 69, 70, 72 · F37.
 
 | Call | Purpose |
 | ----- | ----- |
-| `POST/PATCH /rest/v1/cities` | Status, launch date, places, Guarantee target (only until `student_population_locked_at` is set; locked with the population afterwards, ADR-018 decision D) and deadline (stays editable, D28), centre (super_admin, sales). Moving `launch_at` appends to `published_launch_history` and triggers `billing-sync` for every FP schedule in the city (§10.3). `student_population` cannot change once `student_population_locked_at` is set (D29) |
+| `POST/PATCH /rest/v1/cities` | Status, launch date, places, Guarantee target (only until `student_population_locked_at` is set; locked with the population afterwards, ADR-018 decision D) and deadline (stays editable, D28), centre (super_admin, sales). Moving `launch_at` goes through the admin RPC **`admin_set_city_launch_date`** (`0022`, D28): it appends to `published_launch_history`, shifts Year 1 and the Guarantee Date, queues `billing-sync` for every FP schedule in the city and flags refund-eligible businesses (§10.3, §10.8). City status stays a direct table edit through RLS (OQ-GAP-06). `student_population` cannot change once `student_population_locked_at` is set (D29) |
 | `POST/PATCH/DELETE /rest/v1/launch_schedule` | Plan offer release times per city |
 | RPC `admin_apply_launch_schedule(p_city)` | Copies planned release times into `offers.starts_at` for offers not yet live |
 | `POST/PATCH /rest/v1/universities`, `university_domains`, `campuses` | Reference data |
@@ -373,12 +390,14 @@ Links: ADM-32, 57–60 · F34.
 
 ### 11.10 Appeals review (ADM-74, Should)
 
+**Scope v2 (D47, D38; decided 2026-12-08):** with a single admin at launch, appeals run as an **email workflow** (P1); the ADM-74 admin **screen is P1b**. A new appeal (`appeal-submit`, or the pre-filled support form with category Appeal) emails the founder. Every appeal is **reviewed fresh against a written checklist**: the original evidence, any new evidence, the rule applied, and whether the outcome would be the same without the original decision. The review is recorded in `audit_log` and a **written reply goes out within 10 working days**. **Permanent bans and partner earning rejections over £20 need a second reviewer** (the deputy).
+
 | Call | Purpose | Roles |
 | ----- | ----- | ----- |
-| `GET /rest/v1/appeals?status=in.(submitted,in_review)&order=reply_due_at` | Queue ordered by reply deadline | super_admin, moderator, support, sales |
-| `appeal-decide` (Edge Function, **planned**) | Outcome `upheld` / `overturned` with a reasoned `written_reply`; overturning reverses the strike, auto-pause, hold or suspension | Same roles; a **different admin** from the one who made the original decision where possible |
+| `GET /rest/v1/appeals?status=in.(submitted,in_review)&order=reply_due_at` | Queue ordered by reply deadline (the P1b screen; at launch the founder works from the email and this read) | super_admin, moderator, support, sales |
+| `appeal-decide` (Edge Function, built in Stage F) | Outcome `upheld` / `overturned` with a reasoned `written_reply`; overturning reverses the strike, auto-pause, hold or suspension | Same roles; the checklist above replaces "a different admin where possible" while there is one admin |
 
-Rules: written reply within 10 working days (`appeals.reply_working_days`), sent through `notify` (`appeal.decided`). Schemas in [Appendix A](appendix-a.md) A9. Links: BP-104, PTR-15, ADM-74 · D38, D47.
+Rules: written reply within 10 working days (`appeals.reply_working_days`), sent through `notify` (`appeal.decided`). `appeal-submit` is limited to **3 per day per user** (D76). Schemas in [Appendix A](appendix-a.md) A9. Links: BP-104, PTR-15, ADM-74 · D38, D47.
 
 ### 11.11 Privacy complaints register (ADM-73)
 
@@ -387,7 +406,7 @@ Rules: written reply within 10 working days (`appeals.reply_working_days`), sent
 | `GET /rest/v1/privacy_complaints?order=ack_due_at` | Register with acknowledgement deadlines; day-21 alerts come from `privacy_complaint_alerts` | super_admin, support |
 | `PATCH /rest/v1/privacy_complaints?id=eq.X` | Acknowledge (`acknowledged_at`, `privacy_complaint.acknowledged`), move to `investigating`, record the written `outcome` (`privacy_complaint.outcome`), close | super_admin, support |
 
-Complaints are submitted only through `privacy-complaint-submit` (planned, Appendix A A10). Closed complaints are deleted 24 months after closure (D50). Links: ADM-73, INF-46 · D58.
+Complaints are submitted only through `privacy-complaint-submit` (built in Stage F, Appendix A A10), which is never silently blocked: over its limit the form shows "Email privacy@stuco.app instead" (D76). Closed complaints are deleted 24 months after closure (D50). Links: ADM-73, INF-46 · D58.
 
 ---
 
@@ -411,7 +430,7 @@ export const PartnerApplyReq = z.object({
 export const PartnerApplyRes = z.object({ partner_id: Uuid, status: z.literal("applied") });
 ```
 
-Caller: signed in (B5). **18+ gate (D36, PTR-14):** the applicant must confirm they are 18 or over; anything other than `age_18_confirmed: true` is refused with `age_confirmation_required` by the server (`svc_partner_apply(..., p_age_18_confirmed)`), and `partners.age_18_confirmed` has a CHECK that it is true. The form never pre-ticks the box. Creates `partners (status applied)` and `partner_users (lead)`. Stores consent for partner terms (which require a prominent `Ad` / `#ad` label upfront). Errors: `partner_code_taken`, `age_confirmation_required`, `validation_failed`, `rate_limited`. Rate limit 3 per day per IP + CAPTCHA. Links: PTR-01, 02, 14.
+Caller: signed in (B5). **18+ gate (D36, PTR-14):** the applicant must confirm they are 18 or over; anything other than `age_18_confirmed: true` is refused with `age_confirmation_required` by the server (copy with a `{min_age}` placeholder from `partner.min_age`, Part 1 §2.10; PTR-01) (`svc_partner_apply(..., p_age_18_confirmed)`), and `partners.age_18_confirmed` has a CHECK that it is true. The form never pre-ticks the box. Creates `partners (status applied)` and `partner_users (lead)`. Stores consent for partner terms (which require a prominent `Ad` / `#ad` label upfront). Errors: `partner_code_taken`, `age_confirmation_required`, `validation_failed`, `rate_limited`. Rate limit 3 per day per IP + CAPTCHA. Links: PTR-01, 02, 14.
 
 ### 12.2 Partner reads
 
@@ -428,14 +447,14 @@ Caller: signed in (B5). **18+ gate (D36, PTR-14):** the applicant must confirm t
 
 ### 12.3a Partner appeals (PTR-15)
 
-Partners can appeal a held or rejected earning, or a suspension, within 14 days through `appeal-submit` (planned, Appendix A A9) with `appellant_type = 'partner'`. Human review and a reasoned written reply within 10 working days (§11.10). Partners read their own appeals through RLS (`GET /rest/v1/appeals`). Links: PTR-15 · D38.
+Partners can appeal a held or rejected earning, or a suspension, within 14 days through `appeal-submit` (built in Stage F, Appendix A A9) with `appellant_type = 'partner'`. Human review and a reasoned written reply within 10 working days (§11.10). Partners read their own appeals through RLS (`GET /rest/v1/appeals`). Links: PTR-15 · D38.
 
 ### 12.4 Statements
 
 | Mechanism | Detail |
 | ----- | ----- |
 | Monthly (P1) | `cron-dispatch` job `partner_statements` on the 2nd of the month emails each active partner a summary and CSV (PTR-13) |
-| On demand (P1b) | `partner-statement` `{ partner_id, period }` → 24 h signed URL to a CSV |
+| On demand (P1b) | `partner-statement` `{ partner_id, period }` → 24 h signed URL to a CSV. The partner dashboard is P1b; at launch partners get the monthly CSV statement (Flow 25) |
 
 Links: PTR-05–07, 09, 13 · D36–D39.
 
@@ -503,7 +522,7 @@ Callers never send email or push directly. They call **`private.enqueue(type, re
 
 ### 13.5 `resend-webhook` (Edge Function, new)
 
-Resend bounce and complaint events (signature checked) → `private.email_suppressions`. A bounce on a **university** address during the yearly re-check marks the verification for the graduation flow (STU-17). ⚠️ Verify Resend's webhook signing method.
+Resend bounce and complaint events → `private.email_suppressions`. The **Svix signature is checked on the raw body** before anything is parsed (Stage G; founder decisions §6). A bounce on a **university** address during the yearly re-check marks the verification for the graduation flow (STU-17, P1b). ⚠️ Verify Resend's header names on staging (OQ-VER-17).
 
 ### 13.6 P2 additions (stubs return `feature_disabled` now)
 
@@ -516,6 +535,8 @@ Resend bounce and complaint events (signature checked) → `private.email_suppre
 > **Repo note:** `0017` is already taken by `0017_service_rpcs.sql` and `0020` by `0020_edge_harness.sql` (Stage E), so this migration was written as **`supabase/migrations/0021_api_support.sql`** in Stage F (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)). The **Status** columns below say what `0021` built and what is deferred; every object `0021` creates is listed in [migrations README §8 (0021)](../../supabase/migrations/README.md).
 
 Everything below is referenced in Parts 1–3. **Re-run the grants block afterwards** (service-only for `svc_*`, authenticated for user RPCs, admin RPCs check `is_admin()` inside).
+
+**Next migration: `0022` (Phase 2 of the founder decisions of 2026-12-08, Stage G).** Planned contents (founder decisions §4; [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)): `analytics_opt_in boolean not null default false` and `analytics_opt_in_at timestamptz` on `business_users` and `partner_users` (D59, BA-32); redemption method `both` and the `staff_scan`-only swipe refusal, default `both` (D11, OQ-GAP-82); `p_privacy_version` on `svc_profile_bootstrap` (OQ-GAP-30); CHECKs locking `qr.window_seconds`, `qr.window_tolerance` and `qr.backup_window_seconds` to the `@stuco/core/qr` constants (OQ-GAP-23); the audit trigger keeps `x-request-id` only if it is a UUID (OQ-GAP-48); invite channel (`email` / `whatsapp_link`) with the mismatch allowed only for `whatsapp_link`, flagged for ADM-27 (D64); `svc_add_branch` accepts admin callers (D65); `admin_set_city_launch_date` (D28, OQ-GAP-16); `referral-attach` support (once within 7 days while `referral_recorded_at` is null, D38a); per-branch limits in the redeem RPC if any check is missing (BP-32); the RPCs from §14.1 marked Stage G (`get_business_cases`, `get_device_today`, `set_template_paused`, `duplicate_offer`, page loaders, student device revoke); weekly clean-up of unused anonymous staff-device users (`cron-dispatch`, OQ-GAP-11); a read-only fraud-flags view over `audit_log` for admins (OQ-GAP-09). pgTAP tests for every change; run `supabase db reset` before `supabase test db`.
 
 ### 14.1 New RPCs
 
@@ -551,8 +572,8 @@ Everything below is referenced in Parts 1–3. **Re-run the grants block afterwa
 | Built (Stage F) | `account-delete-cancel`, `business-submit`, `branch-create` (owner only; admin callers for ADM-69 deferred, OQ-GAP-60), `billing-loyalty-toggle` (Founding Partner Year 1 only), `appeal-submit`, `appeal-decide`, `privacy-complaint-submit`, `business-close` |
 | Built (Stage E) | `health` |
 | Deferred to Stage G | `student-device-revoke`, `branch-set-status`, `offer-live-edit`, `admin-moderate`, `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-details`, `resend-webhook`, `admin-refund-delayed-launch` |
-| LATER in Bath Lite (OQ-SCOPE-16) | `join-request-decide`, `team-remove` |
-| P1b | `ownership-transfer`, `billing-choose-free`, `billing-resume`, `partner-statement` |
+| IN, Stage G (scope v2, 2026-12-08; was LATER, OQ-SCOPE-16) | `team-remove` (with the `manager` invite kind) |
+| P1b | `ownership-transfer`, `billing-choose-free`, `billing-resume`, `partner-statement`, `join-request-decide`, `admin-refund-delayed-launch` (moved from Stage G by scope v2), `stripe-portal` |
 
 ### 14.3 Schema changes
 
@@ -862,18 +883,22 @@ components:
 
 ### 16.1 Endpoint index (P1 unless marked)
 
-✅ = built (Edge Functions in Stage F, `health` in Stage E; RPCs in `0021`). Unmarked P1 functions are deferred to Stage G or are LATER in Bath Lite (open-questions OQ-SCOPE-16, OQ-SCOPE-21; ADR-018). RPCs and tables from earlier migrations are not marked.
+✅ = built (Edge Functions in Stage F, `health` in Stage E; RPCs in `0021`). **(P1b)** = flag off at launch, never in production UI ([bath-lite-scope.md](../product/bath-lite-scope.md) v2). Unmarked P1 functions are **IN** and built in Stage G (founder decisions §6; ADR-019). RPCs and tables from earlier migrations are not marked.
+
+**Stage G backend list (founder decisions §6):** `waitlist-join` (explicit opt-in for the launch email) · `manager` invite kind + `team-remove` · `admin-restore` · admin `branch-create` · `admin_set_city_launch_date` + `billing-sync` schedule shift · `places-proxy` · `media-sign` · `affiliate-click` · `undo` · `offer-live-edit` · `revalidate-web` · `stamp-correct` · `student-device-revoke` · `resend-webhook` (Svix signature on the raw body) · `branch-set-status` · `admin-business-create` / `admin-business-import` · `partner-payout-details` · `data-export` (admin mode) · `referral-attach` · owner recovery admin action (ADM-76) · offer pause, resume and end (BA-20) · per-branch limits (BP-32) · Business app Issues data (BA-22) · My reports data (STU-60) · training mode (BA-18) · appeal link wiring (BP-104) · deadline reminders enabled (BP-45) · WhatsApp claim channel · Sentry in `_shared` (`sendDefaultPii: false`, scrubbing) · read-only fraud-flags list · weekly staff-user clean-up. Stripe, Resend, Cloudinary, Places and the affiliate networks use **local mocks** in Stage G.
+
+**Deferred to P1b (flag off):** `admin-refund-delayed-launch`, acting owner / `join-request-decide` / owner handover, `ownership-transfer`, `billing-choose-free`, `billing-resume`, `stripe-portal`, partner dashboard statement, `svc_redemption_replay` (OQ-GAP-59), chain hint (`svc_business_signup_check`, OQ-GAP-57), ADM-74 screen, ADM-47 job, INF-48 job, quick-feedback SQL (OQ-GAP-15), acting-owner reminders (OQ-GAP-14).
 
 | Area | Edge Functions | RPCs / tables |
 | ----- | ----- | ----- |
-| Auth & account | `profile-bootstrap` ✅, `verify-uni-start` ✅, `verify-uni-confirm` ✅, `device-register` ✅, `student-device-revoke`, `account-delete` ✅, `account-delete-cancel` ✅, `data-export` (admin mode, Stage G) | `profiles` (PATCH), `set_marketing_consent` ✅, `domain_requests` (POST), `student_devices` (GET) |
+| Auth & account | `profile-bootstrap` ✅, `verify-uni-start` ✅, `verify-uni-confirm` ✅, `device-register` ✅, `student-device-revoke`, `account-delete` ✅, `account-delete-cancel` ✅, `data-export` (admin mode, Stage G; self-service P1b), `referral-attach` (new), `waitlist-join` | `profiles` (PATCH), `set_marketing_consent` ✅, `domain_requests` (POST), `student_devices` (GET) |
 | Discovery | — | `compute_feed`, `map_branches`, `nearby_branches`, `search_offers`, `you_are_here`, `get_brand_page`, `get_branch_page`, `get_offer_detail`, `get_offer_state`, `record_offer_view`, `v_public_*`, `favourites`, `follows` |
 | QR & wallet | `scan` ✅, `health` ✅ | `get_my_wallet`, `get_my_history` |
 | Redemption | `redeem-swipe` ✅, `scan-action` ✅, `reveal-code` ✅, `affiliate-click`, `undo` | — |
 | Punch cards | `scan-action` ✅, `stamp-correct` | `punch_card_templates`, `submit_punch_card_template`, `set_template_paused` |
-| Business | `places-proxy`, `business-signup` ✅, `business-submit` ✅, `invite-send` ✅ (`claim_business` only), `invite-accept` ✅, `join-request-decide`, `ownership-transfer` (P1b), `branch-create` ✅ (owner), `branch-set-status`, `team-remove`, `device-link-create` ✅, `device-link-claim` ✅, `device-revoke` ✅, `media-sign`, `offer-live-edit`, `report-create` ✅ | `get_my_business_context`, `get_go_live_checklist` ✅, `quick_create_offer` ✅, `duplicate_offer`, `offers`, `offer_branches`, `submit_offer`, `owner_review_offer` (P1b), `set_offer_paused`, `get_business_cases`, `case_business_reply`, `case_student_reply`, `business_stats`, `get_device_today` |
-| Billing | `stripe-checkout` ✅, `stripe-webhook` ✅, `billing-choose-free`, `billing-resume`, `billing-loyalty-toggle` ✅ (FP Year 1), `billing-sync` (internal module `_shared/billing-sync.ts`) ✅, `stripe-portal` (P1b), `business-close` ✅ | `subscriptions`, `invoices`, `get_billing_summary` |
-| Admin | `admin-moderate`, `admin-edit`, `admin-restore`, `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-branch-move`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-export`, `affiliate-import`, `revalidate-web`, `admin-refund-delayed-launch` (Stage G), `appeal-decide` ✅ | all `admin_*` RPCs, reference tables, `settings`, `feature_flags`, `app_config`, `legal_documents`, `help_articles`, `audit_log`, `appeals`, `privacy_complaints` |
+| Business | `places-proxy`, `business-signup` ✅ (owner path; chain hint P1b), `business-submit` ✅, `invite-send` ✅ (`claim_business`; `manager` Stage G; `owner_handover` P1b), `invite-accept` ✅, `join-request-decide` (P1b), `ownership-transfer` (P1b), `branch-create` ✅ (owner; admin Stage G), `branch-set-status`, `team-remove`, `device-link-create` ✅, `device-link-claim` ✅, `device-revoke` ✅, `media-sign`, `offer-live-edit`, `report-create` ✅ | `get_my_business_context`, `get_go_live_checklist` ✅, `quick_create_offer` ✅, `duplicate_offer`, `offers`, `offer_branches`, `submit_offer`, `owner_review_offer` (P1b), `set_offer_paused`, `get_business_cases`, `case_business_reply`, `case_student_reply`, `business_stats`, `get_device_today` |
+| Billing | `stripe-checkout` ✅, `stripe-webhook` ✅, `billing-choose-free` (P1b), `billing-resume` (P1b), `billing-loyalty-toggle` ✅ (FP Year 1), `billing-sync` (internal module `_shared/billing-sync.ts`) ✅, `stripe-portal` (P1b), `business-close` ✅ | `subscriptions`, `invoices`, `get_billing_summary` |
+| Admin | `admin-moderate`, `admin-edit`, `admin-restore`, `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-branch-move` (P1b), `admin-user-signout`, `admin-partner-decide`, `partner-payout-export`, `affiliate-import`, `revalidate-web`, `admin-refund-delayed-launch` (P1b), `appeal-decide` ✅, owner recovery action (ADM-76) | `admin_set_city_launch_date` (`0022`), fraud-flags view (`0022`), all `admin_*` RPCs, reference tables, `settings`, `feature_flags`, `app_config`, `legal_documents`, `help_articles`, `audit_log`, `appeals`, `privacy_complaints` |
 | Partner | `partner-apply` ✅, `partner-payout-details`, `partner-statement` (P1b) | `get_partner_summary`, `referrals`, `partner_earnings`, `partner_payouts` |
 | Appeals & complaints | `appeal-submit` ✅, `privacy-complaint-submit` ✅ | `appeals` (read own) |
 | Notifications | `notify` (internal) ✅, `resend-webhook`, `cron-dispatch` (internal) ✅ | `notifications`, `mark_all_notifications_read`, `notification_types`, `notification_preferences`, `business_mutes` |
@@ -883,7 +908,7 @@ components:
 | ✓ | Item |
 | ----- | ----- |
 | ☐ | Put all zod schemas from this spec into `packages/core/schemas/` and import them in Edge Functions (Deno import map) |
-| ☐ | Build `_shared/` once: auth context, zod wrapper, error mapper (§1.5, §2), idempotency (§1.6), rate limiter, logger without PII, Sentry |
+| ☑ | Build `_shared/` once: auth context, zod wrapper, error mapper (§1.5, §2), idempotency (§1.6), rate limiter, logger without PII (built in Stages E–F, INF-49). Still to add: Sentry (Stage G) and the timestamp `Z` helper (D75) |
 | ☑ | Add migration `0021_api_support.sql` (§14; called 0017 in this spec) and re-run the function grants (done in Stage F) |
 | ☐ | Create Stripe products and prices with the lookup keys in §10.0 **in test mode**, and test the full Founding Partner → year-2 renewal with **test clocks** (including a launch date move, the > 60-day refund, Guarantee extension, mid-term additions and removals, and failed payment) |
 | ☐ | Write contract tests: each Edge Function returns the documented errors for its main refusal paths |
@@ -895,9 +920,9 @@ components:
 
 1. Supabase manual identity linking and unlinking, and whether unlinking the last identity is blocked (§4.4).
 2. Supabase anonymous sign-in with CAPTCHA for staff devices (§9.8).
-3. `realtime.send` timing relative to commit (§7.6).
+3. ~~`realtime.send` timing relative to commit (§7.6).~~ Decided (D75): broadcasts are sent from the Edge Function after the RPC returns, never from SQL.
 4. Stripe: payment-mode Checkout with `setup_future_usage: 'off_session'` and invoice creation; a Subscription Schedule created for a future start date (`launch_at + 12 months`) with a forever coupon, and moving that start date when the launch moves or for the Guarantee (B3); `always_invoice` vs `none` proration on schedule and subscription updates (D31); full refund plus schedule cancellation for delayed launches; Smart Retries roughly matching 14 days.
-5. Google Places caching and storage terms, and current SKU pricing (§9.2).
+5. Google Places caching and storage terms, and current SKU pricing (§9.2). Decided (D75): `places-proxy` keeps only a short in-function cache, no cache table, and stores the place id; the portal loads Maps through a click-to-load wrapper.
 6. Each affiliate network's sub-ID parameter name (§7.4).
-7. Resend webhook signing (§13.5).
+7. Resend webhook header names (§13.5); the Svix signature on the raw body is decided.
 8. Consumer law on auto-renewal notices (DMCC Act 2024 subscription rules) before the first renewals in September 2028. This needs a solicitor.

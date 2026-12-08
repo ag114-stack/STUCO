@@ -197,6 +197,30 @@ Search Git history for the secret. If it was committed, rewriting history doesn'
 
 ⚠️ The UK Online Safety Act may apply to platforms with user-generated content. Check with a solicitor whether STUCO's business-posted offers and student comments bring it into scope, and what that requires.
 
+### 9.8 Locked-out owner recovery (ADM-76)
+
+Decided on 2026-12-08 (D66; founder decisions §2.10; OQ-GAP-10 closed). For an owner who has lost access to their login email or sign-in method. Social engineering is the main risk, so never act on an email request alone ([security-threat-model.md §5.6](../architecture/security-threat-model.md#56-business-account-recovery-and-ownership-changes-sg2)).
+
+| Step | Action |
+| ----- | ----- |
+| 1 | Open a support case. Note who asked, how, and which business. Slow down if there is pressure or urgency |
+| 2 | Verify **any two** of: **photo ID** of the owner; a **callback to the phone number on the Google listing or the STUCO profile** (never a number given in the request); the **Companies House record** or **proof of trading** (bank statement or utility bill in the business name) |
+| 3 | Fewer than two checks pass → refuse, explain what is needed, and leave the account unchanged |
+| 4 | Two checks pass → use the owner-recovery admin action (Stage G): reset the owner's login methods and revoke all their sessions |
+| 5 | Record the checks used in `audit_log` (the admin action writes the entry) and a short `internal_notes` description of the evidence. Never store copies of ID documents |
+| 6 | Email the business's other owners or managers, if any, that access was recovered |
+
+### 9.9 Six-year financial records purge (annual)
+
+Decided on 2026-12-08 (D50; OQ-GAP-17 closed). Billing, accounting and partner payout records are kept **6 years** and there is **no automatic deletion job**.
+
+| Step | Action |
+| ----- | ----- |
+| 1 | Once a year, run the read-only **"records due"** report (records older than 6 years) |
+| 2 | The accountant signs off the list before anything is deleted |
+| 3 | Delete in batches; write each batch's **counts** (never the records themselves) to `audit_log` |
+| 4 | The first purge is **not before 2033** |
+
 ---
 
 ## 10. Communication templates

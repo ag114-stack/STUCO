@@ -4,26 +4,31 @@
 
 ## STUCO Analytics Event Dictionary v1.0 (PostHog)
 
-**Based on:** Feature Specification v3.0 (F01–F37 "Track" lists) and PRQ v10, Technical Architecture §10.5, and the database design (seeded flags, account deletion). Updated for Stage C: strict opt-in (D57, D59), PRQ v11 (STU-83, BP-103–106, PTR-14/15, ADM-74/75).
+**Based on:** Feature Specification v3.0 (F01–F37 "Track" lists) and PRQ v10, Technical Architecture §10.5, and the database design (seeded flags, account deletion). Updated for Stage C: strict opt-in (D57, D59), PRQ v11 (STU-83, BP-103–106, PTR-14/15, ADM-74/75). Updated for the founder decisions of 2026-12-08 (D59, D68, D69; PRQ v11.1 BA-32): business and partner opt-in, staff devices never send analytics, system counters, decided naming fixes (pending, see [§9a](#9a-pending-dictionary-changes-d69)).
 **Who it's for:** the developer (to implement it) and the founder (for dashboards and KPIs).
 **Status:** draft v1.0. It becomes the typed catalogue in `packages/core/analytics`.
 
-**Summary of what this sets up:** a naming convention, a global property set, **148 events** (139 original + 9 Stage C; P1 and P1b; P2 events are marked as dormant), 7 funnels, 18 cohorts, a feature flag list and a privacy checklist. The things I decided myself are listed straight below. Please check them.
+**Summary of what this sets up:** a naming convention, a global property set, the event catalogue (P1 and P1b; P2 events are marked as dormant), 7 funnels, 18 cohorts, a feature flag list and a privacy checklist. The decisions are listed straight below; A1–A8 are now all decided.
+
+**Event count (D69):** the count is **generated from the `@stuco/core` dictionary** (`packages/core/src/analytics`), not written by hand. Until the generator lands with the Phase 2 catalogue change, the current count is the one the drift test asserts: **180 custom events in §3.1–3.16 plus 2 PostHog built-ins, and 10 dormant P2 events in §3.17** (the old header figure of 148 was wrong; OQ-GAP-50 closed).
 
 ---
 
-### 0. Decisions in this document (to confirm)
+### 0. Decisions in this document
 
 | # | Decision | Why |
 | ----- | ----- | ----- |
 | A1 | **A separate random `analytics_id`** per person (migration 0018) is used as the PostHog `distinct_id`, never the Supabase user ID. **Decided** (D59, OQ-IMP-06) | The Supabase user ID is a database key. A random ID kept only for analytics can be deleted or rotated without touching the database. It's still **pseudonymous personal data** under UK GDPR, not anonymous, so deletion requests still apply (§8) |
-| A2 | **Events that record outcomes are sent from the server, not the app** (redemptions, stamps, verification, billing, cases) | They're the source of truth. They can't be blocked by ad blockers or sent twice on retries. The redemption ID is used as `$insert_id` to remove duplicates |
-| A3 | **PostHog measures behaviour. Postgres measures records.** Finance, partner earnings, fraud flags and audit stay in SQL dashboards (F34) | Counts used for money or legal matters must come from the database |
-| A4 | **The raw search query is never sent.** Only its length, the result count and the matched category | People type names and phone numbers into search boxes |
-| A5 | **No coordinates of any kind.** Distance is sent as a band (e.g. `15_50m`), location as `city_slug` | D50, and "privacy first" (P3) |
-| A6 | Spec events that only repeat another event become a **property filter** instead (e.g. `limited_redeemed` becomes `redemption_confirmed` where `is_limited = true`) | Fewer events and one source of truth. A rename table is in §9 |
-| A7 | Autocapture and session replay are **off**. Mobile screen names have IDs removed | Stops text and offer IDs leaking through URLs |
-| A8 | **Strict opt-in everywhere. Decided** (D57, D59, closes OQ-ARCH-12). PostHog is only initialised after explicit consent: web Analytics cookie category, or the app's unticked sign-up opt-in / Settings → Privacy toggle (STU-83). Default Off. Turning it off stops capture immediately. Lawful basis: consent | UK GDPR and PECR. Consent is recorded in `consent_records` (`analytics`) and `profiles.analytics_opt_in`, which the server checks |
+| A2 | **Events that record outcomes are sent from the server, not the app** (redemptions, stamps, verification, billing, cases), and only for people who have opted in (A8). **Decided** (D69, founder decisions 2026-12-08 §2.8) | They're the source of truth. They can't be blocked by ad blockers or sent twice on retries. The redemption ID is used as `$insert_id` to remove duplicates |
+| A3 | **PostHog measures behaviour. Postgres measures records.** Finance, partner earnings, fraud flags and audit stay in SQL dashboards (F34). **Decided** (D69) | Counts used for money or legal matters must come from the database |
+| A4 | **The raw search query is never sent.** Only its length, the result count and the matched category. **Decided** (D69) | People type names and phone numbers into search boxes |
+| A5 | **No coordinates of any kind.** Distance is sent as a band (e.g. `15_50m`), location as `city_slug`. IP capture and GeoIP enrichment are off. **Decided** (D59, D69) | D50, and "privacy first" (P3) |
+| A6 | Spec events that only repeat another event become a **property filter** instead (e.g. `limited_redeemed` becomes `redemption_confirmed` where `is_limited = true`). **Decided** (D69) | Fewer events and one source of truth. A rename table is in §9 |
+| A7 | Autocapture and session replay are **off**. Mobile screen names have IDs removed. **Decided** (D69) | Stops text and offer IDs leaking through URLs |
+| A8 | **Strict opt-in everywhere. Decided** (D57, D59, closes OQ-ARCH-12). PostHog is only initialised after explicit consent: web Analytics cookie category, or the app's unticked sign-up opt-in / Settings → Privacy toggle (STU-83). Default Off. Turning it off stops capture immediately. Lawful basis: consent | UK GDPR and PECR. Consent is recorded in `consent_records` (`analytics`) and `profiles.analytics_opt_in`, which the server checks. **Business users and partners** opt in too (D59, founder decisions 2026-12-08 §2.8): `analytics_opt_in` (+ `analytics_opt_in_at`) on `business_users` and `partner_users`, default false (migration `0022`, Phase 2). On the web their consent comes from the cookie banner (INF-17 covers the business portal and partner pages); in the Business app owners and managers get a toggle, default Off (BA-32). **Staff devices never send analytics** |
+| A9 | **Anonymous system counters** (`S∅`) are allowed whatever the opt-in: `distinct_id = 'system'`, `$process_person_profile: false`, and **no user ID, business ID, email or other personal data**, only counts and outcome labels. **Decided** (D59; closes OQ-DEC-26) | They describe how the system behaves, not a person, so they need no consent. Any `S∅` event that today carries a person or business identifier must drop it (pending, see below) |
+| A10 | **No Group Analytics add-on.** Business and city are plain properties (`business_id`, `city_slug`), not PostHog groups. **Decided** (D69) | Cost, and it would attach business identities to events that do not need them |
+| A11 | **Inferred property types are acceptable for P1** (OQ-DEC-27 rules in `packages/core/src/analytics/events.ts`). **Every P2 flag stays off until its events have explicit types** written in this dictionary. **Decided** (D69) | The typed catalogue already resolves untyped shorthand safely; dormant P2 events have no real source yet |
 
 ---
 
@@ -39,41 +44,41 @@
 | P2 events can be defined now but stay dormant behind flags | `push_opened` | — |
 | **New events need a PR** that updates this document and the typed catalogue. A lint rule rejects event names that aren't in the catalogue | — | `posthog.capture("test")` |
 
-**Sources:** `C` = sent from the app or web client. `S` = sent from an Edge Function after the RPC succeeds (posthog-node). `S∅` = personless system event (`distinct_id = "system"`, `$process_person_profile: false`, ⚠️ verify PostHog personless event support on your plan).
+**Sources:** `C` = sent from the app or web client. `S` = sent from an Edge Function after the RPC succeeds (posthog-node). `S∅` = personless system counter (`distinct_id = "system"`, `$process_person_profile: false`, no user ID, business ID, email or other personal data; counts and outcome labels only, A9).
 
-**Consent gate (A8):** `C` events only exist once PostHog has been initialised after opt-in. `S` events are sent **only if the person has opted in** (the shared `_shared/analytics.ts` helper reads `profiles.analytics_opt_in` on the server and drops the event otherwise; it never trusts a client flag). Business users and partners have no stored opt-in yet, so their `S` events are dropped until one exists (⚠️ open question). `S∅` events carry no person. Because analytics are opt-in, PostHog sees a sample of users: KPIs that need full counts are cross-checked in Postgres (A3).
+**Consent gate (A8):** `C` events only exist once PostHog has been initialised after opt-in. `S` events are sent **only if the person has opted in** (the shared `_shared/analytics.ts` helper reads `profiles.analytics_opt_in` on the server and drops the event otherwise; it never trusts a client flag). Business users and partners opt in through `business_users.analytics_opt_in` / `partner_users.analytics_opt_in` (default false; migration `0022`, Phase 2; OQ-GAP-56 closed); until the columns exist their `S` events are dropped. **Staff devices never send analytics** (no `C` or `S` events from staff mode). `S∅` events carry no person. Because analytics are opt-in, PostHog sees a sample of users: KPIs that need full counts are cross-checked in Postgres (A3).
 
-**Who the `distinct_id` is for business lifecycle server events:** the user who performed the action. If there's no acting user (e.g. an admin approval), use the business's **primary owner's** `analytics_id`, with `actor: "stuco"` as a property.
+**Who the `distinct_id` is for business lifecycle server events:** the user who performed the action, only if that user has opted in. If there's no acting user (e.g. an admin approval), use the business's **primary owner's** `analytics_id`, with `actor: "stuco"` as a property, and only if that owner has opted in; otherwise the event is dropped (or, where only a count is needed, sent as an `S∅` counter with no business ID).
 
 ---
 
 ## 2. Global properties
 
-Every event carries these. They're set once as super properties in the client, or added by the shared `_shared/analytics.ts` helper on the server.
+These are set once as super properties in the client, or added by the shared `_shared/analytics.ts` helper on the server. **Not every event carries all of them**: the **Surface** column says where each one is required (D69; OQ-GAP-54 closed). `S∅` system counters carry only `app`, `platform`, `env`, `market`, `source` and, where relevant, `city_slug`.
 
-| Property | Type | Example | Notes |
-| ----- | ----- | ----- | ----- |
-| `distinct_id` | str (uuid) | `5f1c…` | `analytics_id` (A1). Before login (and only after consent), PostHog's anonymous ID |
-| `app` | enum | `student` | `student` · `business` · `web_public` · `web_portal` · `admin` · `partner` · `edge` |
-| `platform` | enum | `ios` | `ios` · `android` · `web` · `server` |
-| `app_version` | str | `1.2.0` | Native version |
-| `ota_update_id` | str | `a1b2…` | EAS Update ID, so OTA regressions can be found |
-| `env` | enum | `production` | Staging uses a **separate PostHog project** |
-| `market` | enum | `GB` | F33 |
-| `city_slug` | str | `bath` | Home city or chosen city. **Never from GPS** |
-| `tier` | enum | `verified_student` | `guest` · `member` · `verified_student` · `alumni` (student app) |
-| `student_intent` | bool | `true` | Answer to "Are you a student?" |
-| `role` | enum | `manager` | `owner` · `manager` · `staff_device` (business app and portal) |
-| `business_id` | uuid | `…` | Active business (business app and portal) |
-| `branch_id` | uuid | `…` | Active branch where relevant |
-| `plan` | enum | `founding_partner` | Business context only |
-| `locale` | str | `en-GB` |  |
-| `source` | enum | `client` | `client` · `server` |
-| `is_internal` | bool | `false` | `true` for STUCO staff and test accounts. Filtered out of every dashboard |
+| Property | Type | Example | Surface | Notes |
+| ----- | ----- | ----- | ----- | ----- |
+| `distinct_id` | str | `5f1c…` | all (identity) | Typed `string`, not uuid (D69): `analytics_id` (A1), PostHog's anonymous ID before login (only after consent), or `system` for `S∅` counters. Staff devices send no events, so the old `staff_{device_id}` form is no longer used |
+| `app` | enum | `student` | all | `student` · `business` · `web_public` · `web_portal` · `admin` · `partner` · `edge` |
+| `platform` | enum | `ios` | all | `ios` · `android` · `web` · `server` |
+| `app_version` | str | `1.2.0` | native only | Native version |
+| `ota_update_id` | str | `a1b2…` | native only | EAS Update ID, so OTA regressions can be found |
+| `env` | enum | `production` | all | Staging uses a **separate PostHog project** |
+| `market` | enum | `GB` | all | F33 |
+| `city_slug` | str | `bath` | all where known | Home city or chosen city. **Never from GPS** |
+| `tier` | enum | `verified_student` | student only | `guest` · `member` · `verified_student` · `alumni` (student app) |
+| `student_intent` | bool | `true` | student only | Answer to "Are you a student?" |
+| `role` | enum | `manager` | business only | `owner` · `manager` (business app and portal; staff devices send nothing) |
+| `business_id` | uuid | `…` | business only | Active business (business app and portal). Never on `S∅` counters |
+| `branch_id` | uuid | `…` | business only, where relevant | Active branch |
+| `plan` | enum | `founding_partner` | business only | Business context only |
+| `locale` | str | `en-GB` | client |  |
+| `source` | enum | `client` | all | `client` · `server` |
+| `is_internal` | bool | `false` | all | `true` for STUCO staff and test accounts. Filtered out of every dashboard |
 
 **Person properties** (set with `$set`, limited to these): `tier`, `student_intent`, `home_city_slug`, `university_id`, `signup_month` (`2027-09`), `is_referred` (bool), `partner_type`, `is_18_plus`. Business users: `role_highest`, `business_count`. **Nothing else.**
 
-**Groups:** `business` and `city` as PostHog groups, if group analytics is on your plan (⚠️ verify: it's been a paid add-on). If it isn't, use the `business_id` and `city_slug` properties.
+**Groups:** none. **No Group Analytics add-on** (D69, A10): use the `business_id` and `city_slug` properties.
 
 ---
 
@@ -411,7 +416,7 @@ Columns: **Event · Trigger · Properties** (`name:type=example`) · **Src** · 
 
 ## 7. Feature flags
 
-PostHog is the main flag tool. Flags marked **Mirror** must also exist in `public.feature_flags`, so Edge Functions and SQL can read them without calling PostHog. The seeded list is from DB Part 5a. Flags marked *new* are my proposals, so add them to the seed.
+Flags marked **Mirror** live in `public.feature_flags`, so Edge Functions and SQL read them without calling PostHog. **Kill switches and every security- or money-relevant flag are read from `public.feature_flags`, never from PostHog** (D59, founder decisions 2026-12-08 §2.8; OQ-VER-33): PostHog is not initialised for people who have not opted in, so it cannot be the source of a switch that must work for everyone. PostHog-only flags (no Mirror) are limited to UI release flags and experiments for opted-in users, and the UI falls back to the safe default without them. The seeded list is from DB Part 5a; the three kill switches were seeded in `0021`.
 
 | Key | Type | Default | Phase | Mirror | Controls |
 | ----- | ----- | ----- | ----- | ----- | ----- |
@@ -423,18 +428,19 @@ PostHog is the main flag tool. Flags marked **Mirror** must also exist in `publi
 | `ntf_push_prompt` | Release | off | P2 | ✅ | Push permission prompt |
 | `ntf_marketing` · `ntf_business` · `ntf_followed` · `ntf_events` · `ntf_weekly_email` · `ntf_sponsored` | Release | off | P2 | ✅ | Notification types (checked in `notify`) |
 | `boost` · `brand_console` | Release | off | P2 | ✅ | Paid promotion, brand tools |
-| `kill_swipe_redemption` *new* | Kill switch | off | P1 | ✅ | Forces method B fallback if swipe misbehaves |
-| `kill_code_reveal` *new* | Kill switch | off | P1 | ✅ | Stops method C reveals |
-| `kill_affiliate` *new* | Kill switch | off | P1 | ✅ | Hides Brands & Online |
-| `onboarding_tips` *new* | Release | off | P1b | — | First-run tips (STU-70) |
-| `app_rating_prompt` *new* | Release | off | P1b | — | Store rating prompt (STU-69) |
+| `kill_swipe_redemption` | Kill switch | off | P1 | ✅ | Forces method B fallback if swipe misbehaves (seeded in `0021`) |
+| `kill_code_reveal` | Kill switch | off | P1 | ✅ | Stops method C reveals (seeded in `0021`) |
+| `kill_affiliate` | Kill switch | off | P1 | ✅ | Hides Brands & Online (seeded in `0021`) |
+| `onboarding_tips` *new* | Release | off | P1 | — | First-run tips (STU-70). STU-70 moved to P1 (IN) on 2026-12-08, so the tips ship at launch; this PostHog flag is only a rollout aid for opted-in users, and people without analytics consent see the tips by default |
+| `app_rating_prompt` *new* | Release | off | P1 | — | Store rating prompt (STU-69). STU-69 moved to P1 (IN) on 2026-12-08; as above, the prompt does not depend on PostHog for people without consent |
 | `redemption_feedback` *new* | Release | off | P1b | — | 👍/👎 after redemption |
 | `exp_feed_row_order` *new* | Experiment | control | P1b | — | Test row order on Discover |
 | `exp_quick_create_templates` *new* | Experiment | control | P1b | — | Test template order and wording |
 
 **Flag rules:**
 
-* Security-relevant flags are always **checked on the server**.
+* Security-relevant flags and kill switches are always **checked on the server**, from `public.feature_flags`.
+* P1b features keep their flag **off** and never appear in production UI (Bath Lite scope v2). **Every P2 flag stays off until its events have explicit types in this dictionary** (D69).
 * Client flags are cached, and UI defaults to the safe "off" state if PostHog can't be reached.
 * Experiments only use non-personal properties for targeting (`city_slug`, `tier`, `platform`).
 * Every flag that's been fully rolled out for 30 days is removed from the code.
@@ -451,16 +457,18 @@ PostHog is the main flag tool. Flags marked **Mirror** must also exist in `publi
 | ☐ | **No free text:** report comments, case messages, search queries, business descriptions, reasons for stamp corrections (A4) |
 | ☐ | `distinct_id = analytics_id`. `identify()` is never called with the Supabase ID or an email (A1) |
 | ☐ | PostHog **EU** host. Separate production and staging projects |
-| ☐ | Project settings: **discard client IP**, **GeoIP enrichment off**, autocapture off, session replay off, person profiles "identified only" (⚠️ verify the setting names in the current PostHog UI) |
+| ☐ | Project settings: **discard client IP**, **GeoIP enrichment off** (both decided, D59), autocapture off, session replay off, person profiles "identified only", no Group Analytics add-on (⚠️ verify the setting names in the current PostHog UI, OQ-VER-19) |
 | ☐ | Mobile `$screen` names have route parameters removed. Web `$pageview` URLs have query strings and IDs removed (custom `sanitize_properties`) |
 | ☐ | **Web:** PostHog is not initialised until the Analytics cookie category is accepted (D57, INF-17). Equal-weight Accept all / Reject all / Customise; Analytics default Off. Rejecting means no PostHog at all. "Cookie settings" in the footer withdraws consent and stops capture immediately |
 | ☐ | **Apps:** strict opt-in (D59, STU-83). PostHog is not initialised until the user ticks the unticked sign-up box or turns on Settings → Privacy → App analytics (default Off). Turning it off calls `posthog.optOut()` and stops capture immediately |
-| ☐ | **Server events:** `_shared/analytics.ts` drops every `S` event for a person who hasn't opted in (`profiles.analytics_opt_in` false, or no stored opt-in for business and partner users). Tested in CI |
+| ☐ | **Business portal, partner pages and Business app:** business users and partners are opted out by default. Web consent comes from the cookie banner (INF-17 covers the portal and partner pages); the Business app has an owner/manager toggle, default Off, logged in `consent_records` (BA-32). Stored as `business_users.analytics_opt_in` / `partner_users.analytics_opt_in` (+ `_at`), default false (migration `0022`) |
+| ☐ | **Server events:** `_shared/analytics.ts` drops every `S` event for a person who hasn't opted in (`profiles.analytics_opt_in`, `business_users.analytics_opt_in` or `partner_users.analytics_opt_in` false or missing). Tested in CI |
+| ☐ | **System counters (`S∅`)** carry no user ID, business ID, email or other personal data: counts and outcome labels only (D59, A9) |
 | ☐ | **Account deletion:** `cron-dispatch` deletes the PostHog person by `analytics_id` as part of the deletion steps. Data exports note that analytics are pseudonymous |
 | ☐ | PostHog data retention set to match the privacy notice (proposed 24 months, ⚠️ verify plan options) |
 | ☐ | Sentry and PostHog both scrub the same patterns. Server events never include request bodies |
-| ☐ | Staff device events use `staff_{device_id}`, not the staff member's identity |
-| ☐ | Businesses never see per-student analytics. Dashboards shared with businesses come from Postgres with the "under 10 hidden" rule (F23) |
+| ☐ | **Staff devices never send analytics** (D59): no PostHog in staff mode and no event attributed to a staff device. Outcomes of a staff scan are recorded once on the server for the student (if opted in) or as an `S∅` counter |
+| ☐ | Businesses never see per-student analytics. Dashboards shared with businesses come from Postgres. The "under 10 hidden" rule applies to **people-counts only**; redemption and stamp totals are always shown (D68, F23) |
 | ☐ | PostHog listed as a processor in the privacy notice and ROPA, with a DPA signed (legal pack) |
 
 ---
@@ -493,6 +501,24 @@ PostHog is the main flag tool. Flags marked **Mirror** must also exist in `publi
 | `content_created` | `offer_submitted` / `punch_card_template_submitted` |
 | `owner_approval_given` | `offer_owner_reviewed` |
 | `welcome_unlocked`, `drop_*`, `claim_*` | **Removed** (no claiming, one offer type, D20) |
+
+---
+
+## 9a. Pending dictionary changes (D69)
+
+**Decided** by the founder on 2026-12-08 (§2.8; D69) but **not yet applied to §3**, because `packages/core/test/analytics/catalogue-drift.test.ts` parses the §3 tables against the typed catalogue in `packages/core/src/analytics/events.ts`. Each change lands in §3 **together with** the catalogue change in Phase 2 (OQ-GAP-83). Until then §3 describes what the catalogue does today.
+
+| # | Change | Closes | Example |
+| ----- | ----- | ----- | ----- |
+| P1 | **Use API error codes everywhere** in `reason` and `result` values (the codes clients see, not SQL names) | OQ-GAP-49 | `fp_checkout_blocked.reason`: `fp_already` (not `already_founding_partner`); `partner_application_blocked.reason`: `partner_code_taken`; `signup_blocked.reason`: `under_minimum_age`, `install_signup_limit`; `scan_performed.result`: `qr_replayed` |
+| P2 | **Split paired rows** (`a / b`) so each event owns its props | OQ-GAP-51 | `app_rating_prompt_shown` has no `response`; `join_brand_requested` has no `approved` / `hours_to_decide`; `owner_invite_sent.days_acting` moves to the event that owns it; check `claim_invite_opened.days_since_invite` |
+| P3 | **Close every enum against its DB enum** in `0001` (or list its values); decide whether the free-form `string[]` props become token enums | OQ-GAP-52 | `method`, `audience`, `check_method`, `frequency`, `geo_result`, `reason`, `actor_role`, `plan`, `quantity_mode`, `partner_type`, §2 `env` and `market` |
+| P4 | **One canonical name and value list per concept** | OQ-GAP-53 | `clock_offset_band` everywhere (values `lt_30s\|30_90s\|gt_90s`); one `actor` type; `offer_viewed.branch_id` typed the same in §3.3 and §10; `offer_sold_out.scope` uses the DB values `shared\|per_branch`; `redemption_confirmed.method` follows `public.redemption_method`; §2 `tier` vs `public.user_tier` (`guest` is client-only) |
+| P5 | **Past-tense renames** | OQ-GAP-55 | `business_first_redemption` → `business_first_redemption_recorded` · `search_no_results` → `search_returned_empty` · `billing_mid_term_change` → `billing_mid_term_changed` (and the §9 row `no_results` → `search_returned_empty`) |
+| P6 | **§2 globals marked by surface; `distinct_id` typed `string`** | OQ-GAP-54 | Applied to §2 prose and table in this change (§2 is not parsed); the catalogue's identity types follow in Phase 2 |
+| P7 | **Header event count generated** from the `@stuco/core` dictionary | OQ-GAP-50 | The header states the drift-tested count until the generator exists |
+| P8 | **System counters carry no identifiers** (A9): any `S∅` event that has `business_id`, a user ID or another identifier loses it | OQ-DEC-26 | Check `appeal_decided`, `partner_application_blocked` and the other `S∅` rows |
+| P9 | **Staff devices never send analytics**: remove the `staff_` `distinct_id` path in the catalogue's identity helper and any `C` event sent from staff mode | D59 | `packages/core/src/analytics/identity.ts`; §3.13 rows |
 
 ---
 
@@ -531,6 +557,6 @@ export function track<E extends keyof AnalyticsEvents>(event: E, props: Analytic
 
 **Next steps:**
 
-1. Check A1–A8 and the 9 new flags. If you're happy, add the `analytics_id` columns and the new flags to the seed.
+1. A1–A11 are decided (D59, D69). The `analytics_id` columns exist (`0018`) and the three kill switches are seeded (`0021`); the business and partner opt-in columns come in `0022`. Apply the §9a pending changes with the catalogue in Phase 2.
 2. The developer creates the typed catalogue from §3 during Sprint 0.
 3. Lawful basis is decided: analytics are strict opt-in (consent) on web and in the apps (D59). Build the consent gate (A8) before any `track()` call ships.

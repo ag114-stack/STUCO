@@ -2,21 +2,21 @@
 
 > Source: STUCO User Flows v1.0 — Batch 2.
 
-Each flow references the API spec (Edge Function and RPC names) and is marked against the Bath Lite scope agreement:
+Each flow references the API spec (Edge Function and RPC names) and is marked against [Bath Lite scope v2](../product/bath-lite-scope.md) (founder decisions 2026-12-08 §1):
 
-* ✅ **IN**: part of the launch build
-* ⏩ **LATER**: designed now, built after Bath Lite (a manual workaround exists at launch)
+* ✅ **IN**: built and tested for the Bath launch
+* ⏩ **P1b** (was "LATER"): built after launch; may have schema stubs, its feature flag defaults off and it never appears in production UI. A manual workaround exists at launch
 
 | # | Flow | Bath Lite |
 | ----- | ----- | ----- |
-| 13 | Business sign-up wizard (owner / acting owner / join brand) | ✅ owner path · ⏩ acting owner and join brand |
+| 13 | Business sign-up wizard (owner / acting owner / join brand) | ✅ owner path · ⏩ P1b acting owner and join brand (claim invites at launch, Flow 14) |
 | 14 | Claim invite (profile set up by STUCO) | ✅ |
 | 15 | Staff device linking | ✅ |
 | 16 | Quick Create | ✅ |
-| 17 | Full offer form ("More options") | ✅ simplified |
+| 17 | Full offer form ("More options") | ✅ simplified (per-branch limits IN) |
 | 18 | Live edit → changes pending | ✅ |
-| 19 | Manager vs owner permissions | ⏩ (owner + staff only at launch) |
-| 20 | Issues inbox reply | ✅ portal · ⏩ in the app |
+| 19 | Manager vs owner permissions | ✅ (owner, manager and staff at launch, D63) |
+| 20 | Issues inbox reply | ✅ portal and app |
 
 ---
 
@@ -94,7 +94,7 @@ flowchart TD
 | Licences and insurance | The owner confirms in the business terms that the licences and insurance their offers need are in place. No documents are uploaded |
 | Business doesn't want to appear in STUCO promotion | Settings → Marketing opt-out (BP-103). It applies to future campaigns and STUCO promotional kits only; printed materials already out aren't recalled |
 
-**Bath Lite workaround:** acting owner and join brand are LATER. At launch the founder creates these businesses with a claim invite (Flow 14). The 60-day owner-invite reminder and the D62 restrict-or-suspend review belong to the LATER acting-owner path.
+**Bath Lite workaround:** acting owner, join brand and owner handover (BP-96, BP-97, BP-98, ADM-72) are **P1b** (scope v2). At launch the founder creates these businesses and sends claim invites (Flow 14). The 60-day owner-invite reminder, the acting-owner restrictions (capability checks on `owner_confirmed`: no publishing, billing or team invites, no new status value; D62) and the restrict-or-suspend review belong to the P1b acting-owner path.
 
 **Track:** `biz_signup_started`, `biz_step_completed {step}`, `biz_duplicate_found`, `biz_brand_match`, `biz_submitted`, `fp_checkout_started`, `fp_checkout_completed`
 
@@ -102,15 +102,15 @@ flowchart TD
 
 ## Flow 14: Claim invite (profile set up by STUCO)
 
-**Description:** the founder or an admin builds a business profile and offers in advance, then sends the owner a link. This is the **main way Bath businesses join at launch**.
+**Description:** the founder or an admin builds a business profile and offers in advance, then sends the owner a link. This is the **main way Bath businesses join at launch**, and the launch workaround for the P1b acting-owner, join-brand and owner-handover paths (Flow 13) and for branch moves (Flow 22).
 
-**Entry points:** email or WhatsApp link `business.stuco.app/claim/{token}`
+**Entry points:** email or WhatsApp link `stuco.app/business/claim/{token}` (D64; the web route `/business/claim/[token]`). Short links on `business.stuco.app` redirect to it. The invite records its channel (`email` or `whatsapp_link`).
 
 **Success:** the owner controls the account, `owner_confirmed = true`, and the business is live if the admin had already approved it.
 
 ```mermaid
 flowchart TD
-  A[Admin: admin-business-create<br/>profile + branch + offers] --> B[invite-send kind: claim_business<br/>email or WhatsApp link]
+  A[Admin: admin-business-create<br/>profile + branch + offers] --> B[invite-send kind: claim_business<br/>channel recorded: email or whatsapp_link]
   B --> C([Owner opens link])
   C --> D{Token valid?}
   D -- Expired after 14 days --> D1[This link has expired. Ask STUCO for a new one]
@@ -121,11 +121,11 @@ flowchart TD
   F1 --> G
   F -- Yes --> G{Email matches invite?}
   G -- No, sent by email --> G1[Wrong account. Switch login or contact us]
-  G -- No, WhatsApp link --> G2[Accepted, flagged for admin phone check<br/>ADM-27]
+  G -- No, whatsapp_link --> G2[Accepted, flagged for the ADM-27<br/>ownership check]
   G -- Yes --> H[invite-accept → becomes owner]
   G2 --> H
   H --> I[Review profile, branch, offers<br/>edit anything]
-  I --> J[Choose check method A/B/C]
+  I --> J["Choose check method: Both A+B (default) · A · B · C"]
   J --> K["Accept business terms, confirm licences and insurance (no upload)"]
   K --> L{Plan}
   L -- Free --> M
@@ -141,7 +141,7 @@ flowchart TD
 | ----- | ----- |
 | Owner edits an offer STUCO wrote, before approval | Normal draft editing. No review loop until submit |
 | Owner edits text on an offer that's already live | Goes to "Changes pending" (Flow 18) |
-| Owner forwards the link to a colleague | Email-sent invites require a matching email. WhatsApp invites are checked by admin |
+| Owner forwards the link to a colleague | Email-sent invites require a matching email (`invite_email_mismatch`). Only a `whatsapp_link` invite may be accepted with a different email, and the claim is flagged for the ADM-27 ownership check (D64; OQ-GAP-58 closed) |
 | Owner never claims | Admin sees "unclaimed" in the business list and can resend. The profile can stay hidden until claimed (admin's choice) |
 
 **Track:** `claim_invite_sent {channel}`, `claim_opened`, `claim_completed`, `claim_expired`
@@ -150,7 +150,7 @@ flowchart TD
 
 ## Flow 15: Staff device linking
 
-**Description:** an owner (or a manager, LATER) links a shop phone or tablet as a scan-only staff device using a QR code that changes every 60 s and works once.
+**Description:** an owner (or a manager, for their own branches; D63) links a shop phone or tablet as a scan-only staff device using a QR code that changes every 60 s and works once.
 
 **Entry points:** Business app → More → Team → Add staff device · portal → Team
 
@@ -200,7 +200,7 @@ flowchart TD
 
 ## Flow 16: Quick Create
 
-**Description:** an owner (or a manager within their branches, LATER) publishes an offer in under 60 seconds in three steps.
+**Description:** an owner (or a manager within their own branches; D63) publishes an offer in under 60 seconds in three steps.
 
 **Entry points:** Business app → Offers → ＋ Create · portal → Offers → New · sign-up wizard step 5 · "Run this again" on a past offer
 
@@ -250,7 +250,7 @@ flowchart TD
 
 ## Flow 17: Full offer form ("More options")
 
-**Description:** the same component as Quick Create with every section open. Used in the portal for full control. In Bath Lite, per-branch limits are LATER.
+**Description:** the same component as Quick Create with every section open. Used in the portal for full control. Per-branch limits (total and daily, BP-32) are **IN** at launch (scope v2; supersedes the earlier "per-branch limits LATER") and are enforced in the redeem RPC.
 
 **Entry points:** portal → Offers → New (full mode) · "More options" in Quick Create · editing a draft
 
@@ -258,17 +258,17 @@ flowchart TD
 flowchart TD
   A([Full form]) --> S1[1 Basics: title, description, image, category]
   S1 --> S2[2 Who: audience, 18+, branches in your scope]
-  S2 --> S3[3 How staff check it: A / B / C / online]
+  S2 --> S3["3 How staff check it (D11): Both A+B (default) · A swipe · B staff scan · C code / online<br/>business default pre-selected"]
   S3 --> S3a{Method}
-  S3a -- A swipe --> S3b[Allow swipe toggle]
+  S3a -- "Both A+B or A swipe" --> S4
   S3a -- C till code --> S3c[Enter code + reveal only at branch toggle<br/>sharing warning if Students only]
   S3a -- Online --> S3d[Link or online code]
-  S3a -- B scan --> S4
+  S3a -- B staff scan --> S3b["Suggested for high-value offers<br/>a swipe is refused: swipe_not_allowed"]
   S3b --> S4
   S3c --> S4
   S3d --> S4
   S4[4 When: start now / schedule · end date · valid days and times]
-  S4 --> S5[5 Quantity and limits:<br/>unlimited or first N · shared / ⏩ per branch<br/>frequency · cooldown ≥ 5 min · total and daily limits]
+  S4 --> S5[5 Quantity and limits:<br/>unlimited or first N · shared / per branch<br/>frequency · cooldown ≥ 5 min ·<br/>total and daily limits, overall and per branch]
   S5 --> S6[6 Preview as students see it]
   S6 --> T{Save draft or submit}
   T -- Draft --> T1([Draft])
@@ -288,7 +288,8 @@ flowchart TD
 | ----- | ----- |
 | Valid times outside opening hours | Allowed, but preview warns "Your shop is closed at this time" |
 | Scheduled start before approval happens | Approved after the start time → goes live immediately |
-| Manager edits an offer covering other branches (LATER) | Read-only, labelled "Managed by owner" |
+| Manager edits an offer covering other branches | Read-only, labelled "Managed by owner" (managers are IN at launch, D63) |
+| Per-branch limit reached | "All gone" only at that branch; other branches keep redeeming (BP-32) |
 | Two people edit the same draft | Version check on save → `version_conflict` |
 
 **Track:** `offer_form_section_completed {section}`, `offer_submitted {mode: full}`
@@ -337,9 +338,9 @@ flowchart TD
 
 ---
 
-## Flow 19: Manager vs owner permissions ⏩
+## Flow 19: Manager vs owner permissions ✅
 
-**Description:** shows what each role sees and can do. At Bath Lite launch only **Owner** and **Staff** exist. Managers arrive after acceptance. The diagram drives screen visibility: buttons a role can't use are hidden, and the server checks everything again.
+**Description:** shows what each role sees and can do. **Owner, Manager and Staff all exist at launch** (scope v2, D63; BP-24, BP-25, BP-78, BP-81), with the `manager` invite kind and `team-remove`. Managers have a fixed set of rights at launch; per-manager permission switches (BP-79) and owner approval of manager content (BP-80) are P1b. Staff mode is **scan only**. The diagram drives screen visibility: buttons a role can't use are hidden, and the server checks everything again. (This settles the old "owner only" / "owner + staff only" conflict, OQ-SCOPE-03.)
 
 **Entry points:** owner invites a manager (portal → Team) · any screen after login, resolved by `get_my_business_context`
 
@@ -347,23 +348,22 @@ flowchart TD
 flowchart TD
   A([Login to Business app / portal]) --> B[get_my_business_context]
   B --> C{Role}
-  C -- Staff device --> S[Scan screen only<br/>scan · today · help]
+  C -- Staff device --> S["Scan only (D63)<br/>scan · stamp · today's activity · training mode · help<br/>never pause, edit or billing"]
   C -- Owner --> O[All tabs, all branches]
-  C -- Manager --> M[Tabs filtered by permission switches]
+  C -- Manager --> M[Fixed manager rights, own branches only<br/>permission switches P1b]
   O --> O1[Brand profile · branches · team ·<br/>billing · Loyalty · close account]
   O --> O2[Offers, Issues, Stats, devices<br/>for every branch]
-  M --> M1{Switch on?}
-  M1 -- content --> M2[Create/edit offers and branch profile<br/>own branches only]
-  M1 -- issues --> M3[Issues inbox: own branches]
-  M1 -- stats --> M4[Stats: own branches, no online redemptions]
-  M1 -- devices --> M5[Link/revoke staff devices: own branches]
+  M --> M2[Create/edit/pause offers and branch profile<br/>own branches only]
+  M --> M3[Issues inbox: own branches]
+  M --> M4[Stats: own branches, no online redemptions]
+  M --> M5[Link/revoke staff devices: own branches]
   M2 --> M6{Offer covers other branches?}
   M6 -- Yes --> M7[Read-only: Managed by owner]
   M6 -- No --> M8[Editable]
-  M --> MX[Never: billing, brand profile,<br/>invite managers, transfer, close account]
+  M --> MX[Never: billing, team management, Loyalty switch,<br/>brand profile, transfer, close account]
 
   subgraph Invite manager
-    I1([Owner: Team → Invite]) --> I2[Email + branches + switches]
+    I1([Owner: Team → Invite]) --> I2[Email + branches]
     I2 --> I3[invite-send kind: manager, 7 days]
     I3 --> I4{Invitee accepts?}
     I4 -- Yes --> I5[invite-accept → manager]
@@ -382,9 +382,10 @@ flowchart TD
 | Owner tries to remove themselves as last owner | `last_owner` error |
 | Owner closes the business account | Live and scheduled offers end, staff devices are revoked, all stamps and unclaimed rewards expire immediately (D31) and the 30% lifetime discount ends permanently (D30). Only an owner (or an admin) can do this |
 | Manager has one branch | No branch switcher shown |
+| Staff device tries to pause or edit an offer | Not offered in staff mode; the server refuses it anyway (D63) |
 | Single-location business | The word "branch" never appears. Managers are possible but rarely needed |
 
-**Track:** `manager_invited`, `manager_accepted`, `permission_changed {switch}`, `manager_removed`
+**Track:** `manager_invited`, `manager_accepted`, `permission_changed {switch}` (P1b, with BP-79), `manager_removed`
 
 ---
 
@@ -392,14 +393,14 @@ flowchart TD
 
 **Description:** a student report becomes a case. The business replies within 48 h and can mark it fixed. STUCO decides the outcome, and the business can appeal an upheld outcome, strike or automatic pause within 14 days (D47, BP-104).
 
-**Entry points:** inbox message or email "New report about your offer" · portal → Issues · ⏩ Business app → Issues
+**Entry points:** inbox message or email "New report about your offer" · portal → Issues · Business app → Issues (BA-22, IN at launch)
 
 ```mermaid
 flowchart TD
   A[Student report → create_report] --> B{Open case for same offer + branch<br/>in last 24 h?}
   B -- Yes --> B1[Added to existing case<br/>report_count + 1]
   B -- No --> C[New case · deadline +48 h<br/>high priority if Store refused]
-  C --> D[Business notified: inbox + email<br/>owners + managers with Issues switch]
+  C --> D[Business notified: inbox + email<br/>owners + managers of that branch]
   B1 --> E
   D --> E([Business opens Issues])
   E --> F[get_business_cases<br/>reason, offer, branch, first names, comments<br/>no contact details, no photos]
@@ -419,10 +420,11 @@ flowchart TD
   K -- No --> K2[Not upheld]
   K1 --> L([Outcome sent to student and business])
   K2 --> L
-  K1 --> AP{"Business appeals within 14 days?<br/>upheld case, strike or auto-pause"}
+  K1 --> AP{"Business taps 'Appeal this decision' within 14 days?<br/>upheld case, strike or auto-pause (BP-104)"}
   AP -- "No, or window passed" --> AP0(["Decision stands. Strike expires after 90 days"])
-  AP -- Yes --> AP1["Appeal sent from portal or app<br/>written reasons, appeal window checked on the server"]
-  AP1 --> AP2["Human review by a different admin where possible (ADM-74)"]
+  AP -- Yes --> AP1["appeal-submit, or pre-filled support form (category Appeal)<br/>window shown; checked on the server"]
+  AP1 --> AP1a["Founder notified by email<br/>(ADM-74 admin screen is P1b)"]
+  AP1a --> AP2["Fresh review against the written checklist,<br/>recorded in audit_log (D47)"]
   AP2 --> AP3{"Appeal outcome"}
   AP3 -- Overturned --> AP4["Strike or pause reversed, standing recalculated"]
   AP3 -- "Not overturned" --> AP5["Decision stands"]
@@ -436,12 +438,13 @@ flowchart TD
 | ----- | ----- |
 | Business replies after the case is closed | `case_closed` |
 | Empty reply | `body_required` |
-| Three upheld reports in 30 days on one offer | Offer auto-paused (`paused_by = system`), standing "At risk" (strikes automation is LATER; the founder applies it manually at launch) |
+| Three upheld reports in 30 days on one offer | Offer auto-paused (`paused_by = system`), standing "At risk" (strikes automation, ADM-22, is P1b; the founder applies it manually at launch) |
 | Two automatic pauses in 90 days | Account review by STUCO (D47). Strikes expire after 90 days |
 | Appeal sent after 14 days | Refused by the server. The 14-day window runs from the decision date and is enforced in the database, not the app |
 | Report includes a photo | Visible to admins only unless shared in a message |
-| Manager without the Issues switch | Doesn't see the case or get the notification |
+| Manager of another branch | Doesn't see the case or get the notification (managers see their own branches only, D63) |
+| Appeal against a permanent ban | Needs a second reviewer (the deputy) before the reply goes out (D47) |
 
-**Bath Lite workaround:** deadline reminders (BP-45) are LATER. The founder chases unanswered cases by WhatsApp. Appeals (BP-104, ADM-74) are IN for launch. While the founder is the only admin a different reviewer isn't possible, so the written reply says who reviewed the appeal and why the decision was made.
+**Bath Lite status:** deadline reminders (BP-45) **run at launch**: `private.job_case_deadlines` queues reminders at 24 h and 44 h and escalates at 48 h, and `notify` delivers them. The Issues inbox is IN in both the portal and the Business app (BA-22). Appeals (BP-104) are IN: the "Appeal this decision" link opens `appeal-submit` or a pre-filled support form and shows the 14-day window. With a single admin at launch (D47), the founder is notified by email and reviews every appeal fresh against a written checklist: the original evidence, any new evidence, the rule applied, and whether the outcome would be the same without the original decision. The review is recorded in `audit_log` and a written reply goes out within 10 working days. Permanent bans need a second reviewer (the deputy). The ADM-74 admin screen is P1b; until then this is an email workflow.
 
 **Track:** `case_viewed_by_business`, `case_business_replied {hours_to_reply}`, `case_marked_fixed`, `case_escalated`
