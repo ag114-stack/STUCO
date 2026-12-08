@@ -10,7 +10,7 @@ import { ConfigError, stripeSecretKey, webUrl } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { isKilled, messageFlagAllows, requireFlag, requireNotKilled } from "../flags.ts";
 import type { Handler, ServeOptions } from "../http.ts";
-import { withIdempotency } from "../idempotency.ts";
+import { requestHash, withIdempotency } from "../idempotency.ts";
 import { deletePosthogPerson } from "../posthog.ts";
 import { enforceRateLimit } from "../rate-limit.ts";
 import { ok } from "../result.ts";
@@ -375,4 +375,75 @@ Deno.test("webUrl: https origin only (http only when local)", () => {
     using _t = createTestHarness({ env: { WEB_URL: "http://localhost:3000", STUCO_ENV: "local" } });
     assertEquals(webUrl(), "http://localhost:3000");
   }
+});
+
+Deno.test("withIdempotency: a request that loses the store race returns the stored original", async () => {
+  using t = createTestHarness();
+  const student = t.db.addUser({ claim: { roles: ["student"] } });
+  const key = crypto.randomUUID();
+  // Simulates two in-flight requests with the same key: both miss the lookup, SQL serialises
+  // them, the other request stores first, and this one's RPC returns SQL's replay of it.
+  t.db.onRpc("redeem_offer", (args) => {
+    t.db.idempotency.set(`sample-action|${key}`, {
+      user: student.id,
+      hash: storedHash,
+      status: 200,
+      response: { data: { redemption_id: "r1", offer_id: args["p_offer"], counted: true } },
+    });
+    return { redemption_id: "r1", offer_id: args["p_offer"], counted: false, replayed: true };
+  });
+  const storedHash = await requestHash({ offer_id: OFFER });
+  const res = await t.invoke(sampleOptions, sampleHandler, {
+    body: { offer_id: OFFER },
+    user: student,
+    idempotencyKey: key,
+  });
+  assertEquals(res.status, 200);
+  assertEquals(res.data, { redemption_id: "r1", offer_id: OFFER, counted: true });
+  assertEquals(res.meta?.replayed, true);
+});
+
+Deno.test("withIdempotency: a lost race against a stored refusal keeps this request's success", async () => {
+  using t = createTestHarness();
+  const student = t.db.addUser({ claim: { roles: ["student"] } });
+  const key = crypto.randomUUID();
+  const storedHash = await requestHash({ offer_id: OFFER });
+  t.db.onRpc("redeem_offer", () => {
+    t.db.idempotency.set(`sample-action|${key}`, {
+      user: student.id,
+      hash: storedHash,
+      status: 422,
+      response: { error: { code: "location_stale", message: "Refresh your location." } },
+    });
+    return { redemption_id: "r2" };
+  });
+  const res = await t.invoke(sampleOptions, sampleHandler, {
+    body: { offer_id: OFFER },
+    user: student,
+    idempotencyKey: key,
+  });
+  assertEquals(res.status, 200);
+  assertEquals(res.data, { redemption_id: "r2" });
+});
+
+Deno.test("withIdempotency: a lost race against another body is idempotency_conflict", async () => {
+  using t = createTestHarness();
+  const student = t.db.addUser({ claim: { roles: ["student"] } });
+  const key = crypto.randomUUID();
+  t.db.onRpc("redeem_offer", () => {
+    t.db.idempotency.set(`sample-action|${key}`, {
+      user: student.id,
+      hash: "0".repeat(64),
+      status: 200,
+      response: { data: { redemption_id: "other" } },
+    });
+    return { redemption_id: "r3" };
+  });
+  const res = await t.invoke(sampleOptions, sampleHandler, {
+    body: { offer_id: OFFER },
+    user: student,
+    idempotencyKey: key,
+  });
+  assertEquals(res.status, 409);
+  assertEquals(res.error?.code, "idempotency_conflict");
 });

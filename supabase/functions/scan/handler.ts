@@ -49,7 +49,8 @@
 //   6. `svc_open_scan_session(scanner, branch, student, type, offer)` (2-minute session; SQL
 //      re-checks the scanner and `account_inactive`).
 // `expires_at` is now + `scan.session_minutes`, timed from just before the session opens so it
-// is never later than the row's own expiry; `max_stamps_per_scan` is the business default
+// is never later than the row's own expiry, and a replay returns that same stored value rather
+// than the row's (a duplicate key gets the original result); `max_stamps_per_scan` is the business default
 // (`businesses.stamps_per_scan_max`; templates may set a lower one, enforced by add_stamps).
 //
 // Tokens, backup codes and student details are never logged; the log line carries the session
@@ -267,7 +268,10 @@ async function replayScan(
   if (!session.success) throw new ApiError("internal_error", { cause: "svc_scan_session_replay shape" });
   const data = response({
     session_id: session.data.session_id,
-    expires_at: session.data.expires_at,
+    // The expiry the first response gave (stored), not SQL's: a replay must return the
+    // original result, and the two differ by the Edge→SQL round trip (smoke test 2026-12-08).
+    // SQL still refuses an expired session in svc_scan_session_replay and scan-action.
+    expires_at: stored.expires_at,
     token_type: stored.token_type,
     student: session.data.student,
     options: session.data.options,

@@ -105,6 +105,18 @@ function isConflict(found: NonNullable<Lookup>, hash: string): boolean {
   return !found.user_matches || found.request_hash !== hash;
 }
 
+/** True when the stored response is a well-formed success (`{ data }` with a 2xx status). */
+function winnerSucceeded(found: NonNullable<Lookup>): boolean {
+  const stored = StoredResponse.safeParse(found.response);
+  return (
+    stored.success &&
+    "data" in stored.data &&
+    found.status_code !== null &&
+    found.status_code >= 200 &&
+    found.status_code < 300
+  );
+}
+
 function replay(ctx: RequestContext, found: NonNullable<Lookup>): Ok {
   const stored = StoredResponse.safeParse(found.response);
   if (!stored.success || found.status_code === null) {
@@ -188,10 +200,16 @@ export async function withIdempotency<T>(
 
   const first = await store(ctx, key, options.userId, hash, result.status, { data: result.data ?? null });
   if (!first) {
-    // A parallel request with the same key stored first. Same caller and body: both ran through
-    // the SQL layer's idempotency, so this result is equivalent. Otherwise it is a conflict.
+    // A parallel request with the same key stored first. Another caller or body is a conflict.
+    // Same caller and body: both ran through the SQL layer's idempotency, so only one action
+    // happened, but this request's own result is the SQL replay of it (a later `server_time`,
+    // reveal-code's `counted: false`, the RPC's `replayed: true`). Answer with the stored
+    // original instead, exactly as a sequential retry would get it (§1.6: a duplicate key
+    // returns the original result). A stored refusal is not used: this request's action
+    // succeeded, and hiding a real success behind the other request's error would be worse.
     const winner = await lookup(ctx, key, options.userId);
     if (winner !== null && isConflict(winner, hash)) throw new ApiError("idempotency_conflict");
+    if (winner !== null && winnerSucceeded(winner)) return replay(ctx, winner);
   }
   return result;
 }

@@ -576,3 +576,26 @@ Deno.test("scan: Idempotency-Key is optional (Part 1 §6.3); with none, nothing 
   assertEquals(retry.error?.code, "qr_replayed");
   assertEquals(t.db.rpcCalls("svc_open_scan_session").length, 1);
 });
+
+Deno.test("scan: a replay returns the original expires_at, not the session row's", async () => {
+  using t = harness();
+  const { scanner } = setUp(t);
+  // The row's own expiry is a few milliseconds later than the one the Edge reported (round trip).
+  t.db.onRpc("svc_scan_session_replay", () => ({
+    session_id: SESSION,
+    student: BADGE,
+    options: OPTIONS,
+    expires_at: new Date(Date.now() + 125_000).toISOString(),
+    replayed: true,
+  }));
+  const key = crypto.randomUUID();
+  const token = idToken();
+  const first = await t.invoke(options, handler, scanReq(scanner, qr(token), key));
+  assertEquals(first.status, 200);
+  const second = await t.invoke(options, handler, scanReq(scanner, qr(token), key));
+  assertEquals(second.meta?.replayed, true);
+  assertEquals(
+    (second.data as Record<string, unknown>)["expires_at"],
+    (first.data as Record<string, unknown>)["expires_at"],
+  );
+});
