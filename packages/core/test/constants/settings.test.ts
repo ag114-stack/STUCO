@@ -16,14 +16,14 @@ import { seededSettings } from "./sources.ts";
 const def = (key: string): SettingDefinition => SETTINGS[key as keyof typeof SETTINGS];
 
 describe("settings catalogue", () => {
-  it("has all 127 seeded keys, 23 of them client-visible", () => {
-    expect(SETTING_KEYS).toHaveLength(127);
+  it("has all 128 seeded keys, 23 of them client-visible", () => {
+    expect(SETTING_KEYS).toHaveLength(128);
     expect(CLIENT_SETTING_KEYS).toHaveLength(23);
   });
 
   it("matches every settings seed in supabase/migrations exactly (0019 + 0021)", () => {
     const seeded = seededSettings();
-    expect(seeded).toHaveLength(127);
+    expect(seeded).toHaveLength(128);
     expect(seeded.filter((s) => s.clientVisible)).toHaveLength(23);
     expect(new Set(SETTING_KEYS)).toEqual(new Set(seeded.map((s) => s.key)));
     for (const s of seeded) {

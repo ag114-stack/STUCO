@@ -753,10 +753,10 @@ it creates or re-creates is revoked from `public`, `anon` and `authenticated`.
 | `quick_create_offer(...)` | authenticated | Part 2 §9.11; `client_ref` required; membership checked before the replay; `valid_slots` days `mon`–`sun` and times 00:00–23:59; `branch_quantities` positive whole numbers for in-scope branches; `ends_before_start`; 30/h per user |
 | `svc_business_submit(actor, business)` | service | business-submit in one transaction; idempotent. A held draft that fails its checks stays a draft and is returned in `offers_skipped [{offer_id, reason}]` instead of blocking the business |
 | `get_go_live_checklist(business)` | authenticated | G7 wizard resume; members only |
-| `svc_branch_billing_quote(branch)`, `svc_set_branch_billing(branch, pending, extra_locations)` | service | billing-sync quote (FP Year 1 pro rata) and result |
+| `svc_branch_billing_quote(branch)`, `svc_set_branch_billing(branch, pending, extra_locations, outcome?)` | service | billing-sync quote (FP Year 1 pro rata) and result; `outcome` `paid` / `failed` / `unknown` (only `failed` allows a second charge; `unknown` leaves the claim open) |
 | `set_marketing_consent(granted)` | authenticated | Sets state; one `consent_records` row per change |
 | `set_business_marketing_opt_out(business, opt_out)` | authenticated | Owner only; server-stamped |
-| `svc_set_loyalty_state(business, enabled, actor?)` + `private.set_loyalty_state(business, enabled, actor?)` | service | Loyalty freeze/restore (D31, BA-13). The owner's toggle is audited with `actor_type = 'business_user'` and the owner's id; a webhook call (no actor) as `system` |
+| `svc_set_loyalty_state(business, enabled, actor?, request?)` + `private.set_loyalty_state(business, enabled, actor?, request?)` | service | Loyalty freeze/restore (D31, BA-13). `request` is a hash of the toggle's Idempotency-Key, stored on the audit row so only a retry of the same request is a replay. The owner's toggle is audited with `actor_type = 'business_user'` and the owner's id; a webhook call (no actor) as `system` |
 | `svc_submit_appeal(...)`, `svc_decide_appeal(...)` | service | Appendix A §A9 |
 | `admin_revoke_strike(strike, reason)` | authenticated + `is_admin` | Part 3 §11; recomputes the standing |
 | `private.recompute_quality_standing(business)` | — | Part 3 §11.3: mirrors `apply_strike_rules` over non-revoked strikes and non-overturned automatic pauses; only ever lowers the standing. Called by `private.revoke_strike` and by `svc_decide_appeal` after an overturned business appeal |
@@ -811,6 +811,79 @@ Lock order for every redemption path: `(student, ':idem:', key)` first, then `(s
 `appeal_exists`, `deletion_not_due`, `checkout_session_mismatch`, `checkout_amount_mismatch`.
 `appeal_window_closed` gained copy.
 
+**Stage F integration amendments (2026-12-08, §20A and in place).** `0021` had not been merged or
+deployed, so the "Database changes still needed" list from the Stage F Edge Function integration
+(fn_integ) was folded into it rather than added as `0022`. Numbers are the fn_integ item numbers.
+
+- Tables and columns (§1): FK `private.device_link_tokens.used_by_device` → `ON DELETE SET NULL` (#2:
+  revoking a device linked under an hour ago no longer fails); `team_members.role_title` (1–60
+  characters, #5); `private.branch_billing_charges` (one charge claim per branch, #9);
+  `private.storage_deletions` (bucket-qualified Storage objects still to delete, keyed by the
+  peppered subject hash, #20 and #21). Both new tables are private with every privilege revoked.
+- Reference data (§3): setting `business.city_match_radius_km = 25` (#5); notification type
+  `business.closed` (essential, inbox and email, #10).
+- In place: `reveal_code` re-show checks `account_inactive`, `tier_locked`, `not_live`,
+  `not_at_branch` and the branch-only geofence (`too_far` / `location_unconfirmed`, amber allowed as
+  in `redeem_offer`) and returns the stored `branch_name` (#3). `svc_branch_billing_quote` is now
+  volatile, quotes ONE location for this branch, claims the charge under the branch row lock and a
+  per-business advisory lock, does not count other branches' open claims, sets `billing_pending`
+  while the claim is open, and answers `action: 'none'` with `reason` `already_paid`,
+  `charge_in_progress` or `business_closed`; `svc_set_branch_billing` settles the claim (`paid` /
+  `failed`) and adds exactly one paid extra location per settled FP Year 1 charge, the passed count
+  being a floor (#9). `private.set_loyalty_state` returns the latest toggle's `cards_affected` with
+  `replayed: true` on a replay (#13). `svc_close_business` queues `business.closed` for every owner and
+  manager and broadcasts `business_closed` on `biz:{id}` (#10). `svc_apply_founding_partner`'s replay
+  branch returns `applied: false, reason: 'business_closed'` for a closed business, and
+  `svc_set_fp_schedule` refuses one with `not_found` (#12). `svc_guarantee_targets` returns rows only
+  after the Guarantee Date, once the check has run and its latest `guarantee.checked` audit says
+  missed, and only for subscriptions created by the Guarantee Date (#21). `svc_prepare_account_deletion`
+  records Storage objects in `private.storage_deletions` before clearing them and returns every
+  pending object of the person again (`storage_paths`, plus `storage_objects [{id, bucket, path}]`)
+  (#20). `svc_finish_message` and `svc_reclaim_stale_messages` blank `team.invite` payloads once final,
+  like `verify.code` (#1). `svc_partner_apply` raises `validation_failed` with `fields.city_id` /
+  `fields.university_id` for unknown ids (#19).
+- Re-created from earlier migrations (§20A): `svc_create_invite` (payload carries `token`, #1),
+  `svc_accept_invite` (replay returns `kind`, #4), `svc_create_device_link` (`plan_limit_devices`,
+  `not_found`, #7), `svc_add_branch` (locks the business first, `not_found` for missing or closed,
+  server city, #14), `create_report` (`not_found` for an unknown business, #19),
+  `private.custom_access_token_hook` (volatile; a login by any method except `token_refresh` cancels a
+  pending deletion inside the grace period through `svc_cancel_account_deletion`, never blocking the
+  token, Appendix A §A4, #16). Drop + create (signature changed): `svc_business_signup(..., p_branch,
+  p_website default null, p_business_phone default null, p_role_title default null)` (business
+  website and phone stored, validated; `role_title` on the owner's membership; city and time zone
+  from the branch location; returns `city_id` too, #5).
+- New: `private.city_for_point(lat, lng)`, `private.branch_with_server_city(branch)`;
+  `svc_sign_out_all(user) → {sessions_revoked, refresh_tokens_revoked}` (#17);
+  `svc_flag_dispute(charge, business, amount_minor, reason) → {flagged, replayed}` and
+  `svc_set_business_vat(stripe_customer, vat_number) → {matched, changed, business_id?}` (#11);
+  `svc_job_heartbeat(job, status, details)` (writes `dispatch:<job>`, numeric and boolean details only),
+  `svc_queue_retention_storage(limit) → int`, `svc_pending_storage_deletions(limit)`,
+  `svc_confirm_storage_deletion(id, ok, error_code) → boolean` (#21). All service_role only.
+- Stage F review amendments (2026-12-08, in place):
+  - `svc_set_branch_billing` gained `p_outcome text default null` (`paid` / `failed` / `unknown`;
+    correctness-1, security-billing-01/02). `failed`, the only outcome that lets a later quote
+    charge the branch again, is recorded only when passed explicitly; with no outcome,
+    `p_pending = false` or a count means `paid` and anything else `unknown`, which leaves the
+    claim open (`charge_in_progress`, branch kept `billing_pending` for the admin queue).
+    `failed` and `unknown` require `p_pending = true` and no count (`validation_failed`).
+    billing-sync passes `paid` for every record after a successful charge (including the
+    fallback after a failed first record), `failed` only for definite refusals (no Stripe call,
+    a failure before `invoices.pay`, a declined card, a Pro quantity change) and `unknown` for
+    an unclear payment result.
+  - `svc_set_loyalty_state` / `private.set_loyalty_state` gained `p_request text default null`
+    (16–64 lower-case hex, else `validation_failed`; correctness-2): billing-loyalty-toggle
+    passes a hash of its Idempotency-Key, stored as `after.request` on the
+    `billing.loyalty_toggled` audit row. A call for the current state is a replay
+    (`replayed: true`, original `cards_affected`) only when the latest toggle has the same
+    `request` and actor; otherwise it answers `cards_affected: 0, replayed: false`.
+  - `svc_pending_storage_deletions` lists fewest `attempts` first, then oldest, and leaves out
+    rows whose `last_error_code` is `unsafe_path` (parked for operator review, still pending in
+    the ledger), so objects that keep failing never crowd newer ones out of a batch
+    (correctness-5). `storage_deletions_pending_idx` is now on `(attempts, requested_at, id)`.
+- No new error codes. Deferred to `open-questions.md` §6: #6 (`svc_business_signup_check`), #8
+  (WhatsApp claim channel), #18 (redemption replay RPC), ADM-69 (admin branch-create). Rejected ID
+  photos (P2) are not queued by `svc_queue_retention_storage` (`verif_image_required` would need relaxing).
+
 **Not in 0021 (deferred, see §10):** `get_brand_page`, `get_branch_page`, `get_offer_detail`,
 `get_business_cases`, `get_device_today`, `set_template_paused`, `duplicate_offer`,
 `get_billing_summary`, `mark_all_notifications_read`, `get_partner_summary`, the other admin RPCs
@@ -845,7 +918,7 @@ database only.
 | `12_stage_c_privacy.test.sql` | Stage C privacy: redacted complaint audit (D50/D58), guest waitlist consent (F29), protected profile timestamps (D38a/D59), complaints in the SAR export (INF-46) |
 | `13_auth_hook.test.sql` | Stage D: access-token hook location and privileges, `stuco` claim for student, business user, staff device, admin and partner; existing claims kept |
 | `14_edge_harness.test.sql` | Stage E (`0020`): helper privileges and `search_path`, idempotency get/put round trip, foreign-user key, 48 h window, key length 16–128, `svc_health` shape with the dummy Vault secrets and maintenance mode, per-student redemption replay (no cross-student leak), per-student stamp replay |
-| `15_api_support.test.sql` | Stage F (`0021`, 290 tests): existence, privileges and `search_path` of every new or re-created public and private function (SECURITY DEFINER where required), scan session replay, svc_reserve_fp_place checks, schedule sync, refund without an invoice, business-user deletion and its cleanup job, billing_reconcile dispatch, notify finish and stale-claim reclaim, scanner check before token use, device secret status (real eviction path), location samples and linking, replay fixes (`idempotency_conflict`, undo of stamps and redemptions and reward authorisation first, `reveal_code` lock order), Quick Create (slot and branch-quantity validation, removed member cannot replay), business submit (failing drafts skipped), consent (direct PATCH refused, stamps, consent rows), appeals for every subject and the upheld outcome, standing recompute, three-way Stripe claim and crash recovery, Founding Partner refund cases, business submit and checklist, branch billing, consent stamps and protected analytics ids, Loyalty wrapper, appeals (window, one per subject, decide), privacy complaints (`ack_due_at`, subject CHECK, day-21 alert), Stripe event reclaim, Founding Partner Year 1, schedule-matched sync, refunds and partner budget, guarantee targets, account deletion ledger, university code queueing and payload blanking, notify reclaim and suppressions, partner codes, auth email sync, guarantee lock, kill switches, cron, daylight-saving date maths |
+| `15_api_support.test.sql` | Stage F (`0021`, 386 tests, including the integration amendments: invite token and blanking, device link FK and limit, invite replay kind, business-signup city, website, phone and role title, add-branch refusals, reveal re-show checks, branch billing claims and outcomes, Loyalty replay (same request only), Storage sweep order, closure email and broadcast, closed-business FP refusals, disputes and VAT, auth-hook cancellation, sign out all, report and partner existence checks, Storage deletion ledger, retention queue, heartbeat writer, Guarantee Date): existence, privileges and `search_path` of every new or re-created public and private function (SECURITY DEFINER where required), scan session replay, svc_reserve_fp_place checks, schedule sync, refund without an invoice, business-user deletion and its cleanup job, billing_reconcile dispatch, notify finish and stale-claim reclaim, scanner check before token use, device secret status (real eviction path), location samples and linking, replay fixes (`idempotency_conflict`, undo of stamps and redemptions and reward authorisation first, `reveal_code` lock order), Quick Create (slot and branch-quantity validation, removed member cannot replay), business submit (failing drafts skipped), consent (direct PATCH refused, stamps, consent rows), appeals for every subject and the upheld outcome, standing recompute, three-way Stripe claim and crash recovery, Founding Partner refund cases, business submit and checklist, branch billing, consent stamps and protected analytics ids, Loyalty wrapper, appeals (window, one per subject, decide), privacy complaints (`ack_due_at`, subject CHECK, day-21 alert), Stripe event reclaim, Founding Partner Year 1, schedule-matched sync, refunds and partner budget, guarantee targets, account deletion ledger, university code queueing and payload blanking, notify reclaim and suppressions, partner codes, auth email sync, guarantee lock, kill switches, cron, daylight-saving date maths |
 
 `00000_setup.sql` **commits**, unlike the others, so the helpers exist for every later file.
 Every other file runs inside `begin; … rollback`. `tests.new_user(null)` creates the staff

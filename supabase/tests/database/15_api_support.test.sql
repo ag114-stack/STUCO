@@ -5,7 +5,7 @@
 -- sync, guarantee lock, kill switches, cron, daylight-saving date maths, scan session replay,
 -- Founding Partner reservation checks and renewal schedule sync.
 begin;
-select plan(290);
+select plan(386);
 select tests.make_world();
 
 -- ============================================================
@@ -22,15 +22,19 @@ insert into svc_fns values ('svc_assert_scanner'), ('svc_scan_session_replay'), 
   ('svc_cancel_account_deletion'), ('svc_pending_analytics_deletions'), ('svc_confirm_analytics_deletion'),
   ('svc_start_uni_verification'), ('svc_claim_messages'), ('svc_finish_message'), ('svc_reclaim_stale_messages'),
   ('svc_email_suppressed'), ('svc_add_email_suppression'), ('svc_partner_apply'),
-  ('svc_attach_location_sample'), ('redeem_offer'), ('reveal_code'), ('undo_action'), ('redeem_reward');
+  ('svc_attach_location_sample'), ('redeem_offer'), ('reveal_code'), ('undo_action'), ('redeem_reward'),
+  -- §20A (Stage F integration amendments)
+  ('svc_business_signup'), ('svc_add_branch'), ('svc_create_invite'), ('svc_accept_invite'), ('svc_create_device_link'),
+  ('create_report'), ('svc_sign_out_all'), ('svc_flag_dispute'), ('svc_set_business_vat'), ('svc_job_heartbeat'),
+  ('svc_queue_retention_storage'), ('svc_pending_storage_deletions'), ('svc_confirm_storage_deletion');
 grant select on svc_fns to public;
 
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname = 'public' and p.proname in (select name from svc_fns)), 40,
+           where n.nspname = 'public' and p.proname in (select name from svc_fns)), 53,
           'Every new or re-created service function exists exactly once (old overloads dropped)');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname in (select name from svc_fns)
-             and p.prosecdef and p.proconfig @> array['search_path=""']), 40,
+             and p.prosecdef and p.proconfig @> array['search_path=""']), 53,
           'Service functions are SECURITY DEFINER with search_path = ''''');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname in (select name from svc_fns)
@@ -39,7 +43,7 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
           'anon and authenticated cannot execute the service functions');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname in (select name from svc_fns)
-             and has_function_privilege('service_role', p.oid, 'execute')), 40,
+             and has_function_privilege('service_role', p.oid, 'execute')), 53,
           'service_role can execute the service functions');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public'
@@ -50,7 +54,7 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
              and not has_function_privilege('anon', p.oid, 'execute')), 5,
           'The five client RPCs are definer, executable by authenticated (and service_role) but not anon');
 -- Every private function created or re-created by 0021 (the §21 revoke list); definer = the
--- SECURITY DEFINER ones. The count of 22 makes a renamed or misspelt name fail, not pass.
+-- SECURITY DEFINER ones. The count of 24 makes a renamed or misspelt name fail, not pass.
 create temp table priv_fns (name text, definer boolean) on commit drop;
 insert into priv_fns values
   ('tg_stamp_marketing_opt_in', false), ('tg_stamp_marketing_opt_out', false), ('tg_business_user_analytics_id', false),
@@ -59,9 +63,10 @@ insert into priv_fns values
   ('set_loyalty_state', true), ('business_user_deletable', true), ('recompute_quality_standing', true),
   ('revoke_strike', true), ('submit_offer_for', true), ('quick_create_payload', true),
   ('job_privacy_complaint_alerts', true), ('downgrade_to_free', true), ('city_partner_budget_left', true),
-  ('job_billing_reconcile', true), ('job_business_user_cleanup', true), ('job_account_deletion_finalise', true);
+  ('job_billing_reconcile', true), ('job_business_user_cleanup', true), ('job_account_deletion_finalise', true),
+  ('city_for_point', true), ('branch_with_server_city', true);
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname = 'private' and p.proname in (select name from priv_fns)), 22,
+           where n.nspname = 'private' and p.proname in (select name from priv_fns)), 24,
           'Every new or re-created private function exists exactly once');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'private' and p.proname in (select name from priv_fns)
@@ -70,11 +75,11 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
           'New and re-created private functions are not executable by clients');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'private' and p.proname in (select name from priv_fns)
-             and p.proconfig @> array['search_path=""']), 22,
+             and p.proconfig @> array['search_path=""']), 24,
           'New and re-created private functions pin search_path = ''''');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            join priv_fns f on f.name = p.proname
-           where n.nspname = 'private' and f.definer and p.prosecdef), 13,
+           where n.nspname = 'private' and f.definer and p.prosecdef), 15,
           'The private definer functions (including tg_sync_login_email) are SECURITY DEFINER');
 select is(has_table_privilege('authenticated', 'private.analytics_deletions', 'select'), false,
           'The analytics deletion ledger is not readable by clients');
@@ -435,18 +440,71 @@ select tests.as_owner();
 -- ============================================================
 insert into public.subscriptions (business_id, plan, loyalty, extra_locations, status, discount_pct, year1_start_at, year1_end_at)
 values (tests.id('biz'), 'founding_partner', true, 0, 'active', 30, now() - interval '182 days', now() + interval '183 days');
-select ok((public.svc_branch_billing_quote(tests.id('branch_b')) ->> 'amount_minor')::int between 2400 and 2500
-          and public.svc_branch_billing_quote(tests.id('branch_b')) ->> 'action' = 'fp_year1_charge',
+-- fn_integ #9: one location per branch, claimed under the branch lock and settled once.
+create temp table q (k text primary key, v jsonb) on commit drop;
+insert into q values ('b1', public.svc_branch_billing_quote(tests.id('branch_b')));
+select ok((select (v ->> 'amount_minor')::int between 2400 and 2500 and v ->> 'action' = 'fp_year1_charge' from q where k = 'b1'),
           'Mid-term extra location in FP Year 1 is charged pro rata (about half of £49)');
+select is((select billing_pending from public.branches where id = tests.id('branch_b')), true,
+          'A claimed charge flags the branch until billing-sync records it');
+select is(public.svc_branch_billing_quote(tests.id('branch_b')) ->> 'reason', 'charge_in_progress',
+          'A second quote while the charge is open is not charged again');
+select is((public.svc_set_branch_billing(tests.id('branch_b'), true) ->> 'billing_pending')::boolean, true,
+          'A Stripe failure flags the branch billing_pending');
+-- correctness-1, security-billing-01/02: 'failed' is only ever recorded on purpose.
+select is((select settled_at is null from private.branch_billing_charges where branch_id = tests.id('branch_b')), true,
+          'A failure with no stated outcome leaves the claim open (it may have been charged)');
+select is(public.svc_branch_billing_quote(tests.id('branch_b')) ->> 'reason', 'charge_in_progress',
+          'An unclear charge is never quoted again');
+select throws_ok(format('select public.svc_set_branch_billing(%L, false, null, %L)', tests.id('branch_b'), 'failed'),
+                 'P0001', 'validation_failed', 'A failed charge cannot clear the billing flag');
+select throws_ok(format('select public.svc_set_branch_billing(%L, true, 1, %L)', tests.id('branch_b'), 'unknown'),
+                 'P0001', 'validation_failed', 'An unclear charge carries no paid count');
+select throws_ok(format('select public.svc_set_branch_billing(%L, true, null, %L)', tests.id('branch_b'), 'maybe'),
+                 'P0001', 'validation_failed', 'An unknown outcome is refused');
+select public.svc_set_branch_billing(tests.id('branch_b'), true, null, 'failed');
+select is((select outcome from private.branch_billing_charges where branch_id = tests.id('branch_b')), 'failed',
+          'A definite refusal settles the claim as failed');
 update public.subscriptions set year1_start_at = now() + interval '10 days', year1_end_at = now() + interval '375 days'
  where business_id = tests.id('biz');
 select is((public.svc_branch_billing_quote(tests.id('branch_b')) ->> 'amount_minor')::int, 4900,
-          'Before launch the extra location costs the full £49');
-select is((public.svc_set_branch_billing(tests.id('branch_b'), true) ->> 'billing_pending')::boolean, true,
-          'A Stripe failure flags the branch billing_pending');
-select public.svc_set_branch_billing(tests.id('branch_b'), false, 1);
+          'Before launch the extra location costs the full £49 (a failed charge can be claimed again)');
+select public.svc_set_branch_billing(tests.id('branch_b'), true, 1, 'paid');
+select is((select outcome || ':' || (select billing_pending::text from public.branches where id = tests.id('branch_b'))
+           from private.branch_billing_charges where branch_id = tests.id('branch_b')), 'paid:true',
+          'A charge whose first record failed is still settled paid, the branch kept flagged');
 select is((select extra_locations::int from public.subscriptions where business_id = tests.id('biz')), 1,
           'Billing success records the extra location');
+select public.svc_set_branch_billing(tests.id('branch_b'), false, 1);
+select is((select billing_pending from public.branches where id = tests.id('branch_b')), false,
+          'Recording the paid branch again clears the flag');
+select is((select (x ->> 'action') || ':' || (x ->> 'reason') from (select public.svc_branch_billing_quote(tests.id('branch_b')) x) y),
+          'none:already_paid',
+          'A paid branch is never charged again');
+select public.svc_set_branch_billing(tests.id('branch_b'), false, 1);
+select is((select extra_locations::int from public.subscriptions where business_id = tests.id('biz')), 1,
+          'Recording the same branch again changes no count');
+-- Two branches added at once: each is charged for itself, the covered branches never are, and
+-- both records count (each passes the paid count it read).
+insert into public.branches (business_id, name, slug, address_line1, town, postcode, city_id, location, status)
+values (tests.id('biz'), 'Branch C', 'branch-c', '3 Test St', 'Bath', 'BA1 3CC', tests.id('city'),
+        'SRID=4326;POINT(-2.3570 51.3820)', 'pending'),
+       (tests.id('biz'), 'Branch D', 'branch-d', '4 Test St', 'Bath', 'BA1 4DD', tests.id('city'),
+        'SRID=4326;POINT(-2.3560 51.3825)', 'pending');
+insert into q values ('c', public.svc_branch_billing_quote((select id from public.branches where slug = 'branch-c' and business_id = tests.id('biz'))));
+insert into q values ('d', public.svc_branch_billing_quote((select id from public.branches where slug = 'branch-d' and business_id = tests.id('biz'))));
+select is((select string_agg(v ->> 'action' || ':' || (v ->> 'amount_minor'), ',' order by k) from q where k in ('c', 'd')),
+          'fp_year1_charge:4900,fp_year1_charge:4900', 'Concurrent new branches are each charged one location');
+select is(public.svc_branch_billing_quote(tests.id('branch_a')) ->> 'action', 'none',
+          'A branch already covered is not charged while other branches are being charged');
+select public.svc_set_branch_billing((select id from public.branches where slug = 'branch-c' and business_id = tests.id('biz')), false, 2);
+select public.svc_set_branch_billing((select id from public.branches where slug = 'branch-d' and business_id = tests.id('biz')), false, 2);
+select is((select extra_locations::int from public.subscriptions where business_id = tests.id('biz')), 3,
+          'Both concurrent charges are counted (no under-count)');
+select is(has_table_privilege('authenticated', 'private.branch_billing_charges', 'select'), false,
+          'The branch charge ledger is not readable by clients');
+delete from public.branches where business_id = tests.id('biz') and slug in ('branch-c', 'branch-d');
+update public.subscriptions set extra_locations = 1 where business_id = tests.id('biz');
 select tests.as_user(tests.id('owner'));
 select throws_ok(format($$update public.branches set billing_pending = true where id = %L$$, tests.id('branch_b')),
                  '42501', null, 'Clients cannot change billing_pending');
@@ -819,6 +877,20 @@ select is(public.svc_record_refund(null, 9900) ->> 'reason', 'no_invoice',
           'A refund of a payment with no invoice (refund_required paths) is a no-op, never a retrying error');
 select is(public.svc_record_refund('in_unknown_1', 9900) ->> 'recorded', 'false', 'An unknown invoice records nothing');
 
+-- fn_integ #21: the Guarantee Date check is in SQL. Nothing before the date, or before it is checked.
+select is((select count(*)::int from public.svc_guarantee_targets(tests.id('city'))), 0,
+          'No guarantee targets before the Guarantee Date has been checked');
+update public.cities set guarantee_deadline = now(), guarantee_applied_at = now() where id = tests.id('city');
+insert into public.audit_log (actor_type, action, entity, entity_id, after)
+values ('system', 'guarantee.checked', 'public.cities', tests.id('city')::text, '{"target":10,"verified":20,"met":true}');
+select is((select count(*)::int from public.svc_guarantee_targets(tests.id('city'))), 0,
+          'No guarantee targets when the target was met');
+insert into public.audit_log (actor_type, action, entity, entity_id, after)
+values ('system', 'guarantee.checked', 'public.cities', tests.id('city')::text, '{"target":10,"verified":5,"met":false}');
+update public.cities set guarantee_deadline = now() - interval '1 day' where id = tests.id('city');
+select is((select count(*)::int from public.svc_guarantee_targets(tests.id('city'))), 0,
+          'A Founding Partner who paid after the Guarantee Date is not a target');
+update public.cities set guarantee_deadline = now() where id = tests.id('city');
 select is((select count(*)::int from public.svc_guarantee_targets(tests.id('city')) t where t.business_id = tests.id('biz')), 1,
           'An active FP in Good Standing is a guarantee target');
 select is((select t.stripe_schedule_id || ':' || (t.year1_end_at = c.launch_at + interval '12 months')::text
@@ -1101,6 +1173,271 @@ delete from tests.edge_calls;
 update public.subscriptions set status = 'cancelled' where status in ('active', 'past_due');
 select is(private.job_billing_reconcile(), '{"dispatched":false}'::jsonb, 'billing_reconcile does nothing with no live subscription');
 select is((select count(*)::int from tests.edge_calls), 0, 'No dispatch without a live subscription');
+
+-- ============================================================
+-- Stage F integration amendments (0021 §20A and in-place changes; fn_integ list)
+-- ============================================================
+-- Fixtures: a Free business with one branch and its owner, a student for reveals.
+insert into public.businesses (display_name, slug, status, plan, home_city_id)
+values ('Integration Shop', 'integration-shop', 'approved', 'free', tests.id('city')) returning tests.put('biz15', id);
+insert into public.branches (business_id, name, slug, address_line1, town, postcode, city_id, location, status)
+values (tests.id('biz15'), 'Int Branch', 'int-branch', '7 Test St', 'Bath', 'BA1 7GG', tests.id('city'),
+        'SRID=4326;POINT(-2.3591 51.3812)', 'active') returning tests.put('branch15', id);
+select tests.put('owner15', tests.new_user('owner15@example.test'));
+insert into public.business_users (user_id, full_name, email) values (tests.id('owner15'), 'Ivy Owner', 'owner15@example.test');
+insert into public.team_members (business_id, user_id, role, all_branches, accepted_at)
+values (tests.id('biz15'), tests.id('owner15'), 'owner', true, now());
+
+-- #2 device_link_tokens.used_by_device lets go of a deleted device.
+select is((select confdeltype::text from pg_constraint where conname = 'device_link_tokens_used_by_device_fkey'), 'n',
+          'device_link_tokens.used_by_device is ON DELETE SET NULL');
+-- #7 svc_create_device_link refuses past the Free device limit before a link is shown.
+select ok(public.svc_create_device_link(tests.id('owner15'), tests.id('branch15'), 'Till 1') ? 'nonce',
+          'A Free business with no device gets a link');
+select tests.put('dev15_auth', tests.new_user(null));
+select public.svc_claim_device_link(tests.id('dev15_auth'),
+  (select nonce from private.device_link_tokens where branch_id = tests.id('branch15') order by expires_at desc limit 1));
+select throws_ok(format('select public.svc_create_device_link(%L, %L, %L)', tests.id('owner15'), tests.id('branch15'), 'Till 2'),
+                 'P0001', 'plan_limit_devices', 'A Free business at its device limit gets plan_limit_devices when creating a link');
+delete from public.staff_devices where auth_user_id = tests.id('dev15_auth');
+select is((select count(*)::int from private.device_link_tokens where branch_id = tests.id('branch15') and used_by_device is null
+           and used_at is not null), 1, 'Deleting a recently linked device keeps the used token, unlinked');
+select throws_ok(format('select public.svc_create_device_link(%L, %L, %L)', tests.id('owner15'), gen_random_uuid(), 'X'),
+                 'P0001', 'not_allowed', 'An unknown branch is refused before anything else');
+
+-- #1 the team.invite payload carries the token; it is blanked once the message is final.
+create temp table inv (v jsonb) on commit drop;
+insert into inv select public.svc_create_invite(tests.id('owner15'), 'manager', tests.id('biz15'), 'mgr15@example.test');
+select is((select q.payload ->> 'token' from private.message_queue q
+           where q.type_key = 'team.invite' and q.payload ->> 'invite_id' = (select v ->> 'invite_id' from inv)),
+          (select v ->> 'token' from inv), 'The team.invite payload carries the invite token for the email link');
+update private.message_queue set status = 'processing', attempts = 1
+ where type_key = 'team.invite' and payload ->> 'invite_id' = (select v ->> 'invite_id' from inv);
+select public.svc_finish_message((select id from private.message_queue where type_key = 'team.invite'
+                                  and payload ->> 'invite_id' = (select v ->> 'invite_id' from inv)), 'failed', 'timeout');
+select ok((select payload ? 'token' from private.message_queue where type_key = 'team.invite'
+           and payload ->> 'invite_id' = (select v ->> 'invite_id' from inv)), 'A retryable failure keeps the token for the retry');
+create temp table inv_msg (id bigint) on commit drop;
+insert into inv_msg select id from private.message_queue where type_key = 'team.invite'
+  and payload ->> 'invite_id' = (select v ->> 'invite_id' from inv);
+select public.svc_finish_message((select id from inv_msg), 'sent');
+select is((select payload from private.message_queue where id = (select id from inv_msg)), '{}'::jsonb,
+          'A sent team.invite has its payload (and token) blanked even without p_blank_payload');
+
+-- #4 svc_accept_invite returns kind on a replay.
+select tests.put('mgr15', tests.new_user('mgr15@example.test'));
+select is(public.svc_accept_invite(tests.id('mgr15'), (select v ->> 'token' from inv), 'Max Manager', 'mgr15@example.test') ->> 'kind',
+          'manager', 'Accepting an invite returns its kind');
+select is((select x ->> 'replayed' || ':' || (x ->> 'kind') from (select public.svc_accept_invite(tests.id('mgr15'),
+           (select v ->> 'token' from inv), 'Max Manager', 'mgr15@example.test') x) y), 'true:manager',
+          'A replay returns kind too');
+
+-- #5 svc_business_signup: website, business phone, role_title and a server-side city.
+select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public' and p.proname = 'svc_business_signup'), 1, 'svc_business_signup has one overload');
+select tests.put('signer15', tests.new_user('signer15@example.test'));
+create temp table su (v jsonb) on commit drop;
+insert into su select public.svc_business_signup(tests.id('signer15'), 'Sam Signer', 'signer15@example.test', '07700900111',
+  'Signup Café', 'signup-cafe', 'independent', null, true,
+  jsonb_build_object('name', 'Signup Branch', 'slug', 'signup-branch', 'address_line1', '8 Test St', 'town', 'Nowhere',
+                     'postcode', 'BA1 8HH', 'lat', 51.3815, 'lng', -2.3585, 'city_id', tests.id('biz'), 'timezone', 'Asia/Tokyo'),
+  'https://signup.example.test', '01225 000000', 'Owner');
+select is((select v ->> 'city_id' from su), (select id::text from private.city_for_point(51.3815, -2.3585)),
+          'The city comes from the branch location, never from the client');
+select ok((select v ->> 'city_id' from su) is not null, 'A branch in a known city gets that city');
+select is((select home_city_id::text || '|' || website || '|' || phone from public.businesses where id = (select (v ->> 'business_id')::uuid from su)),
+          (select v ->> 'city_id' from su) || '|https://signup.example.test|01225 000000',
+          'Website, business phone and home city are stored by the RPC');
+select is((select city_id::text || '|' || timezone from public.branches where id = (select (v ->> 'branch_id')::uuid from su)),
+          (select v ->> 'city_id' from su) || '|Europe/London', 'The branch gets the server city and its time zone');
+select is((select role_title from public.team_members where business_id = (select (v ->> 'business_id')::uuid from su)), 'Owner',
+          'role_title is stored on the owner''s membership');
+select is((select id from private.city_for_point(0, 0)), null, 'A location far from every city has no city');
+select throws_ok(format($$select public.svc_business_signup(%L, 'S', 's2@example.test', null, 'Bad Site', 'bad-site',
+                   'independent', null, true, '{"name":"B","slug":"b","address_line1":"1","town":"T","postcode":"P","lat":51.38,"lng":-2.35}',
+                   'not a url')$$, tests.id('signer15')),
+                 'P0001', 'validation_failed', 'An invalid website is validation_failed');
+
+-- #14 svc_add_branch: not_found for a missing or closed business, under the lock.
+select throws_ok(format('select public.svc_add_branch(%L, %L, %L)', tests.id('owner15'), gen_random_uuid(), '{}'),
+                 'P0001', 'not_found', 'svc_add_branch on a missing business is not_found');
+
+-- #3 reveal_code re-show applies the location, account and tier rules and names the stored branch.
+select tests.make_student('rs15', true);
+select tests.make_offer('till15', p_method => 'till_code', p_audience => 'students_only');
+update public.offers set reveal_only_at_branch = true where id = tests.id('till15');
+select is((public.reveal_code(tests.id('rs15'), tests.id('till15'), tests.id('branch_a'), 'reveal15-key-0000001', 'confirmed') ->> 'counted')::boolean,
+          true, 'A branch-only till code is revealed at the branch');
+select throws_ok(format('select public.reveal_code(%L, %L, %L, %L, %L)', tests.id('rs15'), tests.id('till15'), tests.id('branch_a'),
+                        'reveal15-key-0000002', 'too_far'), 'P0001', 'too_far', 'A re-show far from the branch is too_far');
+select throws_ok(format('select public.reveal_code(%L, %L, %L, %L)', tests.id('rs15'), tests.id('till15'), tests.id('branch_a'),
+                        'reveal15-key-0000003'), 'P0001', 'too_far', 'A re-show with no location is too_far');
+select throws_ok(format('select public.reveal_code(%L, %L, %L, %L, %L)', tests.id('rs15'), tests.id('till15'), tests.id('branch_other'),
+                        'reveal15-key-0000004', 'confirmed'), 'P0001', 'not_at_branch', 'A re-show at another business''s branch is refused');
+select is((select x ->> 'counted' || ':' || (x ->> 'branch_name') from (select public.reveal_code(tests.id('rs15'), tests.id('till15'),
+           tests.id('branch_b'), 'reveal15-key-0000005', 'confirmed') x) y), 'false:Branch A',
+          'A re-show returns the branch stored on the earlier reveal');
+update public.verifications set status = 'expired' where user_id = tests.id('rs15');
+select throws_ok(format('select public.reveal_code(%L, %L, %L, %L, %L)', tests.id('rs15'), tests.id('till15'), tests.id('branch_a'),
+                        'reveal15-key-0000006', 'confirmed'), 'P0001', 'tier_locked', 'A re-show needs a valid verification for students-only offers');
+update public.profiles set status = 'suspended' where id = tests.id('rs15');
+select throws_ok(format('select public.reveal_code(%L, %L, %L, %L, %L)', tests.id('rs15'), tests.id('till15'), tests.id('branch_a'),
+                        'reveal15-key-0000007', 'confirmed'), 'P0001', 'account_inactive', 'A suspended student cannot re-show a code');
+
+-- #13 svc_set_loyalty_state returns the original result on a replay.
+create temp table loy (k text, v jsonb) on commit drop;
+insert into loy values ('first', public.svc_set_loyalty_state(tests.id('biz'), false, tests.id('owner'), 'aaaaaaaaaaaaaaaa0001'));
+insert into loy values ('again', public.svc_set_loyalty_state(tests.id('biz'), false, tests.id('owner'), 'aaaaaaaaaaaaaaaa0001'));
+select is((select v ->> 'replayed' || ':' || (v ->> 'changed') || ':' || (v ->> 'cards_affected') from loy where k = 'again'),
+          'true:false:' || (select v ->> 'cards_affected' from loy where k = 'first'),
+          'A replayed Loyalty toggle returns the original cards_affected');
+-- correctness-2: only a retry of the same request is a replay.
+select is(public.svc_set_loyalty_state(tests.id('biz'), false, tests.id('owner'), 'aaaaaaaaaaaaaaaa0002')
+            - 'loyalty_enabled',
+          '{"changed": false, "replayed": false, "cards_affected": 0}'::jsonb,
+          'A new request for the state Loyalty is already in changes nothing and reports no cards');
+select is(public.svc_set_loyalty_state(tests.id('biz'), false, tests.id('owner')) ->> 'cards_affected', '0',
+          'A request without a replay marker is never answered as a replay');
+select is(public.svc_set_loyalty_state(tests.id('biz'), false, null, 'aaaaaaaaaaaaaaaa0001') ->> 'replayed', 'false',
+          'Another actor (the webhook) with the same marker is not a replay');
+select throws_ok(format('select public.svc_set_loyalty_state(%L, false, null, %L)', tests.id('biz'), 'Not A Hash!'),
+                 'P0001', 'validation_failed', 'A malformed replay marker is refused');
+select public.svc_set_loyalty_state(tests.id('biz'), true);
+
+-- #10 svc_close_business queues business.closed for owners and managers and broadcasts biz:{id}.
+select public.svc_close_business(tests.id('owner15'), tests.id('biz15'));
+select is((select array_agg(recipient_id order by recipient_id) from private.message_queue
+           where type_key = 'business.closed' and business_id = tests.id('biz15')),
+          (select array_agg(x order by x) from unnest(array[tests.id('owner15'), tests.id('mgr15')]) x),
+          'Closing a business emails every owner and manager');
+select is((select count(*)::int from realtime.messages where topic = 'biz:' || tests.id('biz15') and event = 'business_closed'), 1,
+          'Closing a business broadcasts business_closed on biz:{id}');
+select public.svc_close_business(tests.id('owner15'), tests.id('biz15'));
+select is((select count(*)::int from private.message_queue where type_key = 'business.closed' and business_id = tests.id('biz15')), 2,
+          'A replayed close sends nothing new');
+select throws_ok(format('select public.svc_add_branch(%L, %L, %L)', tests.id('owner15'), tests.id('biz15'), '{}'),
+                 'P0001', 'not_found', 'svc_add_branch on a closed business is not_found');
+
+-- #12 a replayed Founding Partner apply and svc_set_fp_schedule refuse a closed business.
+insert into private.fp_reservations (business_id, city_id, locations, stripe_session_id, expires_at, consumed_at)
+values (tests.id('biz15'), tests.id('city'), 1, 'cs_test_int15', now() + interval '30 minutes', now());
+select is((select x ->> 'applied' || ':' || (x ->> 'refund_required') || ':' || (x ->> 'reason') from
+           (select public.svc_apply_founding_partner((select id from private.fp_reservations where stripe_session_id = 'cs_test_int15'),
+                                                     'cs_test_int15', 9900) x) y),
+          'false:false:business_closed', 'A replay for a closed business is not applied (no renewal schedule)');
+select throws_ok(format('select public.svc_set_fp_schedule(%L, %L)', tests.id('biz15'), 'sub_sched_int15'),
+                 'P0001', 'not_found', 'svc_set_fp_schedule refuses a closed business');
+
+-- #11 svc_flag_dispute and svc_set_business_vat.
+select is(public.svc_flag_dispute('ch_int15', tests.id('biz'), 9900, 'fraudulent') ->> 'flagged', 'true', 'A dispute is flagged');
+select is(public.svc_flag_dispute('ch_int15', tests.id('biz'), 9900, 'fraudulent') ->> 'replayed', 'true',
+          'A redelivered dispute is not flagged twice');
+select is((select count(*)::int from public.audit_log where action = 'billing.dispute' and entity_id = 'ch_int15'), 1,
+          'One billing.dispute audit row per charge');
+select is((select count(*)::int from realtime.messages where topic = 'admin:queue' and event = 'billing_dispute'), 1,
+          'A dispute is broadcast on admin:queue');
+select throws_ok($$select public.svc_flag_dispute('not-a-charge', null, 1, null)$$, 'P0001', 'validation_failed',
+                 'A malformed charge id is refused');
+update public.businesses set stripe_customer_id = 'cus_int15' where id = tests.id('biz');
+select is(public.svc_set_business_vat('cus_int15', 'gb 123 4567 89') ->> 'changed', 'true', 'A VAT number is stored');
+select is((select vat_number from public.businesses where id = tests.id('biz')), 'GB123456789', 'The VAT number is normalised');
+select is(public.svc_set_business_vat('cus_int15', 'GB123456789') ->> 'changed', 'false', 'Storing the same VAT number is a no-op');
+select is(public.svc_set_business_vat('cus_other15', 'GB123456789') ->> 'matched', 'false', 'An unknown customer matches nothing');
+select throws_ok($$select public.svc_set_business_vat('cus_int15', '!!')$$, 'P0001', 'validation_failed', 'A malformed VAT number is refused');
+
+-- #16 logging in cancels a pending deletion inside the auth hook (Appendix A §A4).
+select tests.make_student('hook15', false);
+update public.profiles set status = 'pending_deletion', status_before_deletion = 'active', deletion_requested_at = now() - interval '1 day'
+ where id = tests.id('hook15');
+select private.custom_access_token_hook(jsonb_build_object('user_id', tests.id('hook15'), 'claims', '{}'::jsonb,
+                                                           'authentication_method', 'token_refresh'));
+select is((select status::text from public.profiles where id = tests.id('hook15')), 'pending_deletion', 'A token refresh is not a login');
+select private.custom_access_token_hook(jsonb_build_object('user_id', tests.id('hook15'), 'claims', '{}'::jsonb));
+select is((select status::text from public.profiles where id = tests.id('hook15')), 'pending_deletion',
+          'No authentication method, no cancellation');
+select is(private.custom_access_token_hook(jsonb_build_object('user_id', tests.id('hook15'), 'claims', '{}'::jsonb,
+            'authentication_method', 'otp')) #> '{claims,stuco,roles}', '["student"]'::jsonb, 'The hook still issues the claims');
+select is((select status::text || ':' || (deletion_requested_at is null)::text from public.profiles where id = tests.id('hook15')),
+          'active:true', 'Logging in cancels a pending deletion');
+select is((select count(*)::int from private.message_queue where type_key = 'account.deletion' and recipient_id = tests.id('hook15')
+           and payload ->> 'stage' = 'cancelled'), 1, 'The cancellation email is queued');
+update public.profiles set status = 'pending_deletion', deletion_requested_at = now() - interval '8 days' where id = tests.id('hook15');
+select is(private.custom_access_token_hook(jsonb_build_object('user_id', tests.id('hook15'), 'claims', '{}'::jsonb,
+            'authentication_method', 'otp')) #> '{claims,stuco,roles}', '["student"]'::jsonb,
+          'After the grace period the token is still issued');
+select is((select status::text from public.profiles where id = tests.id('hook15')), 'pending_deletion',
+          'After the grace period logging in cancels nothing');
+select is(provolatile::text, 'v', 'The auth hook is volatile (it can write)')
+from pg_proc where oid = 'private.custom_access_token_hook(jsonb)'::regprocedure;
+select ok(has_function_privilege('supabase_auth_admin', 'private.custom_access_token_hook(jsonb)', 'execute')
+          and not has_function_privilege('authenticated', 'private.custom_access_token_hook(jsonb)', 'execute'),
+          'The re-created hook keeps its grants');
+
+-- #17 svc_sign_out_all deletes every session and refresh token of the user.
+insert into auth.sessions (id, user_id) values (gen_random_uuid(), tests.id('hook15')), (gen_random_uuid(), tests.id('hook15'));
+insert into auth.refresh_tokens (token, user_id, session_id)
+select 'rt-' || s.id, tests.id('hook15')::text, s.id from auth.sessions s where s.user_id = tests.id('hook15');
+insert into auth.sessions (id, user_id) values (gen_random_uuid(), tests.id('student'));
+select is(public.svc_sign_out_all(tests.id('hook15')), '{"sessions_revoked":2,"refresh_tokens_revoked":2}'::jsonb,
+          'Sign out all deletes every session and refresh token');
+select is((select count(*)::int from auth.sessions where user_id in (tests.id('hook15'), tests.id('student'))), 1,
+          'Other users keep their sessions');
+
+-- #19 create_report checks the business; svc_partner_apply checks the city and university.
+select throws_ok(format($$select public.create_report(%L, 'other', p_business => %L)$$, tests.id('student'), gen_random_uuid()),
+                 'P0001', 'not_found', 'A report about an unknown business is not_found');
+select throws_ok(format($$select public.svc_partner_apply(null, 'Bad City Soc', 'society', null, %L, null, 'b@example.test',
+                          p_age_18_confirmed => true)$$, gen_random_uuid()),
+                 'P0001', 'validation_failed', 'An unknown city is validation_failed');
+select throws_ok(format($$select public.svc_partner_apply(null, 'Bad Uni Soc', 'society', %L, %L, null, 'b@example.test',
+                          p_age_18_confirmed => true)$$, gen_random_uuid(), tests.id('city')),
+                 'P0001', 'validation_failed', 'An unknown university is validation_failed');
+
+-- #20 svc_prepare_account_deletion keeps Storage objects pending until confirmed.
+select tests.make_student('del15', true);
+select public.create_report(tests.id('del15'), 'other', p_business => tests.id('biz'), p_photo_path => 'case15/photo.jpg');
+update public.profiles set status = 'pending_deletion', deletion_requested_at = now() - interval '8 days' where id = tests.id('del15');
+create temp table prep (k text, v jsonb) on commit drop;
+insert into prep values ('1', public.svc_prepare_account_deletion(tests.id('del15')));
+select is((select v -> 'storage_paths' from prep where k = '1'), '["case15/photo.jpg"]'::jsonb, 'The photo path is returned');
+select is((select v #>> '{storage_objects,0,bucket}' from prep where k = '1'), 'case-attachments', 'Storage objects are bucket-qualified');
+select is((select count(*)::int from public.reports where photo_path = 'case15/photo.jpg'), 0, 'The path is cleared on the report');
+insert into prep values ('2', public.svc_prepare_account_deletion(tests.id('del15')));
+select is((select v -> 'storage_paths' from prep where k = '2'), '["case15/photo.jpg"]'::jsonb,
+          'An object not yet confirmed deleted is returned again on the next run');
+select ok(public.svc_confirm_storage_deletion((select (v #>> '{storage_objects,0,id}')::bigint from prep where k = '1'), false, 'storage_error')
+          = true, 'A failed Storage delete is recorded');
+select ok(public.svc_confirm_storage_deletion((select (v #>> '{storage_objects,0,id}')::bigint from prep where k = '1'), true),
+          'A Storage delete is confirmed');
+select is(public.svc_prepare_account_deletion(tests.id('del15')) -> 'storage_paths', '[]'::jsonb,
+          'A confirmed object is not returned again');
+select is(has_table_privilege('authenticated', 'private.storage_deletions', 'select'), false,
+          'The Storage deletion ledger is not readable by clients');
+
+-- #21 retention_storage queue, job heartbeat writer.
+create temp table rep15 (r jsonb) on commit drop;
+insert into rep15 select public.create_report(tests.id('student'), 'other', p_business => tests.id('biz2'), p_photo_path => 'old15/p.jpg');
+update public.cases set status = 'closed', outcome = 'not_upheld' where id = (select (r ->> 'case_id')::uuid from rep15);
+update public.cases set closed_at = now() - interval '25 months', resolved_at = now() - interval '25 months'
+ where id = (select (r ->> 'case_id')::uuid from rep15);
+select ok(public.svc_queue_retention_storage() >= 1, 'Report photos of long-closed cases are queued for deletion');
+select is((select count(*)::int from public.reports where photo_path = 'old15/p.jpg'), 0, 'Their photo_path is cleared');
+select is((select reason from public.svc_pending_storage_deletions(500) where path = 'old15/p.jpg'), 'retention',
+          'The queued photo is listed for cron-dispatch');
+-- correctness-5: rows that keep failing never crowd newer ones out; unsafe paths are parked.
+insert into private.storage_deletions (bucket, path, reason, requested_at, attempts, last_error_code)
+values ('id-photos', 'stuck15/a.jpg', 'retention', now() - interval '400 days', 40, 'provider_error'),
+       ('id-photos', 'unsafe15/../b.jpg', 'retention', now() - interval '500 days', 1, 'unsafe_path');
+select is((select path from public.svc_pending_storage_deletions(500) limit 1) <> 'stuck15/a.jpg', true,
+          'An object that keeps failing is listed after objects with fewer attempts');
+select is((select count(*)::int from public.svc_pending_storage_deletions(500) where path = 'unsafe15/../b.jpg'), 0,
+          'A path refused as unsafe is parked for operators, not listed again');
+select is((select count(*)::int from public.svc_pending_storage_deletions(500) where path = 'stuck15/a.jpg'), 1,
+          'An object that keeps failing is still retried');
+select public.svc_job_heartbeat('account_delete_finalise', 'partial', '{"processed":3,"failed":1,"user":"x","nested":{"a":1}}');
+select is((select last_status || ':' || details::text from private.job_heartbeats where job = 'dispatch:account_delete_finalise'),
+          'partial:{"failed": 1, "processed": 3}', 'The heartbeat keeps only numeric and boolean details');
+select throws_ok($$select public.svc_job_heartbeat('Bad Job!', 'ok')$$, 'P0001', 'validation_failed', 'A malformed job name is refused');
 
 select * from finish();
 rollback;

@@ -7,6 +7,8 @@
 --        Stripe event reclaim and Founding Partner Year 1, account deletion ledger,
 --        university code queueing, notify reclaim and suppressions, partner codes,
 --        auth email sync, guarantee lock, kill switches, cron wrappers
+-- Amended in place before merge (2026-12-08) with the Stage F integration list (§20A and the
+-- changes marked "fn_integ #n"); recorded in migrations/README.md §8, 0021.
 -- 0001–0020 are immutable. This file changes behaviour only by adding objects, re-creating
 -- functions (drop + create where the signature changes) and re-creating triggers.
 -- Every public function here is granted explicitly at the bottom (§21).
@@ -90,6 +92,62 @@ create table if not exists private.analytics_deletions (
 create index if not exists analytics_deletions_pending_idx
   on private.analytics_deletions (requested_at) where posthog_deleted_at is null;
 revoke all on private.analytics_deletions from public, anon, authenticated;
+
+-- Stage F integration (fn_integ #2): revoking a staff device that was linked less than an hour
+-- ago failed on this FK (the link token is purged after 1 h), so the token row lets go of it.
+alter table private.device_link_tokens drop constraint if exists device_link_tokens_used_by_device_fkey;
+alter table private.device_link_tokens add constraint device_link_tokens_used_by_device_fkey
+  foreign key (used_by_device) references public.staff_devices(id) on delete set null;
+
+-- Stage F integration (fn_integ #5): Part 2 §9.3 contact.role_title ("Owner", "Manager", …),
+-- stored on the membership it describes. Free text, max 60 characters, never in analytics.
+alter table public.team_members add column if not exists role_title text
+  check (role_title is null or char_length(role_title) between 1 and 60);
+
+-- Stage F integration (fn_integ #9): one row per branch whose added location is billed
+-- (Part 3 §10.4 billing-sync). svc_branch_billing_quote claims the charge here under the branch
+-- row lock and svc_set_branch_billing settles it, so quote → charge → record is serialised per
+-- branch: a branch is charged for itself at most once, and a crash between the Stripe charge and
+-- the record leaves the claim open and the branch billing_pending for the admin queue, never a
+-- second charge. A failed charge ('failed', recorded only when Stripe definitely took nothing)
+-- may be claimed again; an unclear one stays open for the admin queue.
+create table if not exists private.branch_billing_charges (
+  branch_id     uuid primary key references public.branches(id) on delete cascade,
+  business_id   uuid not null references public.businesses(id) on delete cascade,
+  action        text not null check (action in ('fp_year1_charge', 'subscription_quantity')),
+  amount_minor  integer not null check (amount_minor >= 0),
+  claimed_at    timestamptz not null default now(),
+  settled_at    timestamptz,
+  outcome       text check (outcome in ('paid', 'failed')),
+  constraint branch_billing_settled check ((settled_at is null) = (outcome is null))
+);
+create index if not exists branch_billing_charges_open_idx
+  on private.branch_billing_charges (business_id) where settled_at is null;
+revoke all on private.branch_billing_charges from public, anon, authenticated;
+
+-- Stage F integration (fn_integ #20, #21): Storage objects still to delete. Account deletion
+-- (svc_prepare_account_deletion) and retention_storage (svc_queue_retention_storage) clear the
+-- path on the row at once and keep it here until cron-dispatch confirms the Storage delete, so a
+-- failed delete is retried rather than orphaned. Bucket-qualified (database.md retention table).
+-- subject_hash is the peppered private.subject_hash (0016), never the user id; null for
+-- retention rows. Confirmed rows are kept 30 days, then removed by svc_confirm_storage_deletion.
+create table if not exists private.storage_deletions (
+  id               bigint generated always as identity primary key,
+  bucket           text not null check (bucket in ('case-attachments', 'id-photos')),
+  path             text not null check (char_length(path) between 1 and 1024),
+  reason           text not null check (reason in ('account_deletion', 'retention')),
+  subject_hash     text,
+  requested_at     timestamptz not null default now(),
+  attempts         smallint not null default 0,
+  last_error_code  text check (last_error_code is null or last_error_code ~ '^[a-z0-9_]{1,64}$'),
+  deleted_at       timestamptz,
+  unique (bucket, path)
+);
+create index if not exists storage_deletions_pending_idx
+  on private.storage_deletions (attempts, requested_at, id) where deleted_at is null;
+create index if not exists storage_deletions_subject_idx
+  on private.storage_deletions (subject_hash) where deleted_at is null and subject_hash is not null;
+revoke all on private.storage_deletions from public, anon, authenticated;
 
 -- ============================================================
 -- 2. Protected columns and server-stamped timestamps
@@ -264,7 +322,10 @@ end $$;
 -- Part 3 §14.3, G8: the swipe location fix must be at most 60 s old (enforced by redeem-swipe,
 -- which raises location_stale). Operational key, not client-visible.
 insert into public.settings (key, value, decision_ref, client_visible, description) values
-  ('redeem.location_max_age_s',             '60',    null,  false, 'Max age in seconds of the swipe location fix (G8)')
+  ('redeem.location_max_age_s',             '60',    null,  false, 'Max age in seconds of the swipe location fix (G8)'),
+  -- Stage F integration (fn_integ #5): business-signup and branch-create take the city from the
+  -- branch location on the server (nearest city centre within this radius), never from the client.
+  ('business.city_match_radius_km',         '25',    null,  false, 'Max distance from a city centre for a new branch to join that city')
 on conflict (key) do nothing;
 
 -- Decision F, analytics-events.md §7 (Mirror kill switches), OQ-GAP-08: seeded off.
@@ -282,7 +343,10 @@ insert into public.notification_types
   (key, category, enabled, channels_allowed, default_on, counts_toward_limits, priority, legal_basis, user_controllable, description)
 values
   ('admin.privacy_complaint_ack_due', 'essential', true, '{email}', true, false, 1, 'legitimate_interest', false,
-   'Admin alert: privacy complaint not acknowledged by day 21 (D58, ADM-73)')
+   'Admin alert: privacy complaint not acknowledged by day 21 (D58, ADM-73)'),
+  -- Stage F integration (fn_integ #10): Appendix A §A5 business-close "email to owners and managers".
+  ('business.closed', 'essential', true, '{inbox,email}', true, false, 1, 'contract', false,
+   'Your business account was closed (business-close, BP-23)')
 on conflict (key) do nothing;
 
 -- ============================================================
@@ -329,17 +393,39 @@ $$;
 -- reward_grace_until, set by freeze_cards); on restores cards frozen < 12 months ago.
 -- Switching on needs a paid plan (rule 1: the server decides). p_actor is the owner who
 -- toggled it (billing-loyalty-toggle); NULL for stripe-webhook, audited as 'system'.
-create or replace function private.set_loyalty_state(p_business uuid, p_enabled boolean, p_actor uuid default null)
+-- p_request is an opaque hash of the caller's Idempotency-Key (billing-loyalty-toggle), stored on
+-- the audit row so a retry of the SAME request can be recognised (Stage F review correctness-2).
+create or replace function private.set_loyalty_state(p_business uuid, p_enabled boolean, p_actor uuid default null,
+                                                     p_request text default null)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare b public.businesses; v_cards int := 0;
+declare b public.businesses; v_cards int := 0; v_last public.audit_log;
 begin
+  if p_request is not null and p_request !~ '^[0-9a-f]{16,64}$' then perform private.fail('validation_failed'); end if;
   select * into b from public.businesses where id = p_business and deleted_at is null for update;
   if not found then perform private.fail('not_found'); end if;
   if p_enabled and b.plan not in ('founding_partner', 'pro') and not b.plan_exception then
     perform private.fail('plan_required');
   end if;
   if b.loyalty_enabled = p_enabled then
-    return jsonb_build_object('loyalty_enabled', p_enabled, 'changed', false, 'cards_affected', 0);
+    -- 0021 (fn_integ #13): a replay returns the original result. Only a retry of the request
+    -- that made the latest toggle is a replay: same p_request (the hashed Idempotency-Key), same
+    -- actor, same state (billing-loyalty-toggle retries after a Stripe failure). Anything else
+    -- (a new request, a double tap with a new key, a stale UI, the webhook) changed nothing:
+    -- cards_affected 0, replayed false (Stage F review correctness-2).
+    select a.* into v_last from public.audit_log a
+    where a.action = 'billing.loyalty_toggled' and a.entity = 'public.businesses' and a.entity_id = p_business::text
+    order by a.id desc limit 1;
+    if p_request is not null and v_last.id is not null
+       and v_last.after ->> 'request' = p_request
+       and v_last.actor_id is not distinct from p_actor
+       and (v_last.after ->> 'enabled')::boolean is not distinct from p_enabled
+       and v_last.after ? 'cards_affected' then
+      v_cards := (v_last.after ->> 'cards_affected')::int;
+      return jsonb_build_object('loyalty_enabled', p_enabled, 'changed', false, 'cards_affected', v_cards,
+                                'replayed', true);
+    end if;
+    return jsonb_build_object('loyalty_enabled', p_enabled, 'changed', false, 'cards_affected', 0,
+                              'replayed', false);
   end if;
   perform set_config('stuco.actor_type', case when p_actor is null then 'system' else 'business_user' end, true);
   update public.businesses set loyalty_enabled = p_enabled where id = p_business;
@@ -347,8 +433,9 @@ begin
   insert into public.audit_log (actor_id, actor_type, action, entity, entity_id, after)
   values (p_actor, case when p_actor is null then 'system' else 'business_user' end,
           'billing.loyalty_toggled', 'public.businesses', p_business::text,
-          jsonb_build_object('enabled', p_enabled, 'cards_affected', v_cards));
-  return jsonb_build_object('loyalty_enabled', p_enabled, 'changed', true, 'cards_affected', v_cards);
+          jsonb_strip_nulls(jsonb_build_object('enabled', p_enabled, 'cards_affected', v_cards, 'request', p_request)));
+  return jsonb_build_object('loyalty_enabled', p_enabled, 'changed', true, 'cards_affected', v_cards,
+                            'replayed', false);
 end $$;
 
 -- C20b eligibility (0016 job_business_user_cleanup), shared by the job and by
@@ -882,7 +969,7 @@ begin
   return v_payload;
 end $$;
 
--- Latest definition: 0013 §7. Identical apart from the lock order (marked 0021).
+-- Latest definition: 0013 §7. Identical apart from the lock order and the re-show checks (marked 0021).
 -- Lock order for every redemption path: (student, ':idem:', key) FIRST, then (student, business).
 -- redeem_offer takes them in that order; reveal_code used to take the business lock and then
 -- call redeem_offer, so a swipe and a reveal with the same key at one business could deadlock
@@ -899,6 +986,7 @@ create or replace function public.reveal_code(
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
   o       public.offers;
+  biz     public.businesses;
   v_tz    text := 'Europe/London';
   v_prev  public.redemptions;
   v_res   jsonb;
@@ -929,8 +1017,38 @@ begin
   order by r.created_at desc limit 1;
 
   -- Re-show without counting, as long as the offer is still running.
+  -- 0021 (fn_integ #3): the re-show applies the same account, tier, business and location rules
+  -- as a counted reveal, so a suspended student, a student whose verification lapsed, or one
+  -- 2 km from a branch-only till code never sees the code again. It returns the branch stored
+  -- on the earlier reveal, never one the client chose.
   if found and o.status in ('live', 'sold_out') and (o.ends_at is null or o.ends_at > now()) then
-    return jsonb_build_object('code', o.till_code, 'counted', false, 'redemption_id', v_prev.id);
+    if not exists (select 1 from public.profiles p where p.id = p_user and p.status = 'active') then
+      perform private.fail('account_inactive');
+    end if;
+    if o.audience = 'students_only' and not private.user_is_verified(p_user) then
+      perform private.fail('tier_locked');
+    end if;
+    select * into biz from public.businesses where id = o.business_id;
+    if biz.status <> 'approved' or biz.deleted_at is not null then perform private.fail('not_live'); end if;
+    if o.check_method = 'till_code' then
+      if not exists (select 1 from public.offer_branches ob
+                     join public.branches br on br.id = ob.branch_id
+                     where ob.offer_id = p_offer and ob.branch_id = p_branch
+                       and br.status = 'active' and br.deleted_at is null) then
+        perform private.fail('not_at_branch');
+      end if;
+      if o.reveal_only_at_branch and p_geo_result is distinct from 'confirmed' then
+        if p_geo_result = 'unconfirmed' and biz.allow_unconfirmed_location then
+          null;                                   -- amber, as in redeem_offer
+        elsif p_geo_result = 'unconfirmed' then
+          perform private.fail('location_unconfirmed');
+        else
+          perform private.fail('too_far');
+        end if;
+      end if;
+    end if;
+    return jsonb_build_object('code', o.till_code, 'counted', false, 'redemption_id', v_prev.id,
+      'branch_name', (select br.name from public.branches br where br.id = v_prev.branch_id));
   end if;
 
   v_res := public.redeem_offer(
@@ -1436,45 +1554,72 @@ end $$;
 -- 10. Branch billing (Part 3 §10.4 billing-sync, decision C, BP-106)
 -- ============================================================
 
--- Server-computed quote for the location change. FP Year 1: a one-off pro-rata charge of
--- plan.fp_extra_location_minor for the rest of Year 1 (full price before launch); Pro: Stripe
+-- Server-computed quote for the location this branch adds. FP Year 1: a one-off pro-rata charge
+-- of plan.fp_extra_location_minor for the rest of Year 1 (full price before launch); Pro: Stripe
 -- prorates the quantity change itself; Free: nothing (plan limit 1, svc_add_branch).
+-- 0021 (fn_integ #9): quotes ONE location, for this branch only, and claims the charge in
+-- private.branch_billing_charges under the branch row lock (volatile, so a read replica can
+-- never serve it). Locations already being charged for other branches (open claims) are not
+-- counted again, so concurrent branch-creates are each charged for their own location. A
+-- branch already paid, or with a charge in progress, gets action 'none' with a reason. The claim
+-- sets billing_pending until svc_set_branch_billing settles it, so a crash between the Stripe
+-- charge and the record is visible in the admin queue and never charged twice.
 create or replace function public.svc_branch_billing_quote(p_branch uuid)
-returns jsonb language plpgsql stable security definer set search_path = '' as $$
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
-  br      public.branches;
-  b       public.businesses;
-  s       public.subscriptions;
-  v_locs  int;
-  v_paid  int;
-  v_amt   int := 0;
-  v_full  int := private.setting_num('plan.fp_extra_location_minor', 4900)::int;
+  br       public.branches;
+  b        public.businesses;
+  s        public.subscriptions;
+  ch       private.branch_billing_charges;
+  v_locs   int;
+  v_paid   int;
+  v_open   int;
+  v_amt    int := 0;
+  v_full   int := private.setting_num('plan.fp_extra_location_minor', 4900)::int;
   v_action text := 'none';
+  v_reason text;
 begin
-  select * into br from public.branches where id = p_branch and deleted_at is null;
+  select * into br from public.branches where id = p_branch and deleted_at is null for update;
   if not found then perform private.fail('not_found'); end if;
+  -- Serialise quotes per business so the location and open-claim counts below are consistent.
+  perform pg_advisory_xact_lock(hashtextextended('branch_billing:' || br.business_id::text, 42));
   select * into b from public.businesses where id = br.business_id;
   select * into s from public.subscriptions x
   where x.business_id = b.id and x.status in ('active', 'past_due') limit 1;
   select count(*) into v_locs from public.branches x
   where x.business_id = b.id and x.deleted_at is null and x.status in ('pending', 'active');
   v_paid := coalesce(s.extra_locations, 0) + 1;
+  select count(*) into v_open from private.branch_billing_charges x
+  where x.business_id = b.id and x.settled_at is null and x.branch_id <> br.id;
+  select * into ch from private.branch_billing_charges where branch_id = br.id;
 
-  if s.id is not null and v_locs > v_paid then
+  if ch.outcome = 'paid' then
+    v_reason := 'already_paid';
+  elsif ch.branch_id is not null and ch.settled_at is null then
+    v_reason := 'charge_in_progress';
+  elsif b.deleted_at is not null then
+    v_reason := 'business_closed';
+  elsif s.id is not null and v_locs - v_open > v_paid then
     if b.plan = 'founding_partner' and s.stripe_subscription_id is null
        and (s.year1_end_at is null or now() < s.year1_end_at) then
       v_action := 'fp_year1_charge';
       v_amt := case
         when s.year1_start_at is null or s.year1_end_at is null or now() <= s.year1_start_at then v_full
         else ceil(v_full * extract(epoch from (s.year1_end_at - now()))
-                  / extract(epoch from (s.year1_end_at - s.year1_start_at)))::int end * (v_locs - v_paid);
+                  / extract(epoch from (s.year1_end_at - s.year1_start_at)))::int end;
     else
       v_action := 'subscription_quantity';
     end if;
+    insert into private.branch_billing_charges (branch_id, business_id, action, amount_minor)
+    values (br.id, b.id, v_action, v_amt)
+    on conflict (branch_id) do update
+      set action = excluded.action, amount_minor = excluded.amount_minor, claimed_at = now(),
+          settled_at = null, outcome = null;
+    update public.branches set billing_pending = true where id = br.id;
   end if;
 
   return jsonb_build_object(
-    'business_id', b.id, 'branch_id', br.id, 'plan', b.plan, 'action', v_action,
+    'business_id', b.id, 'branch_id', br.id, 'plan', b.plan, 'action', v_action, 'reason', v_reason,
     'amount_minor', v_amt, 'currency', coalesce(s.currency, 'GBP'),
     'locations', v_locs, 'paid_locations', v_paid, 'extra_locations_required', greatest(v_locs - 1, 0),
     'stripe_customer_id', b.stripe_customer_id, 'stripe_subscription_id', s.stripe_subscription_id,
@@ -1484,16 +1629,50 @@ end $$;
 
 -- billing-sync result: success records the new extra-location count; failure flags the branch
 -- billing_pending for the admin queue (a Stripe outage never blocks branch creation).
-create or replace function public.svc_set_branch_billing(p_branch uuid, p_pending boolean, p_extra_locations int default null)
+-- 0021 (fn_integ #9): settles the branch's open charge claim. p_outcome says what Stripe did:
+--   'paid'    the charge was made: the claim settles 'paid', and an FP Year 1 charge adds exactly
+--             one paid extra location (p_extra_locations is a floor), so two concurrent
+--             branch-creates can no longer record the same count. p_pending = true with 'paid'
+--             keeps the branch flagged (charged, but the renewal edit or first record failed).
+--   'failed'  Stripe definitely took nothing (a declined card, no saved customer, no Stripe call
+--             made): the claim settles 'failed' and the branch may be quoted and charged again.
+--   'unknown' the outcome is unclear (a timeout or 5xx at payment): the claim stays OPEN, so
+--             the quote answers charge_in_progress and the branch stays billing_pending for the
+--             admin queue, which settles it after checking Stripe. Never charged twice.
+-- With no p_outcome, p_pending = false or a count means 'paid' and anything else 'unknown':
+-- 'failed' (the only outcome that allows a second charge) is only ever recorded on purpose
+-- (Stage F review correctness-1, security-billing-01/02). 'failed' and 'unknown' keep the branch
+-- flagged and carry no count. A second call for a settled claim changes no count.
+create or replace function public.svc_set_branch_billing(p_branch uuid, p_pending boolean, p_extra_locations int default null,
+                                                         p_outcome text default null)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare br public.branches;
+declare
+  br        public.branches;
+  ch        private.branch_billing_charges;
+  v_outcome text := coalesce(p_outcome, case when not coalesce(p_pending, false) or p_extra_locations is not null
+                                              then 'paid' else 'unknown' end);
 begin
   if p_extra_locations is not null and p_extra_locations < 0 then perform private.fail('validation_failed'); end if;
+  if v_outcome not in ('paid', 'failed', 'unknown')
+     or (v_outcome <> 'paid' and (not coalesce(p_pending, false) or p_extra_locations is not null)) then
+    perform private.fail('validation_failed');
+  end if;
   update public.branches set billing_pending = coalesce(p_pending, false)
    where id = p_branch and deleted_at is null returning * into br;
   if not found then perform private.fail('not_found'); end if;
   perform set_config('stuco.actor_type', 'system', true);
-  if p_extra_locations is not null then
+
+  update private.branch_billing_charges
+     set settled_at = now(), outcome = v_outcome
+   where branch_id = p_branch and settled_at is null and v_outcome in ('paid', 'failed')
+  returning * into ch;
+
+  if ch.branch_id is not null and ch.outcome = 'paid' and ch.action = 'fp_year1_charge' then
+    update public.subscriptions
+       set extra_locations = greatest(extra_locations + 1, coalesce(p_extra_locations, 0))
+     where business_id = br.business_id and status in ('active', 'past_due');
+  elsif p_extra_locations is not null and (ch.branch_id is not null or not exists (
+          select 1 from private.branch_billing_charges x where x.branch_id = p_branch and x.outcome = 'paid')) then
     update public.subscriptions set extra_locations = p_extra_locations
      where business_id = br.business_id and status in ('active', 'past_due');
   end if;
@@ -1550,12 +1729,14 @@ end $$;
 -- private is not exposed to PostgREST, so stripe-webhook and billing-loyalty-toggle call
 -- this. With p_actor (the toggle), the caller must own the business; without (webhook), not.
 -- ============================================================
-create or replace function public.svc_set_loyalty_state(p_business uuid, p_enabled boolean, p_actor uuid default null)
+-- p_request: the hashed Idempotency-Key of a billing-loyalty-toggle request (see set_loyalty_state).
+create or replace function public.svc_set_loyalty_state(p_business uuid, p_enabled boolean, p_actor uuid default null,
+                                                        p_request text default null)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 begin
   if p_enabled is null then perform private.fail('validation_failed'); end if;
   if p_actor is not null and not private.actor_is_owner(p_actor, p_business) then perform private.fail('not_allowed'); end if;
-  return private.set_loyalty_state(p_business, p_enabled, p_actor);
+  return private.set_loyalty_state(p_business, p_enabled, p_actor, p_request);
 end $$;
 
 -- ============================================================
@@ -1952,6 +2133,13 @@ begin
   end if;
   select * into b from public.businesses where id = r.business_id for update;
   if r.consumed_at is not null then
+    -- 0021 (fn_integ #12): a replay for a business closed since then is refused (applied false,
+    -- no refund: the place was honoured), so stripe-webhook never creates a renewal schedule.
+    if b.id is null or b.deleted_at is not null then
+      return jsonb_build_object('replayed', true, 'applied', false, 'refund_required', false,
+                                'reason', 'business_closed', 'business_id', r.business_id,
+                                'locations', r.locations, 'stripe_customer_id', b.stripe_customer_id);
+    end if;
     select * into s from public.subscriptions x
     where x.business_id = r.business_id and x.plan = 'founding_partner' order by x.created_at desc limit 1;
     return jsonb_build_object('replayed', true, 'applied', true, 'refund_required', false,
@@ -2035,6 +2223,10 @@ returns jsonb language plpgsql volatile security definer set search_path = '' as
 declare s public.subscriptions;
 begin
   if coalesce(p_stripe_schedule, '') !~ '^sub_sched_[A-Za-z0-9]+$' then perform private.fail('validation_failed'); end if;
+  -- 0021 (fn_integ #12): never record a renewal schedule for a closed business (its FP row stays
+  -- 'active' after svc_close_business).
+  perform 1 from public.businesses b where b.id = p_business and b.deleted_at is null for update;
+  if not found then perform private.fail('not_found'); end if;
   select * into s from public.subscriptions
   where business_id = p_business and plan = 'founding_partner' and status in ('active', 'past_due') for update;
   if not found then perform private.fail('not_found'); end if;
@@ -2239,11 +2431,24 @@ create or replace function public.svc_guarantee_targets(p_city uuid)
 returns table (business_id uuid, stripe_subscription_id text, stripe_schedule_id text,
                current_period_end timestamptz, year1_end_at timestamptz)
 language sql stable security definer set search_path = '' as $$
+  -- 0021 (fn_integ #21): the Guarantee Date check is enforced here, not only in the caller. Rows
+  -- come back only once the city's Guarantee Date has passed, job_guarantee_check has checked it
+  -- (guarantee_applied_at) and its latest guarantee.checked audit says the target was missed;
+  -- and only for Founding Partners who had paid by the Guarantee Date (§10.7 "on the Guarantee
+  -- Date"). Otherwise the set is empty, so guarantee_extend cannot extend anyone early.
   select b.id, s.stripe_subscription_id, s.stripe_schedule_id, s.current_period_end, s.year1_end_at
-  from public.businesses b
+  from public.cities c
+  join public.businesses b on b.home_city_id = c.id
   join public.subscriptions s on s.business_id = b.id and s.status = 'active'
-  where b.home_city_id = p_city and b.founding_partner and b.plan = 'founding_partner'
+  where c.id = p_city
+    and c.guarantee_deadline is not null and c.guarantee_deadline <= now()
+    and c.guarantee_applied_at is not null
+    and (select (a.after ->> 'met')::boolean from public.audit_log a
+         where a.action = 'guarantee.checked' and a.entity = 'public.cities' and a.entity_id = c.id::text
+         order by a.id desc limit 1) is false
+    and b.founding_partner and b.plan = 'founding_partner'
     and b.status = 'approved' and b.deleted_at is null
+    and s.created_at <= c.guarantee_deadline
     and s.guarantee_extended_at is null
 $$;
 
@@ -2264,7 +2469,8 @@ begin
 end $$;
 
 -- Latest definition: 0017 §4. Identical apart from also returning stripe_schedule_ids (marked
--- 0021), so business-close can cancel an FP Year 1 renewal schedule.
+-- 0021), so business-close can cancel an FP Year 1 renewal schedule, and the business.closed
+-- message and biz:{id} broadcast (fn_integ #10).
 create or replace function public.svc_close_business(p_actor uuid, p_business uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -2329,6 +2535,17 @@ begin
           jsonb_build_object('offers_ended', v_offers, 'events_ended', v_events, 'templates_ended', v_templates,
                              'devices_revoked', cardinality(v_devices), 'cards_expired', v_cards));
 
+  -- 0021 (fn_integ #10, Appendix A §A5): email (and inbox) to every owner and manager, and the
+  -- biz:{id} broadcast so open Business app sessions leave the business. Queued in this
+  -- transaction, so a replay (deleted_at already set) never sends a second one.
+  perform private.enqueue_many('business.closed',
+    (select coalesce(array_agg(distinct tm.user_id), '{}'::uuid[]) from public.team_members tm
+      where tm.business_id = p_business and tm.user_id is not null
+        and tm.removed_at is null and tm.accepted_at is not null),
+    p_business, jsonb_build_object('business_name', b.display_name, 'cards_expired', v_cards),
+    'business_closed:' || p_business);
+  perform private.broadcast('biz:' || p_business, 'business_closed', jsonb_build_object('business_id', p_business));
+
   return jsonb_build_object('replayed', false, 'business_id', p_business,
                             'offers_ended', v_offers, 'cards_expired', v_cards,
                             'device_auth_user_ids', to_jsonb(v_devices),
@@ -2347,10 +2564,12 @@ end $$;
 create or replace function public.svc_prepare_account_deletion(p_user uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
-  v_paths text[];
-  v_kind  text;
-  v_ids   uuid[];
-  p       public.profiles;
+  v_paths   text[];
+  v_objects jsonb;
+  v_hash    text;
+  v_kind    text;
+  v_ids     uuid[];
+  p         public.profiles;
 begin
   perform private.assert_not_last_owner(p_user);              -- 'last_owner' (0016)
 
@@ -2369,10 +2588,27 @@ begin
   end if;
   perform set_config('stuco.actor_type', 'system', true);
 
-  select coalesce(array_agg(p2), '{}') into v_paths from (
-    select photo_path as p2 from public.reports where reporter_id = p_user and photo_path is not null
-    union all
-    select id_image_path from public.verifications where user_id = p_user and id_image_path is not null) x;
+  -- 0021 (fn_integ #20): every Storage object is recorded in private.storage_deletions (bucket-
+  -- qualified, keyed by the peppered subject hash) before its path is cleared, and every object
+  -- of this person still pending there is returned again, so a delete that failed on an earlier
+  -- run is retried instead of orphaned. cron-dispatch confirms each one through
+  -- svc_confirm_storage_deletion (or retries it from svc_pending_storage_deletions).
+  v_hash := private.subject_hash(p_user);
+  insert into private.storage_deletions (bucket, path, reason, subject_hash)
+  select x.bucket, x.path, 'account_deletion', v_hash from (
+    select 'case-attachments' as bucket, r.photo_path as path from public.reports r
+    where r.reporter_id = p_user and r.photo_path is not null
+    union
+    select 'id-photos', v.id_image_path from public.verifications v
+    where v.user_id = p_user and v.id_image_path is not null) x
+  on conflict (bucket, path) do update
+    set subject_hash = excluded.subject_hash, deleted_at = null
+    where private.storage_deletions.deleted_at is not null;
+  select coalesce(array_agg(d.path order by d.id), '{}'),
+         coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'bucket', d.bucket, 'path', d.path) order by d.id), '[]'::jsonb)
+    into v_paths, v_objects
+  from private.storage_deletions d
+  where d.subject_hash = v_hash and d.deleted_at is null;
 
   update public.reports set comment = null, photo_path = null,
          context = context - array['app_version', 'device']
@@ -2400,7 +2636,7 @@ begin
     union all select bu.analytics_id from public.business_users bu where bu.user_id = p_user
     union all select pu.analytics_id from public.partner_users pu where pu.user_id = p_user) x;
 
-  return jsonb_build_object('storage_paths', to_jsonb(v_paths), 'kind', v_kind,
+  return jsonb_build_object('storage_paths', to_jsonb(v_paths), 'storage_objects', v_objects, 'kind', v_kind,
                             'analytics_id', v_ids[1], 'analytics_ids', to_jsonb(v_ids));
 end $$;
 
@@ -2565,8 +2801,9 @@ returns setof private.message_queue language sql volatile security definer set s
 $$;
 
 -- Signature changed (p_blank_payload), so drop + create. Errors are stored as scrubbed codes
--- only. The payload is blanked when asked, and always for verify.code once the message is
--- final (sent, suppressed or out of retries), so the code does not sit in the queue.
+-- only. The payload is blanked when asked, and always for verify.code and team.invite (0021,
+-- fn_integ #1: it carries the invite token) once the message is final (sent, suppressed or out
+-- of retries), so neither the code nor the token sits in the queue.
 drop function if exists public.svc_finish_message(bigint, text, text, timestamptz);
 create or replace function public.svc_finish_message(
   p_id bigint, p_status text, p_error text default null, p_defer_until timestamptz default null,
@@ -2589,7 +2826,8 @@ begin
    where id = p_id
   returning status in ('sent', 'suppressed', 'failed') into v_final;
   if coalesce(p_blank_payload, false)
-     or (v_final and exists (select 1 from private.message_queue q where q.id = p_id and q.type_key = 'verify.code')) then
+     or (v_final and exists (select 1 from private.message_queue q
+                             where q.id = p_id and q.type_key in ('verify.code', 'team.invite'))) then
     update private.message_queue set payload = '{}'::jsonb where id = p_id;
   end if;
 end $$;
@@ -2604,7 +2842,7 @@ begin
          not_before = now(),
          processed_at = case when attempts >= 5 then now() end,
          last_error = case when attempts >= 5 then 'stale_claim' else last_error end,
-         payload = case when attempts >= 5 and type_key = 'verify.code' then '{}'::jsonb else payload end
+         payload = case when attempts >= 5 and type_key in ('verify.code', 'team.invite') then '{}'::jsonb else payload end
    where status = 'processing'
      and coalesce(claimed_at, created_at) < now() - make_interval(mins => greatest(coalesce(p_older_than_minutes, 15), 5));
   get diagnostics n = row_count;
@@ -2648,11 +2886,21 @@ declare
   v_base  text := left(regexp_replace(upper(coalesce(p_name, '')), '[^A-Z0-9]', '', 'g'), 8);
   v_try   int := 0;
   v_b     bytea;
+  v_fields jsonb := '{}'::jsonb;
 begin
   if not coalesce(p_age_18_confirmed, false) then
     perform private.fail('age_confirmation_required',
       jsonb_build_object('min_age', private.setting_num('partner.min_age', 18)::int));
   end if;
+  -- 0021 (fn_integ #19): the city (required) and university (optional) must exist; an unknown id
+  -- is validation_failed on that field (Part 3 §12.1), never a foreign-key 500.
+  if p_city is null or not exists (select 1 from public.cities c where c.id = p_city) then
+    v_fields := v_fields || jsonb_build_object('city_id', 'Choose a city from the list.');
+  end if;
+  if p_university is not null and not exists (select 1 from public.universities u where u.id = p_university) then
+    v_fields := v_fields || jsonb_build_object('university_id', 'Choose a university from the list.');
+  end if;
+  if v_fields <> '{}'::jsonb then perform private.fail('validation_failed', jsonb_build_object('fields', v_fields)); end if;
   if char_length(v_base) < 2 then v_base := 'STUCO'; end if;
   loop
     if v_gen then
@@ -2759,6 +3007,560 @@ do $$ begin
 end $$;
 
 -- ============================================================
+-- 20A. Stage F integration amendments (fn_integ "Database changes still needed")
+-- Functions from 0011, 0014 and 0017 re-created here, plus the new service RPCs the Edge
+-- Functions were waiting for. Each re-created function says which definition it replaces and
+-- what changed; everything else is identical. Granted in §21.
+-- ============================================================
+
+-- fn_integ #5: the city of a new branch, from its location (nearest city centre within
+-- business.city_match_radius_km). Never taken from the client (CLAUDE.md rule 1).
+create or replace function private.city_for_point(p_lat float8, p_lng float8)
+returns table (id uuid, timezone text)
+language sql stable security definer set search_path = '' as $$
+  select c.id, c.timezone from public.cities c
+  where p_lat between -90 and 90 and p_lng between -180 and 180 and c.centre is not null
+    and extensions.st_dwithin(c.centre,
+          extensions.st_setsrid(extensions.st_makepoint(p_lng, p_lat), 4326)::extensions.geography,
+          private.setting_num('business.city_match_radius_km', 25) * 1000)
+  order by extensions.st_distance(c.centre,
+          extensions.st_setsrid(extensions.st_makepoint(p_lng, p_lat), 4326)::extensions.geography)
+  limit 1
+$$;
+
+-- Server-side city and time zone for a branch JSON: any client city_id / timezone is replaced.
+create or replace function private.branch_with_server_city(p jsonb)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare v_id uuid; v_tz text;
+begin
+  if (p ->> 'lat') is not null and (p ->> 'lng') is not null then
+    select x.id, x.timezone into v_id, v_tz from private.city_for_point((p ->> 'lat')::float8, (p ->> 'lng')::float8) x;
+  end if;
+  return coalesce(p, '{}'::jsonb) - 'city_id' - 'timezone'
+         || jsonb_build_object('city_id', v_id, 'timezone', coalesce(v_tz, 'Europe/London'));
+end $$;
+
+-- Latest definition: 0017 §3. Signature changed (fn_integ #5: p_website, p_business_phone and
+-- p_role_title; the existing p_phone is the contact's phone), so drop + create. The city and
+-- time zone come from the branch location on the server (private.branch_with_server_city);
+-- business website and phone are stored in the same transaction; role_title is stored on the
+-- owner's team_members row.
+drop function if exists public.svc_business_signup(uuid, text, text, text, text, text, public.business_type, uuid, boolean, jsonb);
+create or replace function public.svc_business_signup(
+  p_user           uuid,
+  p_full_name      text,
+  p_email          text,
+  p_phone          text,             -- the contact's phone (business_users.phone)
+  p_display_name   text,
+  p_slug           text,
+  p_type           public.business_type,
+  p_category       uuid,
+  p_is_owner       boolean,          -- false → "I manage this location" (acting owner)
+  p_branch         jsonb,
+  p_website        text default null,
+  p_business_phone text default null,
+  p_role_title     text default null)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_biz     uuid;
+  v_branch  uuid;
+  v_site    text := nullif(btrim(coalesce(p_website, '')), '');
+  v_bphone  text := nullif(btrim(coalesce(p_business_phone, '')), '');
+  v_role    text := nullif(btrim(coalesce(p_role_title, '')), '');
+  v_fields  jsonb := '{}'::jsonb;
+  v_p       jsonb := private.branch_with_server_city(p_branch);
+begin
+  if v_site is not null and (char_length(v_site) > 300 or v_site !~* '^https?://[^\s/$.?#][^\s]*$') then
+    v_fields := v_fields || jsonb_build_object('business.website', 'Enter a full web address.');
+  end if;
+  if v_bphone is not null and v_bphone !~ '^\+?[0-9 ()-]{6,20}$' then
+    v_fields := v_fields || jsonb_build_object('business.phone', 'Enter a valid phone number.');
+  end if;
+  if v_role is not null and char_length(v_role) > 60 then
+    v_fields := v_fields || jsonb_build_object('contact.role_title', 'Use 60 characters or fewer.');
+  end if;
+  if v_fields <> '{}'::jsonb then perform private.fail('validation_failed', jsonb_build_object('fields', v_fields)); end if;
+
+  perform private.ensure_business_user(p_user, p_full_name, p_email, p_phone);
+
+  begin
+    insert into public.businesses (display_name, slug, type, category_id, home_city_id, status,
+                                   owner_confirmed, default_check_method, created_by, website, phone)
+    values (trim(p_display_name), lower(p_slug), p_type, p_category,
+            nullif(v_p ->> 'city_id', '')::uuid, 'pending', p_is_owner,
+            coalesce((private.setting('redeem.default_check_method') #>> '{}')::public.check_method, 'swipe'),
+            p_user, v_site, v_bphone)
+    returning id into v_biz;
+  exception when unique_violation then
+    perform private.fail('slug_taken');
+  end;
+
+  v_branch := private.insert_branch(v_biz, v_p);         -- also checks duplicate Google place
+
+  insert into public.team_members (business_id, user_id, role, acting_owner, all_branches, accepted_at, role_title)
+  values (v_biz, p_user, 'owner', not p_is_owner, true, now(), v_role);   -- accepted_at is required for access
+
+  insert into public.audit_log (actor_id, actor_type, action, entity, entity_id, after)
+  values (p_user, 'business_user', 'business.signup', 'public.businesses', v_biz::text,
+          jsonb_build_object('acting_owner', not p_is_owner, 'branch_id', v_branch));
+  perform private.broadcast('admin:queue', 'queue_changed', jsonb_build_object('entity', 'business', 'id', v_biz));
+
+  return jsonb_build_object('business_id', v_biz, 'branch_id', v_branch, 'owner_confirmed', p_is_owner,
+                            'city_id', nullif(v_p ->> 'city_id', '')::uuid);
+end $$;
+
+-- Latest definition: 0017 §3. fn_integ #14: the business row is locked first and a missing or
+-- closed business is not_found (before the owner check, which a closed business's former owner
+-- would still pass); the branch city comes from its location (fn_integ #5). Admin callers
+-- (ADM-69) are Stage G.
+create or replace function public.svc_add_branch(p_actor uuid, p_business uuid, p_branch jsonb)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare b public.businesses; v_n int; v_id uuid;
+begin
+  select * into b from public.businesses where id = p_business for update;
+  if not found or b.deleted_at is not null then perform private.fail('not_found'); end if;
+  if not private.actor_is_owner(p_actor, p_business) then perform private.fail('not_allowed'); end if;
+  select count(*) into v_n from public.branches
+  where business_id = p_business and deleted_at is null and status in ('pending', 'active');
+  if b.plan = 'free' and not b.plan_exception and v_n >= private.setting_num('plan.free_locations', 1) then
+    perform private.fail('plan_limit_locations');
+  end if;
+  v_id := private.insert_branch(p_business, private.branch_with_server_city(p_branch));
+  insert into public.audit_log (actor_id, actor_type, action, entity, entity_id, after)
+  values (p_actor, 'business_user', 'branch.add', 'public.branches', v_id::text, jsonb_build_object('business_id', p_business));
+  return jsonb_build_object('branch_id', v_id, 'billing_update_required', b.plan in ('founding_partner', 'pro'));
+end $$;
+
+-- Latest definition: 0017 §3. fn_integ #1: the team.invite payload carries the raw token, so the
+-- email can link to /business/claim/{token} or /business/join/{token} (Part 2 §9.5: the token is
+-- sent only in the link). svc_finish_message and svc_reclaim_stale_messages blank the payload
+-- once the message is final, so the token does not stay in the queue; only its hash is kept.
+create or replace function public.svc_create_invite(
+  p_actor uuid, p_kind text, p_business uuid, p_email text,
+  p_branch_ids uuid[] default '{}', p_days int default null)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_token  text := private.random_token(24);
+  v_days   int;
+  v_id     uuid;
+  v_exp    timestamptz;
+  v_branch uuid[] := coalesce(p_branch_ids, '{}');
+begin
+  case p_kind
+    when 'claim_business' then
+      if not private.actor_is_admin(p_actor, '{super_admin,sales}') then perform private.fail('not_allowed'); end if;
+      v_days := coalesce(p_days, 14);
+    when 'manager' then
+      if not private.actor_is_owner(p_actor, p_business) then perform private.fail('not_allowed'); end if;
+      v_days := coalesce(p_days, 7);
+    when 'owner_handover' then
+      if not private.actor_is_owner(p_actor, p_business) then perform private.fail('not_allowed'); end if;
+      v_days := coalesce(p_days, 7);
+      -- The acting owner's future manager scope: defaults to all current branches.
+      if cardinality(v_branch) = 0 then
+        select coalesce(array_agg(id), '{}') into v_branch from public.branches
+        where business_id = p_business and deleted_at is null;
+      end if;
+    else
+      perform private.fail('invalid_kind');
+  end case;
+
+  if exists (select 1 from unnest(v_branch) x
+             where not exists (select 1 from public.branches b where b.id = x and b.business_id = p_business)) then
+    perform private.fail('mismatched_business');
+  end if;
+
+  -- One open invite per kind and email.
+  update private.invites set revoked_at = now()
+   where business_id = p_business and kind = p_kind and lower(email::text) = lower(p_email)
+     and accepted_at is null and revoked_at is null;
+
+  v_exp := now() + make_interval(days => v_days);
+  insert into private.invites (kind, token_hash, business_id, branch_ids, email, created_by, expires_at)
+  values (p_kind, private.sha256_hex(v_token), p_business, v_branch, lower(p_email), p_actor, v_exp)
+  returning id into v_id;
+
+  perform private.enqueue('team.invite', null, p_business,
+    jsonb_build_object('email', lower(p_email), 'kind', p_kind, 'invite_id', v_id, 'expires_at', v_exp,
+                       'token', v_token), null);
+
+  return jsonb_build_object('invite_id', v_id, 'token', v_token, 'expires_at', v_exp);
+end $$;
+
+-- Latest definition: 0017 §3. fn_integ #4: a replay also returns kind (and replayed = true),
+-- the same shape as the first accept.
+create or replace function public.svc_accept_invite(p_user uuid, p_token text, p_full_name text, p_email text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  i       private.invites;
+  v_tm    uuid;
+  v_acting record;
+begin
+  select * into i from private.invites where token_hash = private.sha256_hex(p_token) for update;
+  if not found or i.revoked_at is not null then perform private.fail('invite_invalid'); end if;
+  if i.accepted_at is not null then
+    if i.accepted_by = p_user then
+      return jsonb_build_object('replayed', true, 'business_id', i.business_id, 'kind', i.kind);
+    end if;
+    perform private.fail('invite_used');
+  end if;
+  if i.expires_at < now() then perform private.fail('invite_expired'); end if;
+  if i.email is not null and lower(i.email::text) <> lower(p_email) then perform private.fail('invite_email_mismatch'); end if;
+  if i.kind = 'join_brand' then perform private.fail('invalid_kind'); end if;
+
+  perform private.ensure_business_user(p_user, p_full_name, p_email);
+
+  if i.kind = 'claim_business' then
+    if exists (select 1 from public.team_members where business_id = i.business_id and role = 'owner'
+               and removed_at is null and accepted_at is not null) then
+      perform private.fail('already_claimed');
+    end if;
+    insert into public.team_members (business_id, user_id, role, all_branches, accepted_at, invited_email, invited_by)
+    values (i.business_id, p_user, 'owner', true, now(), i.email, i.created_by);
+    update public.businesses set owner_confirmed = true where id = i.business_id;
+
+  elsif i.kind = 'manager' then
+    if exists (select 1 from public.team_members where business_id = i.business_id and user_id = p_user and removed_at is null) then
+      perform private.fail('already_member');
+    end if;
+    insert into public.team_members (business_id, user_id, role, all_branches, accepted_at, invited_email, invited_by)
+    values (i.business_id, p_user, 'manager', cardinality(i.branch_ids) = 0, now(), i.email, i.created_by)
+    returning id into v_tm;
+    insert into public.team_member_branches (team_member_id, branch_id)
+    select v_tm, x from unnest(i.branch_ids) x;
+
+  else  -- owner_handover
+    -- New owner (upgrade an existing membership if there is one).
+    update public.team_members set role = 'owner', all_branches = true, acting_owner = false
+     where business_id = i.business_id and user_id = p_user and removed_at is null;
+    if not found then
+      insert into public.team_members (business_id, user_id, role, all_branches, accepted_at, invited_email, invited_by)
+      values (i.business_id, p_user, 'owner', true, now(), i.email, i.created_by);
+    end if;
+    -- An acting owner who sent the invite becomes manager of their branches (F37 B).
+    -- A genuine owner transferring to someone else stays co-owner until removed (ADM-68 checks this).
+    select * into v_acting from public.team_members
+    where business_id = i.business_id and user_id = i.created_by and acting_owner and removed_at is null;
+    if found and i.created_by <> p_user then
+      update public.team_members
+         set role = 'manager', acting_owner = false, all_branches = false
+       where id = v_acting.id;
+      insert into public.team_member_branches (team_member_id, branch_id)
+      select v_acting.id, x from unnest(i.branch_ids) x on conflict do nothing;
+    end if;
+    update public.businesses set owner_confirmed = true where id = i.business_id;
+  end if;
+
+  update private.invites set accepted_at = now(), accepted_by = p_user where id = i.id;
+  insert into public.audit_log (actor_id, actor_type, action, entity, entity_id, after)
+  values (p_user, 'business_user', 'invite.accept', 'public.businesses', i.business_id::text,
+          jsonb_build_object('kind', i.kind));
+  return jsonb_build_object('replayed', false, 'business_id', i.business_id, 'kind', i.kind);
+end $$;
+
+-- Latest definition: 0017 §4. fn_integ #7: the Free plan's staff device limit
+-- (plan.free_staff_devices) is refused here with plan_limit_devices, before a link is shown,
+-- not only when the link is claimed (svc_claim_device_link keeps its check for races). A
+-- missing or closed branch or business is not_found.
+create or replace function public.svc_create_device_link(p_actor uuid, p_branch uuid, p_name text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_nonce text := private.random_token(32); v_exp timestamptz; b public.businesses; v_biz uuid; v_n int;
+begin
+  if not private.actor_can_manage_branch(p_actor, p_branch, 'devices') then perform private.fail('not_allowed'); end if;
+  select br.business_id into v_biz from public.branches br where br.id = p_branch and br.deleted_at is null;
+  if v_biz is null then perform private.fail('not_found'); end if;
+  select * into b from public.businesses where id = v_biz and deleted_at is null;
+  if not found then perform private.fail('not_found'); end if;
+  select count(*) into v_n from public.staff_devices where business_id = v_biz and revoked_at is null;
+  if b.plan = 'free' and not b.plan_exception and v_n >= private.setting_num('plan.free_staff_devices', 1) then
+    perform private.fail('plan_limit_devices');
+  end if;
+  v_exp := now() + make_interval(secs => private.setting_num('qr.device_link_seconds', 60)::int);
+  insert into private.device_link_tokens (nonce, business_id, branch_id, device_name, created_by, expires_at)
+  values (v_nonce, v_biz, p_branch, coalesce(nullif(trim(p_name), ''), 'Staff device'), p_actor, v_exp);
+  return jsonb_build_object('nonce', v_nonce, 'expires_at', v_exp);
+end $$;
+
+-- Latest definition: 0014 (create_report). fn_integ #19: an unknown p_business is not_found
+-- (the case insert used to fail on its foreign key). A closed business can still be reported.
+create or replace function public.create_report(
+  p_reporter   uuid,
+  p_reason     public.case_reason,
+  p_offer      uuid default null,
+  p_branch     uuid default null,
+  p_redemption uuid default null,
+  p_business   uuid default null,
+  p_comment    text default null,
+  p_photo_path text default null,
+  p_context    jsonb default '{}'::jsonb)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_biz      uuid;
+  v_case     uuid;
+  v_attached boolean := false;
+  v_prio     public.case_priority := (case when p_reason = 'store_refused' then 'high' else 'normal' end)::public.case_priority;
+begin
+  if not exists (select 1 from public.profiles p where p.id = p_reporter and p.status = 'active') then
+    perform private.fail('account_inactive');
+  end if;
+  if p_redemption is not null and not exists (
+       select 1 from public.redemptions r where r.id = p_redemption and r.user_id = p_reporter) then
+    perform private.fail('not_found');
+  end if;
+
+  v_biz := coalesce(p_business,
+                    (select o.business_id from public.offers o where o.id = p_offer),
+                    (select b.business_id from public.branches b where b.id = p_branch),
+                    (select r.business_id from public.redemptions r where r.id = p_redemption));
+  if v_biz is null then perform private.fail('business_required'); end if;
+  -- 0021 (fn_integ #19): a business_id that names no business is not_found, never a FK 500.
+  if not exists (select 1 from public.businesses x where x.id = v_biz) then perform private.fail('not_found'); end if;
+  if (p_offer is not null and not exists (select 1 from public.offers o where o.id = p_offer and o.business_id = v_biz))
+     or (p_branch is not null and not exists (select 1 from public.branches b where b.id = p_branch and b.business_id = v_biz)) then
+    perform private.fail('mismatched_business');
+  end if;
+
+  -- Never store coordinates in report context (privacy, D50).
+  p_context := coalesce(p_context, '{}'::jsonb) - array['lat', 'lng', 'latitude', 'longitude', 'location', 'coords'];
+
+  -- Same offer + branch reported in the last 24 h → add to that case.
+  select c.id into v_case from public.cases c
+  where c.business_id = v_biz and c.status not in ('resolved', 'closed')
+    and c.offer_id is not distinct from p_offer and c.branch_id is not distinct from p_branch
+    and c.created_at > now() - interval '24 hours'
+  order by c.created_at desc limit 1
+  for update;
+
+  if found then
+    v_attached := true;
+    update public.cases
+       set report_count = report_count + 1,
+           priority = case when v_prio = 'high' then 'high'::public.case_priority else priority end
+     where id = v_case;
+  else
+    insert into public.cases (business_id, branch_id, offer_id, reason, priority,
+                              business_notified_at, business_deadline_at)
+    values (v_biz, p_branch, p_offer, p_reason, v_prio, now(),
+            now() + make_interval(hours => private.setting_num('cases.business_reply_hours', 48)::int))
+    returning id into v_case;
+  end if;
+
+  insert into public.reports (case_id, reporter_id, business_id, branch_id, offer_id, redemption_id,
+                              reason, comment, photo_path, context)
+  values (v_case, p_reporter, v_biz, p_branch, p_offer, p_redemption, p_reason,
+          left(p_comment, 500), p_photo_path, p_context);
+
+  if not v_attached then
+    perform private.enqueue_many('case.business_new', private.case_recipients(v_case), v_biz,
+      jsonb_build_object('case_id', v_case, 'reason', p_reason, 'priority', v_prio), 'case_new:' || v_case);
+    perform private.broadcast('biz:' || v_biz, 'case_new', jsonb_build_object('case_id', v_case, 'branch_id', p_branch));
+  end if;
+  perform private.broadcast('admin:queue', 'case_changed',
+    jsonb_build_object('case_id', v_case, 'priority', v_prio, 'attached', v_attached));
+
+  return jsonb_build_object('case_id', v_case, 'attached', v_attached, 'priority', v_prio);
+end $$;
+
+-- Latest definition: 0011. fn_integ #16, Appendix A §A4 ("logging in is also a cancellation,
+-- handled inside the auth hook"): when a pending_deletion student signs in (any method except a
+-- token refresh, which is not a login), the pending deletion is cancelled through
+-- svc_cancel_account_deletion (stored status restored, cancelled email, audit). Inside the grace
+-- period only; after it, or on any error, the token is still issued unchanged (a hook error
+-- would block every login). Volatile now (it can write). Claims logic unchanged.
+create or replace function private.custom_access_token_hook(event jsonb)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_uid      uuid  := (event ->> 'user_id')::uuid;
+  v_claims   jsonb := coalesce(event -> 'claims', '{}'::jsonb);
+  v_method   text  := nullif(event ->> 'authentication_method', '');
+  v_roles    text[] := '{}'::text[];
+  v_staff    jsonb;
+  v_admin    text;
+  v_partners jsonb;
+begin
+  if v_method is not null and v_method <> 'token_refresh' and exists (
+       select 1 from public.profiles p
+       where p.id = v_uid and p.status = 'pending_deletion' and p.deletion_requested_at is not null
+         and p.deletion_requested_at > now() - make_interval(days => private.setting_num('account.deletion_grace_days', 7)::int)) then
+    begin
+      perform public.svc_cancel_account_deletion(v_uid);
+    exception when others then
+      raise warning 'auth hook: pending deletion not cancelled (%)', sqlstate;
+    end;
+  end if;
+
+  if exists (select 1 from public.profiles p where p.id = v_uid and p.status <> 'banned') then
+    v_roles := array_append(v_roles, 'student');
+  end if;
+  if exists (select 1 from public.team_members tm
+             where tm.user_id = v_uid and tm.removed_at is null and tm.accepted_at is not null) then
+    v_roles := array_append(v_roles, 'business_user');
+  end if;
+  select jsonb_build_object('device_id', sd.id, 'business_id', sd.business_id, 'branch_id', sd.branch_id)
+    into v_staff
+  from public.staff_devices sd where sd.auth_user_id = v_uid and sd.revoked_at is null;
+  if v_staff is not null then v_roles := array_append(v_roles, 'staff_device'); end if;
+
+  select a.role::text into v_admin from public.admin_users a where a.user_id = v_uid and a.active;
+  select coalesce(jsonb_agg(pu.partner_id), '[]'::jsonb) into v_partners
+  from public.partner_users pu where pu.user_id = v_uid;
+
+  v_claims := jsonb_set(v_claims, '{stuco}', jsonb_build_object(
+    'roles', to_jsonb(v_roles), 'admin_role', v_admin, 'staff', v_staff, 'partner_ids', v_partners));
+  return jsonb_set(event, '{claims}', v_claims);
+end $$;
+revoke execute on function private.custom_access_token_hook(jsonb) from public, anon, authenticated;
+grant  execute on function private.custom_access_token_hook(jsonb) to supabase_auth_admin;
+
+-- fn_integ #17: "sign out all devices" (account-delete, security correction 3.4) without needing
+-- one live session: deletes every Auth session and refresh token of the user, so no refresh
+-- succeeds afterwards (access tokens expire on their own, at most the JWT lifetime).
+create or replace function public.svc_sign_out_all(p_user uuid)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_sessions int; v_tokens int;
+begin
+  if p_user is null then perform private.fail('validation_failed'); end if;
+  delete from auth.refresh_tokens where user_id = p_user::text;
+  get diagnostics v_tokens = row_count;
+  delete from auth.sessions where user_id = p_user;
+  get diagnostics v_sessions = row_count;
+  return jsonb_build_object('sessions_revoked', v_sessions, 'refresh_tokens_revoked', v_tokens);
+end $$;
+
+-- fn_integ #11, Part 3 §10.2 charge.dispute.created: "flag for finance, audit log, admin queue
+-- broadcast". One audit row per charge (a redelivered event returns flagged = false). Only the
+-- Stripe ids, the amount and a scrubbed reason code are stored.
+create or replace function public.svc_flag_dispute(p_charge text, p_business uuid, p_amount_minor int, p_reason text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_reason text := coalesce(private.scrub_code(p_reason), 'unknown');
+begin
+  if coalesce(p_charge, '') !~ '^(ch|py)_[A-Za-z0-9]{1,250}$' or p_amount_minor is null or p_amount_minor < 0 then
+    perform private.fail('validation_failed');
+  end if;
+  if p_business is not null and not exists (select 1 from public.businesses b where b.id = p_business) then
+    perform private.fail('not_found');
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('dispute:' || p_charge, 42));
+  if exists (select 1 from public.audit_log a where a.action = 'billing.dispute' and a.entity = 'stripe.charge'
+             and a.entity_id = p_charge) then
+    return jsonb_build_object('flagged', false, 'replayed', true);
+  end if;
+  insert into public.audit_log (actor_type, action, entity, entity_id, after)
+  values ('system', 'billing.dispute', 'stripe.charge', p_charge,
+          jsonb_build_object('business_id', p_business, 'amount_minor', p_amount_minor, 'reason', v_reason));
+  perform private.broadcast('admin:queue', 'billing_dispute',
+    jsonb_build_object('charge', p_charge, 'business_id', p_business, 'amount_minor', p_amount_minor));
+  return jsonb_build_object('flagged', true, 'replayed', false);
+end $$;
+
+-- fn_integ #11, Part 3 §10.2 customer.tax_id.created / .updated: "store the VAT number on the
+-- business". Matched by the Stripe customer; a customer that is not a STUCO business is
+-- matched = false (200, not retried). Normalised to upper case without spaces.
+create or replace function public.svc_set_business_vat(p_stripe_customer text, p_vat_number text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_vat text := nullif(upper(regexp_replace(coalesce(p_vat_number, ''), '[\s.-]', '', 'g')), '');
+  b     public.businesses;
+begin
+  if coalesce(p_stripe_customer, '') !~ '^cus_[A-Za-z0-9]{1,250}$'
+     or (v_vat is not null and v_vat !~ '^[A-Z]{2}[A-Z0-9]{2,13}$') then
+    perform private.fail('validation_failed');
+  end if;
+  select * into b from public.businesses where stripe_customer_id = p_stripe_customer for update;
+  if not found then return jsonb_build_object('matched', false, 'changed', false); end if;
+  if b.vat_number is not distinct from v_vat then
+    return jsonb_build_object('matched', true, 'changed', false, 'business_id', b.id);
+  end if;
+  perform set_config('stuco.actor_type', 'system', true);
+  update public.businesses set vat_number = v_vat where id = b.id;
+  insert into public.audit_log (actor_type, action, entity, entity_id, after)
+  values ('system', 'billing.vat_number', 'public.businesses', b.id::text, jsonb_build_object('set', v_vat is not null));
+  return jsonb_build_object('matched', true, 'changed', true, 'business_id', b.id);
+end $$;
+
+-- fn_integ #21, Appendix A §A1 ("partial failures … written to job_heartbeats"): cron-dispatch
+-- records each job's counts. Stored as 'dispatch:<job>' so it never overwrites the pg_cron
+-- heartbeat of the job that dispatched it. Only numeric and boolean details are kept (no ids,
+-- no free text: CLAUDE.md privacy rule).
+create or replace function public.svc_job_heartbeat(p_job text, p_status text, p_details jsonb default '{}'::jsonb)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare v_details jsonb;
+begin
+  if coalesce(p_job, '') !~ '^[a-z][a-z0-9_]{1,62}$' or p_status is null or p_status not in ('ok', 'partial', 'error') then
+    perform private.fail('validation_failed');
+  end if;
+  select coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb) into v_details
+  from jsonb_each(case when jsonb_typeof(p_details) = 'object' then p_details else '{}'::jsonb end) e
+  where e.key ~ '^[a-z][a-z0-9_]{0,62}$' and jsonb_typeof(e.value) in ('number', 'boolean');
+  perform private.heartbeat('dispatch:' || p_job, p_status, v_details);
+end $$;
+
+-- fn_integ #21, Appendix A §A1 retention_storage (D50; database.md retention table): report
+-- photos of cases closed (or resolved) more than retention.closed_cases_months ago are moved to
+-- private.storage_deletions and their photo_path cleared, so job_retention can then delete the
+-- case. Rejected ID photos (P2, student_id verification) are not handled here: that method is
+-- not in Bath Lite and verif_image_required (0003) would need relaxing first. Returns the number
+-- queued; cron-dispatch then deletes the pending objects (svc_pending_storage_deletions).
+create or replace function public.svc_queue_retention_storage(p_limit int default 500)
+returns int language plpgsql volatile security definer set search_path = '' as $$
+declare
+  m_case int := private.setting_num('retention.closed_cases_months', 24)::int;
+  n int;
+begin
+  perform set_config('stuco.actor_type', 'system', true);
+  with due as (
+    select r.id, r.photo_path from public.reports r
+    join public.cases c on c.id = r.case_id
+    where r.photo_path is not null and c.status in ('resolved', 'closed')
+      and coalesce(c.closed_at, c.resolved_at) < now() - make_interval(months => m_case)
+    order by r.created_at
+    limit least(greatest(coalesce(p_limit, 500), 1), 1000)
+    for update of r skip locked
+  ), queued as (
+    insert into private.storage_deletions (bucket, path, reason)
+    select 'case-attachments', d.photo_path, 'retention' from due d
+    on conflict (bucket, path) do nothing
+  )
+  update public.reports r set photo_path = null from due d where r.id = d.id;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Storage objects still to delete (account deletion retries and retention): fewest attempts
+-- first, then oldest, so objects that keep failing can never crowd newer ones out of a batch.
+-- A path cron-dispatch refused as unsafe_path can never succeed and is parked for operator
+-- review (it stays pending in the ledger) rather than listed (Stage F review correctness-5).
+create or replace function public.svc_pending_storage_deletions(p_limit int default 200)
+returns table (id bigint, bucket text, path text, reason text, attempts smallint)
+language sql stable security definer set search_path = '' as $$
+  select d.id, d.bucket, d.path, d.reason, d.attempts
+  from private.storage_deletions d
+  where d.deleted_at is null and d.last_error_code is distinct from 'unsafe_path'
+  order by d.attempts, d.requested_at, d.id
+  limit least(greatest(coalesce(p_limit, 200), 1), 500)
+$$;
+
+-- Confirms (or records a failed) Storage delete. A missing object counts as deleted (the caller
+-- passes p_ok = true). Errors are stored as scrubbed codes only. Confirmed rows are kept 30 days.
+create or replace function public.svc_confirm_storage_deletion(p_id bigint, p_ok boolean, p_error_code text default null)
+returns boolean language plpgsql volatile security definer set search_path = '' as $$
+declare n int;
+begin
+  if p_id is null or p_ok is null then perform private.fail('validation_failed'); end if;
+  if p_ok then
+    update private.storage_deletions set deleted_at = coalesce(deleted_at, now()), last_error_code = null
+     where id = p_id;
+  else
+    update private.storage_deletions
+       set attempts = least(attempts + 1, 32000), last_error_code = coalesce(private.scrub_code(p_error_code), 'provider_error')
+     where id = p_id and deleted_at is null;
+  end if;
+  get diagnostics n = row_count;
+  delete from private.storage_deletions where deleted_at < now() - interval '30 days';
+  return n = 1;
+end $$;
+
+-- ============================================================
 -- 21. Grants
 -- create or replace keeps existing ACLs, but every function created or re-created here is
 -- granted explicitly so the result never depends on earlier loops (0013, 0016, 0017, 0020 do
@@ -2779,7 +3581,11 @@ declare
     'svc_record_refund', 'svc_guarantee_targets', 'svc_mark_guarantee_extended', 'svc_prepare_account_deletion',
     'svc_request_account_deletion', 'svc_cancel_account_deletion', 'svc_pending_analytics_deletions',
     'svc_confirm_analytics_deletion', 'svc_start_uni_verification', 'svc_claim_messages', 'svc_finish_message',
-    'svc_reclaim_stale_messages', 'svc_email_suppressed', 'svc_add_email_suppression', 'svc_partner_apply'];
+    'svc_reclaim_stale_messages', 'svc_email_suppressed', 'svc_add_email_suppression', 'svc_partner_apply',
+    -- §20A (Stage F integration amendments)
+    'svc_business_signup', 'svc_add_branch', 'svc_create_invite', 'svc_accept_invite', 'svc_create_device_link',
+    'create_report', 'svc_sign_out_all', 'svc_flag_dispute', 'svc_set_business_vat', 'svc_job_heartbeat',
+    'svc_queue_retention_storage', 'svc_pending_storage_deletions', 'svc_confirm_storage_deletion'];
 begin
   for f in
     select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -2801,7 +3607,8 @@ begin
       'tg_lock_student_population', 'add_local_days', 'add_working_days', 'scrub_code', 'set_loyalty_state',
       'business_user_deletable', 'recompute_quality_standing', 'revoke_strike', 'submit_offer_for',
       'quick_create_payload', 'job_privacy_complaint_alerts', 'downgrade_to_free', 'city_partner_budget_left',
-      'job_billing_reconcile', 'job_business_user_cleanup', 'job_account_deletion_finalise'])
+      'job_billing_reconcile', 'job_business_user_cleanup', 'job_account_deletion_finalise',
+      'city_for_point', 'branch_with_server_city'])
   loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
   end loop;

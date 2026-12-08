@@ -1847,14 +1847,14 @@ isOneToOne: false
                   ]
                 },"team_members": {
                   Row: {
-                    "accepted_at": string | null,"acting_owner": boolean,"all_branches": boolean,"business_id": string,"can_edit_content": boolean,"can_manage_devices": boolean,"can_promote": boolean,"can_reply_issues": boolean,"can_view_stats": boolean,"created_at": string,"id": string,"invited_by": string | null,"invited_email": string | null,"removed_at": string | null,"role": Database["public"]['Enums']["team_role"],"updated_at": string,"user_id": string | null
+                    "accepted_at": string | null,"acting_owner": boolean,"all_branches": boolean,"business_id": string,"can_edit_content": boolean,"can_manage_devices": boolean,"can_promote": boolean,"can_reply_issues": boolean,"can_view_stats": boolean,"created_at": string,"id": string,"invited_by": string | null,"invited_email": string | null,"removed_at": string | null,"role": Database["public"]['Enums']["team_role"],"role_title": string | null,"updated_at": string,"user_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "accepted_at"?: string | null,"acting_owner"?: boolean,"all_branches"?: boolean,"business_id": string,"can_edit_content"?: boolean,"can_manage_devices"?: boolean,"can_promote"?: boolean,"can_reply_issues"?: boolean,"can_view_stats"?: boolean,"created_at"?: string,"id"?: string,"invited_by"?: string | null,"invited_email"?: string | null,"removed_at"?: string | null,"role": Database["public"]['Enums']["team_role"],"updated_at"?: string,"user_id"?: string | null
+                    "accepted_at"?: string | null,"acting_owner"?: boolean,"all_branches"?: boolean,"business_id": string,"can_edit_content"?: boolean,"can_manage_devices"?: boolean,"can_promote"?: boolean,"can_reply_issues"?: boolean,"can_view_stats"?: boolean,"created_at"?: string,"id"?: string,"invited_by"?: string | null,"invited_email"?: string | null,"removed_at"?: string | null,"role": Database["public"]['Enums']["team_role"],"role_title"?: string | null,"updated_at"?: string,"user_id"?: string | null
                   }
                   Update: {
-                    "accepted_at"?: string | null,"acting_owner"?: boolean,"all_branches"?: boolean,"business_id"?: string,"can_edit_content"?: boolean,"can_manage_devices"?: boolean,"can_promote"?: boolean,"can_reply_issues"?: boolean,"can_view_stats"?: boolean,"created_at"?: string,"id"?: string,"invited_by"?: string | null,"invited_email"?: string | null,"removed_at"?: string | null,"role"?: Database["public"]['Enums']["team_role"],"updated_at"?: string,"user_id"?: string | null
+                    "accepted_at"?: string | null,"acting_owner"?: boolean,"all_branches"?: boolean,"business_id"?: string,"can_edit_content"?: boolean,"can_manage_devices"?: boolean,"can_promote"?: boolean,"can_reply_issues"?: boolean,"can_view_stats"?: boolean,"created_at"?: string,"id"?: string,"invited_by"?: string | null,"invited_email"?: string | null,"removed_at"?: string | null,"role"?: Database["public"]['Enums']["team_role"],"role_title"?: string | null,"updated_at"?: string,"user_id"?: string | null
                   }
                   Relationships: [
                     {
@@ -2382,7 +2382,7 @@ isOneToOne: false
 { Args: { "p_branch": string }; Returns: Json
                            },
 "svc_business_signup":
-{ Args: { "p_branch": Json,"p_category": string,"p_display_name": string,"p_email": string,"p_full_name": string,"p_is_owner": boolean,"p_phone": string,"p_slug": string,"p_type": Database["public"]['Enums']["business_type"],"p_user": string }; Returns: Json
+{ Args: { "p_branch": Json,"p_business_phone"?: string,"p_category": string,"p_display_name": string,"p_email": string,"p_full_name": string,"p_is_owner": boolean,"p_phone": string,"p_role_title"?: string,"p_slug": string,"p_type": Database["public"]['Enums']["business_type"],"p_user": string,"p_website"?: string }; Returns: Json
                            },
 "svc_business_submit":
 { Args: { "p_actor": string,"p_business": string }; Returns: Json
@@ -2415,6 +2415,9 @@ isOneToOne: false
                            },
 "svc_confirm_analytics_deletion":
 { Args: { "p_analytics_id": string,"p_error_code"?: string,"p_ok": boolean }; Returns: boolean
+                           },
+"svc_confirm_storage_deletion":
+{ Args: { "p_error_code"?: string,"p_id": number,"p_ok": boolean }; Returns: boolean
                            },
 "svc_confirm_uni_code":
 { Args: { "p_code": string,"p_user": string,"p_verification": string }; Returns: Json
@@ -2454,6 +2457,9 @@ isOneToOne: false
 "svc_finish_stripe_event":
 { Args: { "p_error"?: string,"p_id": string }; Returns: undefined
                            },
+"svc_flag_dispute":
+{ Args: { "p_amount_minor": number,"p_business": string,"p_charge": string,"p_reason": string }; Returns: Json
+                           },
 "svc_geofence_result":
 { Args: { "p_accuracy_m": number,"p_branch": string,"p_lat": number,"p_lng": number,"p_mocked"?: boolean }; Returns: {
               "distance_m": number,"result": string
@@ -2476,6 +2482,9 @@ isOneToOne: false
 "svc_idempotency_put":
 { Args: { "p_endpoint": string,"p_key": string,"p_request_hash": string,"p_response": Json,"p_status_code": number,"p_user": string }; Returns: boolean
                            },
+"svc_job_heartbeat":
+{ Args: { "p_details"?: Json,"p_job": string,"p_status": string }; Returns: undefined
+                           },
 "svc_ledger_ids_to_redelete":
 { Args: Record<PropertyKey, never>; Returns: string[]
                            },
@@ -2496,11 +2505,19 @@ isOneToOne: false
               "analytics_id": string,"attempts": number,"requested_at": string,"subject_kind": string
             }[]
                            },
+"svc_pending_storage_deletions":
+{ Args: { "p_limit"?: number }; Returns: {
+              "attempts": number,"bucket": string,"id": number,"path": string,"reason": string
+            }[]
+                           },
 "svc_prepare_account_deletion":
 { Args: { "p_user": string }; Returns: Json
                            },
 "svc_profile_bootstrap":
 { Args: { "p_dob": string,"p_email": string,"p_first_name": string,"p_home_city"?: string,"p_installation_hash"?: string,"p_last_name": string,"p_marketing"?: boolean,"p_partner_code"?: string,"p_source"?: string,"p_student_intent": boolean,"p_terms_version": string,"p_user": string }; Returns: Json
+                           },
+"svc_queue_retention_storage":
+{ Args: { "p_limit"?: number }; Returns: number
                            },
 "svc_reclaim_stale_messages":
 { Args: { "p_older_than_minutes"?: number }; Returns: number
@@ -2542,16 +2559,22 @@ isOneToOne: false
 { Args: { "p_action_id": string,"p_count": number,"p_scanner": string,"p_session": string,"p_template": string }; Returns: Json
                            },
 "svc_set_branch_billing":
-{ Args: { "p_branch": string,"p_extra_locations"?: number,"p_pending": boolean }; Returns: Json
+{ Args: { "p_branch": string,"p_extra_locations"?: number,"p_outcome"?: string,"p_pending": boolean }; Returns: Json
+                           },
+"svc_set_business_vat":
+{ Args: { "p_stripe_customer": string,"p_vat_number": string }; Returns: Json
                            },
 "svc_set_fp_schedule":
 { Args: { "p_business": string,"p_stripe_schedule": string }; Returns: Json
                            },
 "svc_set_loyalty_state":
-{ Args: { "p_actor"?: string,"p_business": string,"p_enabled": boolean }; Returns: Json
+{ Args: { "p_actor"?: string,"p_business": string,"p_enabled": boolean,"p_request"?: string }; Returns: Json
                            },
 "svc_set_partner_payout_details":
 { Args: { "p_details": Json,"p_method": string,"p_partner": string,"p_user": string }; Returns: undefined
+                           },
+"svc_sign_out_all":
+{ Args: { "p_user": string }; Returns: Json
                            },
 "svc_start_uni_verification":
 { Args: { "p_email": string,"p_user": string }; Returns: Json

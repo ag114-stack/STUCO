@@ -2,7 +2,7 @@
 //
 // Source: every `insert into public.settings` block in supabase/migrations: 0019_seed_reference.sql
 // (126 rows: D01–D62 + D38a and operational keys) plus later additions (0021:
-// redeem.location_max_age_s), 127 in total. `seed` is the value the migration inserts, `decision`
+// redeem.location_max_age_s, business.city_match_radius_km), 128 in total. `seed` is the value the migration inserts, `decision`
 // is `decision_ref`, `clientVisible` is `client_visible`. The live values are whatever
 // `public.settings` holds today: admins edit them, so `seed` is a reference value, not the truth.
 // test/constants/settings.test.ts re-parses every migration and fails on any drift.
@@ -226,6 +226,13 @@ export const SETTINGS = {
     decision: null,
     seed: 60,
     description: "Max age in seconds of the swipe location fix (G8)",
+  },
+  "business.city_match_radius_km": {
+    type: "integer",
+    clientVisible: false,
+    decision: null,
+    seed: 25,
+    description: "Max distance from a city centre for a new branch to join that city",
   },
   "stamps.max_per_scan_default": {
     type: "integer",
