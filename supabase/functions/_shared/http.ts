@@ -16,7 +16,11 @@
 //      line (API Part 1 §1.3).
 //   2. CORS (cors.ts); OPTIONS preflights are answered here and never reach the handler.
 //   3. Method check (only the declared methods; anything else is 404 `not_found` with `Allow`).
-//   4. Maintenance (§1.12) unless the function opts out (`maintenance: "skip"`, health only).
+//   4. Maintenance (§1.12) unless the function opts out with `maintenance: "skip"`. Only
+//      callers that are not apps may opt out: `health` (clock check), `stripe-webhook` (a 503
+//      would make Stripe retry and back off for days), and the cron-called `cron-dispatch` and
+//      `notify` (pg_cron work such as purges and essential emails must continue during an
+//      app maintenance window).
 //   5. Forced upgrade (§1.4), opt-in with `clientVersion: true`.
 //   6. The handler. It returns ok(data) → `{ data, meta: { request_id, server_time, replayed? } }`
 //      (§1.5), or a raw Response (webhooks), or throws. Thrown errors become the §1.5 error
@@ -38,7 +42,10 @@ export interface ServeOptions {
   /** Function name (folder name), e.g. `health`. Used in logs and as the idempotency endpoint. */
   readonly name: string;
   readonly methods: readonly HttpMethod[];
-  /** `enforce` (default): 503 `maintenance` while the caller's app is in maintenance (§1.12). */
+  /**
+   * `enforce` (default): 503 `maintenance` while the caller's app is in maintenance (§1.12).
+   * `skip`: only for non-app callers (health, stripe-webhook, cron-dispatch, notify).
+   */
   readonly maintenance?: "enforce" | "skip";
   /** Opt-in 426 `upgrade_required` check against `app_config.min_supported_version` (§1.4). */
   readonly clientVersion?: boolean;
@@ -73,7 +80,8 @@ function audienceFor(client: ClientInfo | null): MessageAudience {
   return "default";
 }
 
-function createContext(req: Request, name: string, startedAt: number): RequestContext {
+/** Builds the per-request context (exported for the test helpers). */
+export function createContext(req: Request, name: string, startedAt: number): RequestContext {
   const client = parseClient(req.headers.get(HEADERS.client));
   const apiVersion = req.headers.get(HEADERS.apiVersion)?.trim() ?? null;
   return {
@@ -121,7 +129,11 @@ export function errorResponse(ctx: RequestContext, error: ApiError, local: boole
   return json(status, body, headers);
 }
 
-/** Builds the request handler (exported separately from serve() so it can be tested). */
+/**
+ * Builds the request handler (exported separately from serve() so it can be tested): put the
+ * options and handler in `handler.ts`, call serve() from `index.ts`, and test with
+ * `createHandler(options, handler)` (supabase/functions/README.md).
+ */
 export function createHandler(options: ServeOptions, handler: Handler): (req: Request) => Promise<Response> {
   if (!FUNCTION_NAME.test(options.name)) throw new Error("serve(): invalid function name");
   return async (req: Request): Promise<Response> => {

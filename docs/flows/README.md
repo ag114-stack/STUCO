@@ -58,7 +58,7 @@ classDef jump fill:#e8eefc,stroke:#4a6cd4,color:#13265c;
 | 20 | Issues inbox reply | Owner/manager | F08 | ✅ portal · ⏩ app |
 | 21 | Admin moderation | Admin | F12 | ✅ |
 | 22 | Admin move/merge branch | Admin | F37 | ⛔ P1b |
-| 23 | Founding Partner checkout | Owner | F13 | ✅ (Payment Link) |
+| 23 | Founding Partner checkout | Owner | F13 | ✅ (Checkout Session with reservation, ADR-018) |
 | 24 | Renewal and Loyalty switch | Owner | F24 | ⏩ (needed before Sept 2028) |
 | 25 | Partner apply → earnings → payout | Partner, admin | F14 | ✅ (manual statements) |
 | 26 | Account deletion | Student | F21, F30 | ✅ |

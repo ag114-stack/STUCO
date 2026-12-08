@@ -8,6 +8,16 @@
 // The decoded `stuco` claim (0011_helpers.sql:274-303) is exposed ONLY for logging and routing
 // (`user_type` in the log line). Authorisation stays in SQL, which reads the tables
 // (supabase/CLAUDE.md §2; ADR-006). Never branch on a claim to allow or deny anything.
+//
+// The one exception is `aal` (authenticator assurance level), and only in admin.ts:
+// requireAdmin() refuses an admin whose token is not `aal2` with 403 `mfa_required`
+// (API Part 1 §1.2; Stage F security correction 3.1). This is safe because `aal` is not a
+// role snapshot: it records how THIS session signed in, it is read from the same token that
+// Supabase Auth has just verified with `auth.getUser` (and whose `sub` matched), and it is used
+// only to refuse, never to grant. Admin membership and role still come from
+// `public.admin_users`, mirroring `private.is_admin` (0011_helpers.sql:20-28), which requires
+// both. The svc_* RPCs use `private.actor_is_admin`, which leaves aal2 to the calling Edge
+// Function (0017_service_rpcs.sql:41-46), so every admin path must call requireAdmin() first.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { HEADERS } from "@stuco/core/constants/index.ts";
@@ -26,7 +36,14 @@ export interface AuthedUser {
   /** The verified access token. Never log it. */
   readonly jwt: string;
   readonly isAnonymous: boolean;
-  /** Authenticator assurance level from the verified token (`aal1` / `aal2`). Logging/UX only. */
+  /** Login email from Supabase Auth (trimmed), or null. PII: never log it. */
+  readonly email: string | null;
+  /** True when Supabase Auth has set `email_confirmed_at` for that email. */
+  readonly emailConfirmed: boolean;
+  /**
+   * Authenticator assurance level from the verified token (`aal1` / `aal2`). Only admin.ts may
+   * branch on it, to refuse non-MFA admin sessions (see the module comment).
+   */
   readonly aal: string | null;
   /** The `stuco` claim, for logging and routing only — never authorisation. */
   readonly claim: StucoClaim | null;
@@ -98,10 +115,15 @@ export async function optionalUser(ctx: RequestContext): Promise<AuthedUser | nu
   const claim = stucoClaimFromJwtPayload(payload);
   const userType = userTypeFromClaim(claim);
   ctx.log.userType = userType;
+  const email =
+    typeof data.user.email === "string" && data.user.email.trim() !== "" ? data.user.email.trim() : null;
+  const confirmedAt: unknown = (data.user as { email_confirmed_at?: unknown }).email_confirmed_at;
   return {
     id: data.user.id,
     jwt,
     isAnonymous: data.user.is_anonymous === true,
+    email,
+    emailConfirmed: email !== null && typeof confirmedAt === "string" && confirmedAt !== "",
     aal: typeof payload["aal"] === "string" ? payload["aal"] : null,
     claim,
     userType,

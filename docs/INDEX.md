@@ -8,7 +8,7 @@ Entries marked **[Missing]** were not in the Stage B import. They are tracked in
 [decisions/open-questions.md](decisions/open-questions.md#missing-source-documents).
 
 What changed in each stage (A scaffold, B documentation import, C legal and product update,
-D local database verification, E monorepo foundation and CI) is in [CHANGELOG.md](CHANGELOG.md).
+D local database verification, E monorepo foundation and CI, F P1 Edge Functions and `0021`) is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -26,11 +26,12 @@ D local database verification, E monorepo foundation and CI) is in [CHANGELOG.md
 | File | Owns |
 | --- | --- |
 | [product-decisions.md](decisions/product-decisions.md) | Decisions register D01–D62 + D38a (all editable in ADM-67) |
-| [open-questions.md](decisions/open-questions.md) | Unresolved questions, items to verify, schema and API gaps (including the Stage E API-vs-SQL differences), missing source documents, and the Closed register |
+| [open-questions.md](decisions/open-questions.md) | Unresolved questions, items to verify, schema and API gaps (including the Stage E API-vs-SQL differences and the Stage F deferred items, decisions needed and spec deviations), PRQ-vs-scope conflicts, missing source documents, and the Closed register |
 | [adr/TEMPLATE.md](decisions/adr/TEMPLATE.md) | Template for new architecture decision records |
-| `adr/ADR-001-*.md` … `adr/ADR-017-*.md` | Architecture decision records |
+| `adr/ADR-001-*.md` … `adr/ADR-018-*.md` | Architecture decision records |
 | [adr/ADR-016](decisions/adr/ADR-016-qr-token-and-backup-code.md) | S1 QR token and `K7P4Q-42X` backup-code wire formats, built with pure TypeScript HMAC in `packages/core` (Stage E) |
 | [adr/ADR-017](decisions/adr/ADR-017-edge-error-envelope-and-http-mapping.md) | One error envelope, error catalogue and SQL → HTTP mapping for every API surface, with the SQL alias map (Stage E) |
+| [adr/ADR-018](decisions/adr/ADR-018-stage-f-edge-function-contracts.md) | Stage F Edge Function contracts: spec names, Founding Partner Checkout Session with reservation, Year 1-only Loyalty toggle, Guarantee target lock, PostHog deletion ledger, kill switch semantics, Turnstile and salted IP hashing, scan order, idempotency exceptions |
 
 A decision that changes behaviour belongs here **and** in the affected feature, flow, and
 PRQ files. Use `.claude/commands/apply-decision.md` to propagate one consistently.
@@ -80,7 +81,9 @@ edge cases, tracking. Verbatim from Feature Specification v3.0.
 
 Parts 1–2 predate the Stage C decisions and migrations `0017`–`0020`; where they disagree, the
 decisions and migrations win, and each difference is logged in
-[open-questions.md §6](decisions/open-questions.md#6-schema-and-api-gaps).
+[open-questions.md §6](decisions/open-questions.md#6-schema-and-api-gaps). Stage F amended all four
+files in place where the built functions settled a question (each amended section cites ADR-018);
+Part 3 §14 and §16.1 mark what is built.
 
 ## `docs/qa/` — test plan (P1)
 
@@ -106,7 +109,7 @@ requirement.
 
 | File | Owns |
 | --- | --- |
-| [environment-setup.md](runbooks/environment-setup.md) | One-off per-environment setup: Vault secrets, first super admin, apply order, Edge Function environment variables and local function serving |
+| [environment-setup.md](runbooks/environment-setup.md) | One-off per-environment setup: Vault secrets, first super admin, apply order, Edge Function environment variables, local function serving and the real-database Deno tests |
 | [incident-response-and-fraud.md](runbooks/incident-response-and-fraud.md) | Incident runbooks, communication templates, post-incident review, fraud rules |
 
 ---
@@ -116,15 +119,19 @@ requirement.
 | Path | Owns |
 | --- | --- |
 | `CLAUDE.md` | **Backend guardrails — read before touching anything here** |
-| [migrations/README.md](../supabase/migrations/README.md) | File map (design-doc names → repo files), apply order, corrections log, Stage C and Stage D in-place edits (§5a, §5b), error codes, settings keys, notes to verify per migration (§8, including `0020`), items for `0021` (§10) |
+| [migrations/README.md](../supabase/migrations/README.md) | File map (design-doc names → repo files), apply order, corrections log, Stage C and Stage D in-place edits (§5a, §5b), error codes, settings keys, notes to verify per migration (§8, including `0020` and `0021` with its Stage F integration and review amendments), pgTAP coverage (§9), items still open (§10) |
 | `migrations/0001`–`0020` | Numbered, forward-only SQL. The authoritative schema. Executed locally (Stage D), not yet deployed. `0001`–`0019` were patched in place in Stages C and D before any deploy and are now immutable |
 | `migrations/0020_edge_harness.sql` | Stage E: Edge idempotency store helpers (`svc_idempotency_get` / `svc_idempotency_put`, `idempotency_keys.request_hash`), `svc_health`, and the per-student idempotent replay fix in `redeem_offer` and `add_stamps` |
-| `functions/_shared/` | Edge Function harness: one `serve()` wrapper (`http.ts`) plus `auth`, `idempotency`, `validate`, `env`, `errors`, `cors`, `rate-limit`, `logger`, `db`, `crypto`, `context`, `app-config` and `result`. Imports `@stuco/core` from source through `functions/deno.json` |
+| `migrations/0021_api_support.sql` | Stage F: API Part 3 §14 support for the P1 Edge Functions (Quick Create, scanning, billing and Stripe, appeals, privacy complaints, account deletion with the PostHog and Storage ledgers, kill switches, Guarantee lock, notify worker RPCs, cron wrappers) and its own grants block. Not yet deployed, so it was amended in place during Stage F; every object is listed in migrations README §8 (0021) |
+| [functions/README.md](../supabase/functions/README.md) | How to write and unit-test an Edge Function (layout, harness order, test helpers, local serve) |
+| `functions/_shared/` | Edge Function harness: one `serve()` wrapper (`http.ts`) plus `auth`, `idempotency`, `validate`, `env`, `errors`, `cors`, `rate-limit`, `logger`, `db`, `crypto` (incl. `ipHash`), `context`, `app-config`, `result`, and from Stage F `admin` (aal2 guard), `flags` (feature flags and kill switches), `stripe`, `turnstile`, `posthog` (cron-dispatch only), `reauth` (fresh sign-in check), `settings`, `location` (device and geofence steps) and `billing-sync` (internal Year 1 extra-location charge). `testing/` holds the Deno test helpers (fake Supabase, fetch stub). Imports `@stuco/core` from source through `functions/deno.json` |
 | `functions/health/` | `health` function (Appendix A2, Part 1 §6.4): public `?time=1` clock check; full check needs `x-cron-secret` and calls `svc_health` |
-| `functions/notify/` | The **only** place Resend and Expo Push are called |
-| `config.jsonc` | Local Supabase stack configuration (Stage D): Vault seed, anonymous sign-ins, access-token hook, and per-function settings (Stage E) |
+| `functions/notify/` | The **only** place Resend and Expo Push are called (Part 3 §13.2; built in Stage F) |
+| `functions/<name>/` (Stage F) | One folder per P1 function, each with `index.ts` (calls `serve`), `handler.ts` (header comment lists the spec section, PRQ IDs and the server steps in order) and `handler.test.ts`. Student: `profile-bootstrap`, `verify-uni-start`, `verify-uni-confirm`, `device-register`, `account-delete`, `account-delete-cancel`. Redemption: `redeem-swipe`, `reveal-code`, `scan`, `scan-action`. Business: `business-signup`, `business-submit`, `invite-send`, `invite-accept`, `branch-create`, `device-link-create`, `device-link-claim`, `device-revoke`, `report-create`. Billing: `stripe-checkout`, `stripe-webhook`, `billing-loyalty-toggle`, `business-close`. Trust: `appeal-submit`, `appeal-decide`, `privacy-complaint-submit`, `partner-apply`. Workers: `notify`, `cron-dispatch`. Decisions: ADR-018; built-endpoint index: API Part 3 §16.1 |
+| `functions/**/*.db.test.ts`, `db.test.ts` | Real-database Deno tests, skipped unless `STUCO_DB_TESTS=1`. They need the local stack plus `STUCO_ENV=local`, `RATE_LIMIT_IP_SALT` (any test value of at least 32 characters; `env.ts` fails closed on a shorter one) and `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` exported from `supabase status -o env` (never committed). How to run them: [environment-setup runbook](runbooks/environment-setup.md) (local function serving) |
+| `config.jsonc` | Local Supabase stack configuration (Stage D): Vault seed, anonymous sign-ins, access-token hook, and per-function settings (Stage E; every Stage F function has an entry) |
 | `seed/` | Local and preview-only fixtures (reference data for every environment is migration `0019`) |
-| `tests/database/` | pgTAP tests `00000_setup` and `01`–`14`, 15 files (`10`–`12` added in Stage C, `13_auth_hook` in Stage D, `14_edge_harness` in Stage E). Coverage per file: [migrations README §9](../supabase/migrations/README.md) |
+| `tests/database/` | pgTAP tests `00000_setup` and `01`–`15`, 16 files and 625 tests (`10`–`12` added in Stage C, `13_auth_hook` in Stage D, `14_edge_harness` in Stage E, `15_api_support` in Stage F). Coverage per file: [migrations README §9](../supabase/migrations/README.md) |
 | `tests/load/` | `concurrency_first_n.sh` — run against local Supabase only |
 
 ## `apps/web/content/legal/` — published legal copy (drafts)

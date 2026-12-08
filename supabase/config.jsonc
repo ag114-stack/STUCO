@@ -362,10 +362,12 @@
       // Control how many MFA factors can be enrolled at once per user.
       "max_enrolled_factors": 10,
 
-      // Control MFA via App Authenticator (TOTP)
+      // Control MFA via App Authenticator (TOTP). On: admins must complete TOTP MFA and every
+      // admin path requires aal2 (docs/architecture/security.md §8.5, ADR-018). Product config,
+      // not a test setting.
       "totp": {
-        "enroll_enabled": false,
-        "verify_enabled": false
+        "enroll_enabled": true,
+        "verify_enabled": true
       },
 
       // Configure MFA via Phone Messaging
@@ -478,11 +480,200 @@
   // uses the shared import map, which maps `@stuco/core/` to `../../packages/core/src/`
   // (supabase/functions/deno.json), so core is imported from source, never copied.
   // Secrets and env vars: docs/runbooks/environment-setup.md.
+  // verify_jwt is chosen per function and commented. `true` makes the gateway refuse calls
+  // without a valid Supabase JWT before the function runs (defence in depth: every function
+  // still verifies the caller itself with auth.getUser, _shared/auth.ts). `false` only where
+  // the caller cannot hold a JWT: providers (stripe-webhook), pg_cron (notify, cron-dispatch,
+  // health) and public forms (privacy-complaint-submit).
   "functions": {
     "health": {
-      "enabled": true,
       // `?time=1` is a public clock check (API Part 1 §6.4). The full check authenticates
       // inside the function with x-cron-secret (Appendix A2), so no gateway JWT check.
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "profile-bootstrap": {
+      // Signed-in user (new sign-in or anonymous upgrade), P1 §4.2.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "verify-uni-start": {
+      // Signed-in student, P1 §4.5.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "verify-uni-confirm": {
+      // Signed-in student, P1 §4.6.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "device-register": {
+      // Signed-in student, P1 §4.7.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "account-delete": {
+      // Signed-in user plus fresh re-authentication, P1 §4.9.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "account-delete-cancel": {
+      // Signed-in user in the 7-day grace period, Appendix A4.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "redeem-swipe": {
+      // Signed-in student, P2 §7.1.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "reveal-code": {
+      // Signed-in student, P2 §7.3.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "scan": {
+      // Staff device (anonymous session) or owner/manager, P1 §6.3.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "scan-action": {
+      // Staff device or owner/manager, P2 §7.2.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "business-signup": {
+      // mode check: any session (anonymous with CAPTCHA); mode create: a non-anonymous
+      // session with a confirmed email, plus CAPTCHA whatever the client, P2 §9.3.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "business-submit": {
+      // Owner or acting owner, P2 §9.4.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "invite-send": {
+      // aal2 admin only (super_admin, sales), claim_business only; every other kind
+      // answers feature_disabled in Bath Lite, P2 §9.5.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "invite-accept": {
+      // Signed-in user whose email matches the invite, P2 §9.5.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "device-link-create": {
+      // Owner only (Bath Lite Flow 15; managers are LATER), P2 §9.8.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "device-link-claim": {
+      // The new phone's ANONYMOUS session (created with CAPTCHA) calls it, so a
+      // JWT is always present (P2 §9.8).
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "device-revoke": {
+      // Owner (Bath Lite Flow 15), or an aal2 super_admin/support admin, P2 §9.8.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "branch-create": {
+      // Owner or acting owner, P2 §9.6 (calls the internal billing-sync module, P3 §10.4).
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "business-close": {
+      // Owner, or an aal2 admin, Appendix A5.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "billing-loyalty-toggle": {
+      // Owner or acting owner, P3 §10.4 (Founding Partner Year 1 only).
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "stripe-checkout": {
+      // Owner or acting owner, P3 §10.1.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "stripe-webhook": {
+      // Called by Stripe, which sends no Supabase JWT. Authenticated inside the
+      // function by the Stripe-Signature check on the raw body (P3 §10.2). Skips
+      // maintenance and idempotency headers (documented exceptions).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "report-create": {
+      // Signed-in student or business user, P2 §9.14.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "appeal-submit": {
+      // Owner/manager for their business, or a partner lead, Appendix A9.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "appeal-decide": {
+      // aal2 admin (super_admin, moderator, support, sales), Appendix A9.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "privacy-complaint-submit": {
+      // Public: signed-out callers (reply email + CAPTCHA) as well as signed-in
+      // users, Appendix A10. A publishable `sb_publishable_` key is not a JWT,
+      // so the gateway check would refuse signed-out callers. The function
+      // verifies a Bearer token itself when one is sent (optionalUser).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "partner-apply": {
+      // Signed-in user (B5), plus CAPTCHA, P3 §12.1.
+      "enabled": true,
+      "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "notify": {
+      // Internal: pg_cron via pg_net with x-cron-secret only (P3 §13.2; Appendix A1).
+      // Never called by clients. Skips maintenance and idempotency headers.
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "cron-dispatch": {
+      // Internal: pg_cron via pg_net with x-cron-secret only (Appendix A1).
+      // Never called by clients. Skips maintenance and idempotency headers.
+      "enabled": true,
       "verify_jwt": false,
       "import_map": "./functions/deno.json"
     }

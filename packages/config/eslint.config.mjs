@@ -2,6 +2,7 @@
 //
 // Besides the usual TypeScript hygiene, this file enforces three architectural guardrails
 // from CLAUDE.md and supabase/CLAUDE.md:
+//   0. Edge Functions never use console directly: only supabase/functions/_shared/logger.ts.
 //   1. packages/core stays pure TypeScript: no React, React Native, Next.js, Expo, Supabase or
 //      Node built-ins, so the same code runs in Expo (Hermes), Deno Edge Functions and Vitest.
 //   2. Email (Resend) and push (Expo Push) are sent only from supabase/functions/notify.
@@ -138,6 +139,17 @@ const messagingSelectors = [
   ...remoteDynamicImportSelectors,
 ];
 
+// ---------- Guardrail 2b: PostHog person deletion only from cron-dispatch ----------
+// `_shared/posthog.ts` deletes people from PostHog (Stage F decision E). Only cron-dispatch's
+// `account_delete_finalise` job may call it, after the 7-day grace period.
+const POSTHOG_DELETE_PATTERNS = [
+  {
+    regex: "(^|/)posthog(\\.ts)?$",
+    message:
+      "PostHog person deletion runs only in supabase/functions/cron-dispatch (account_delete_finalise, Stage F decision E).",
+  },
+];
+
 // ---------- Guardrail 3: no service-role key under apps/ ----------
 const SERVICE_ROLE_MESSAGE =
   "Apps ship publishable keys only, never the service-role or a secret key. Privileged work belongs in an Edge Function (CLAUDE.md §3).";
@@ -218,17 +230,47 @@ export default tseslint.config(
       "no-restricted-syntax": restrictedSyntax(messagingSelectors, serviceRoleSelectors),
     },
   },
-  // Deno Edge Functions: Deno globals; `npm:` specifiers are fine.
+  // Deno Edge Functions: Deno globals; `npm:` specifiers are fine. No console at all: every
+  // log line goes through _shared/logger.ts, whose allow-list keeps PII out (CLAUDE.md rule 3;
+  // Stage F security correction 4.2). PostHog deletion is limited to cron-dispatch.
   {
     files: ["supabase/functions/**/*.ts"],
     languageOptions: { globals: { Deno: "readonly", ...globals.browser } },
-    rules: { "no-console": "off" }, // the structured logger writes JSON lines to stdout
+    rules: {
+      "no-console": ["error", {}],
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [...MESSAGING_FORBIDDEN_PATTERNS, ...REMOTE_IMPORT_PATTERNS, ...POSTHOG_DELETE_PATTERNS],
+        },
+      ],
+    },
   },
-  // The one place allowed to call Resend and Expo Push. Remote URL imports stay banned.
+  // The structured logger is the one module that writes to stdout/stderr. The test helpers
+  // capture console output to assert on log lines, so they may replace console methods.
+  {
+    files: ["supabase/functions/_shared/logger.ts", "supabase/functions/_shared/testing/**/*.ts"],
+    rules: { "no-console": "off" },
+  },
+  // cron-dispatch (and the shared module itself) may use posthog.ts; messaging stays banned.
+  {
+    files: ["supabase/functions/cron-dispatch/**/*.ts", "supabase/functions/_shared/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [...MESSAGING_FORBIDDEN_PATTERNS, ...REMOTE_IMPORT_PATTERNS] },
+      ],
+    },
+  },
+  // The one place allowed to call Resend and Expo Push. Remote URL imports and PostHog
+  // deletion stay banned.
   {
     files: ["supabase/functions/notify/**/*.ts"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: REMOTE_IMPORT_PATTERNS }],
+      "no-restricted-imports": [
+        "error",
+        { patterns: [...REMOTE_IMPORT_PATTERNS, ...POSTHOG_DELETE_PATTERNS] },
+      ],
       "no-restricted-syntax": restrictedSyntax(remoteDynamicImportSelectors),
     },
   },

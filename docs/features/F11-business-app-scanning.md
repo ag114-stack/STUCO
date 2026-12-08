@@ -38,3 +38,18 @@
 | Device removed | "This device has been removed. Ask your manager." |
 
 **Training mode:** a test QR code staff can practise on. Test scans are never counted.
+
+## Build status (Stage F, 2026-12-08)
+
+The backend is built; the Business app screens are not.
+
+* **Staff devices:** `device-link-create` (owner, QR code valid 60 s and single use, refresh capped per screen opening), `device-link-claim` (the new phone's anonymous session) and `device-revoke` (instant).
+* **`scan`:** rewritten scan order (API Part 1 §6.3, ADR-016, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) rule 8):
+  * the scanner is checked before any code is read;
+  * a forged token gets `qr_invalid`, and `device_revoked` only after a valid MAC;
+  * a typed backup code is single use and capped per scanner (5 per minute) and per student (10 per minute);
+  * the badge shows first name, tier and university only (D04);
+  * the session lists offers with their block reasons, cards, and the frozen Reward-ready cards still honoured (D31).
+* **`scan-action`:** redeem, stamps (+1/+2/+3 up to the business maximum) and reward redemption. A double tap replays the stored result. The idempotency store keeps no student details.
+* **Retries:** the Business app should send an `Idempotency-Key` with every scan, so a typed backup code survives a dropped connection.
+* **Not built yet (Stage G):** `undo`, `stamp-correct` and the staff "Today" list (`get_device_today`).

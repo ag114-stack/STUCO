@@ -10,6 +10,9 @@
 // `docker inspect supabase_edge_runtime_stuco`): SUPABASE_URL, SUPABASE_ANON_KEY,
 // SUPABASE_SERVICE_ROLE_KEY, SUPABASE_DB_URL, SUPABASE_JWKS. STUCO_* and CRON_SHARED_SECRET are
 // project secrets set with `supabase secrets set` (hosted) or `--env-file` (local).
+// Third-party secrets (Stripe, Turnstile, PostHog, Resend, Expo) and the IP-hash salt are read
+// only by the functions that use them; each validates the value's shape, so a placeholder or a
+// key of the wrong kind (a publishable `pk_` key where `sk_` is needed) fails closed too.
 // docs/runbooks/environment-setup.md documents every variable read here.
 
 /** Thrown when a required variable is missing or malformed. Never contains a value. */
@@ -23,8 +26,20 @@ export class ConfigError extends Error {
   }
 }
 
+/**
+ * Test-only environment source (testing/env.ts). When set, `read()` uses it INSTEAD of
+ * `Deno.env`, so unit tests run without `--allow-env` and never see the developer's real
+ * secrets. Never call this from function code.
+ */
+let testSource: ReadonlyMap<string, string> | null = null;
+
+/** Test hook: replace the environment with `vars` (null restores `Deno.env`). */
+export function setEnvSourceForTests(vars: Readonly<Record<string, string>> | null): void {
+  testSource = vars === null ? null : new Map(Object.entries(vars));
+}
+
 function read(name: string): string | undefined {
-  const value = Deno.env.get(name);
+  const value = testSource !== null ? testSource.get(name) : Deno.env.get(name);
   return value === undefined || value.trim() === "" ? undefined : value.trim();
 }
 
@@ -97,4 +112,148 @@ export function stucoEnv(): StucoEnv {
 /** True only when STUCO_ENV=local: enables localhost CORS origins and the local debug log line. */
 export function isLocal(): boolean {
   return stucoEnv() === "local";
+}
+
+// ---------- Web origin (redirect targets) ----------
+
+/**
+ * Public web origin used to build redirect URLs (Stripe Checkout success/cancel, links in
+ * responses), e.g. `https://stuco.app`. Required by the functions that build such URLs.
+ * Must be `https://` with no path; `http://` is accepted only when STUCO_ENV=local. Callers
+ * append server-chosen paths only, never a client-supplied URL (no open redirects).
+ */
+export function webUrl(): string {
+  const value = required("WEB_URL");
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ConfigError("WEB_URL", "is not a URL");
+  }
+  const httpsOk = url.protocol === "https:";
+  const localHttpOk = url.protocol === "http:" && isLocal();
+  if (!(httpsOk || localHttpOk) || url.pathname !== "/" || url.search !== "" || url.hash !== "") {
+    throw new ConfigError("WEB_URL", "must be an https origin with no path");
+  }
+  return url.origin;
+}
+
+// ---------- Stripe (API Part 3 §10; integrations.md) ----------
+
+/**
+ * Stripe secret API key: `sk_live_…`/`sk_test_…`, or a restricted key `rk_…`. A publishable
+ * `pk_` key is refused. Live keys are refused unless STUCO_ENV=production, so staging and
+ * local can never charge a real card.
+ */
+export function stripeSecretKey(): string {
+  const value = required("STRIPE_SECRET_KEY");
+  if (!/^(sk|rk)_(live|test)_[0-9A-Za-z]{10,}$/.test(value)) {
+    throw new ConfigError("STRIPE_SECRET_KEY", "is not a Stripe secret key");
+  }
+  if (value.includes("_live_") && stucoEnv() !== "production") {
+    throw new ConfigError("STRIPE_SECRET_KEY", "is a live key outside production");
+  }
+  return value;
+}
+
+/** Signing secret of the Stripe webhook endpoint (`whsec_…`), for `stripe-webhook` only. */
+export function stripeWebhookSecret(): string {
+  const value = required("STRIPE_WEBHOOK_SECRET");
+  if (!/^whsec_[0-9A-Za-z]{16,}$/.test(value)) {
+    throw new ConfigError("STRIPE_WEBHOOK_SECRET", "is not a Stripe webhook secret");
+  }
+  return value;
+}
+
+// ---------- Cloudflare Turnstile (security.md §8; API Part 2 §9.3, Part 3 §12.1, Appendix A10) ----------
+
+/**
+ * Turnstile secret key for server-side token checks (turnstile.ts). Locally and in tests use
+ * Cloudflare's documented test secrets: `1x0000000000000000000000000000000AA` (always passes)
+ * or `2x0000000000000000000000000000000AA` (always fails). Test secrets are refused in
+ * production.
+ */
+export function turnstileSecretKey(): string {
+  const value = required("TURNSTILE_SECRET_KEY");
+  if (!/^[0-9A-Za-z_-]{20,128}$/.test(value)) {
+    throw new ConfigError("TURNSTILE_SECRET_KEY", "is not a Turnstile secret");
+  }
+  if (/^[123]x0{20,}/.test(value) && stucoEnv() === "production") {
+    throw new ConfigError("TURNSTILE_SECRET_KEY", "is a test secret in production");
+  }
+  return value;
+}
+
+// ---------- IP-hash salt (OQ-GAP-44) ----------
+
+/**
+ * Secret salt for `ipHash()` (crypto.ts): IP-based rate limits store an HMAC of the address,
+ * never the address itself (CLAUDE.md rule 3). At least 32 characters; rotate by changing the
+ * secret (open rate-limit windows simply restart).
+ */
+export function rateLimitIpSalt(): string {
+  const value = required("RATE_LIMIT_IP_SALT");
+  if (value.length < 32) throw new ConfigError("RATE_LIMIT_IP_SALT", "is shorter than 32 characters");
+  return value;
+}
+
+/**
+ * How many trusted proxies append to `X-Forwarded-For` in front of the function (crypto.ts
+ * clientIp). Every proxy appends the address it saw, so the client's own address is the entry
+ * this many places from the right; anything further left was written by the caller and can be
+ * forged. Defaults to 1 (the Supabase gateway). Must be checked against the deployed platform
+ * (environment-setup runbook) before an IP limit is treated as binding.
+ */
+export function trustedProxyHops(): number {
+  const value = read("TRUSTED_PROXY_HOPS");
+  if (value === undefined || value === "") return 1;
+  if (!/^[1-5]$/.test(value))
+    throw new ConfigError("TRUSTED_PROXY_HOPS", "is not a whole number from 1 to 5");
+  return Number(value);
+}
+
+// ---------- PostHog (EU) — person deletion only (posthog.ts) ----------
+
+/** PostHog EU Cloud private API host. Analytics never leaves the EU region (D57). */
+export const POSTHOG_EU_API_HOST = "https://eu.posthog.com";
+
+/**
+ * PostHog personal API key (`phx_…`) with the `person:write` scope only, used by cron-dispatch
+ * to delete a person after account deletion (Stage F decision E). Never the project key.
+ */
+export function posthogPersonalApiKey(): string {
+  const value = required("POSTHOG_PERSONAL_API_KEY");
+  if (!/^phx_[0-9A-Za-z_-]{16,}$/.test(value)) {
+    throw new ConfigError("POSTHOG_PERSONAL_API_KEY", "is not a PostHog personal API key");
+  }
+  return value;
+}
+
+/** Numeric PostHog project id for the private API paths. */
+export function posthogProjectId(): string {
+  const value = required("POSTHOG_PROJECT_ID");
+  if (!/^[0-9]{1,12}$/.test(value)) throw new ConfigError("POSTHOG_PROJECT_ID", "is not a project id");
+  return value;
+}
+
+// ---------- notify only: Resend and Expo Push (CLAUDE.md §3) ----------
+
+/** Resend API key (`re_…`). Read only by `supabase/functions/notify`. */
+export function resendApiKey(): string {
+  const value = required("RESEND_API_KEY");
+  if (!/^re_[0-9A-Za-z_-]{8,}$/.test(value)) throw new ConfigError("RESEND_API_KEY", "is not a Resend key");
+  return value;
+}
+
+/**
+ * Expo access token for push sends with enhanced security enabled. Optional: null when unset
+ * (Expo accepts unauthenticated sends while the setting is off). Read only by `notify`.
+ */
+export function expoAccessToken(): string | null {
+  const value = read("EXPO_ACCESS_TOKEN");
+  if (value === undefined) return null;
+  if (!/^[0-9A-Za-z_-]{16,256}$/.test(value)) {
+    throw new ConfigError("EXPO_ACCESS_TOKEN", "is not an Expo access token");
+  }
+  return value;
 }

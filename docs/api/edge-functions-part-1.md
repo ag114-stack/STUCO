@@ -4,6 +4,7 @@
 > **Precedence:** this part was written before the Stage C decisions (D01–D62 + D38a) and before migrations 0017–0020.
 > Where it disagrees with [product-decisions.md](../decisions/product-decisions.md) or `supabase/migrations/`, those win;
 > known differences are logged in [open-questions.md](../decisions/open-questions.md).
+> **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** §1.6 (idempotency exceptions, in-flight claims), §1.10 (scan counters, provisional rows, counting after the replay), §4.5, §4.7, §4.9, §6.2 and §6.3 now describe the built Edge Functions and `0021_api_support.sql`.
 
 **For:** the developer · **Based on:** Feature Spec v3.0, PRQ v10, Technical Architecture v1.0 (§6.4 function list) and the P1 database design (migrations 0001–0016, RPC names from 0013a/0013b/0016) [1][2]
 **Status:** draft for developer review
@@ -130,13 +131,14 @@ RPCs return their JSON directly (PostgREST format). `packages/api` wraps both in
 
 | Rule | Detail |
 |---|---|
-| Where | Every state-changing Edge Function: redemptions, stamps, undo, reveals, device register/link, checkout, invites, reports, admin actions |
+| Where | Every state-changing Edge Function: redemptions, stamps, undo, reveals, device link, checkout, invites, reports, admin actions |
+| Exceptions (ADR-018) | **`device-register`**: not idempotent by design (§4.7); every call rotates the secret, and the raw secret must never sit in the 48 h store. **`cron-dispatch`, `notify`, `stripe-webhook`** (and later `resend-webhook`): the callers (pg_cron through `pg_net`, Stripe, Resend) cannot send the header, so they rely on SQL-level idempotency (jobs re-read state, claimed queue rows, `svc_claim_stripe_event`). **`scan`**: the key is optional (§6.3). `business-signup` `mode: "check"` only reads. `unauthenticated` and `mfa_required` are never stored, so a retry works after signing in or stepping up |
 | Storage | `private.idempotency_keys (key, endpoint) → status_code, response` for **48 h** [2] |
 | Same key, same body | Stored response returned with `meta.replayed = true`. No side effects repeated |
 | Same key, different body | **409 `idempotency_conflict`** (compare a SHA-256 of the normalised body) |
-| In-flight duplicate | Second request waits on the advisory lock in the RPC, then gets the committed result |
-| Where idempotency also lives in SQL | `redemptions.idempotency_key` (unique), `stamps.action_id`, Stripe `event.id`. Two layers on purpose |
-| Client rule | Generate the key **when the user acts** (tap/swipe), keep it across retries of that action, discard it after a final success or a final business error |
+| In-flight duplicate | The key is **claimed before the action runs** (`svc_idempotency_claim`, `0021` §20B; ADR-018 rule 10), so the action never runs twice in parallel for one key. A same-key, same-body request that finds the claim pending waits (up to 8 s) for the first request's stored result and replays it; still pending after that → **409 `idempotency_conflict`** with `details.in_progress = true` and `Retry-After`, never stored: retry with the **same** key. A 5xx or a transport refusal (auth, rate limit, upgrade, maintenance) releases the claim; a claim older than 5 minutes (a crashed worker) is taken over by the next request |
+| Where idempotency also lives in SQL | `redemptions.idempotency_key` (unique per `(user_id, idempotency_key)` since `0020`; a key reused for another offer → `idempotency_conflict`, `0021`), `stamps.action_id`, `offers.client_ref` (Quick Create, `0021`), `branches.client_ref` (branch-create, a hash of caller and key, `0021`), Stripe `event.id`. Two layers on purpose |
+| Client rule | Generate the key **when the user acts** (tap/swipe), keep it across retries of that action, discard it after a final success or a final business error. `idempotency_conflict` with `details.in_progress` is not final: retry with the same key |
 
 ### 1.7 Pagination
 
@@ -179,7 +181,7 @@ export const page = <T extends z.ZodTypeAny>(item: T) =>
 
 ### 1.10 Rate limits
 
-Enforced in Edge Functions with `svc_hit_rate_limit(key, max, window_s)` (fixed window). Supabase Auth limits are configured separately in the dashboard (⚠️ verify the current settings names).
+Enforced in Edge Functions with `svc_hit_rate_limit(key, max, window_s)` (fixed window). Supabase Auth limits are configured separately in the dashboard (⚠️ verify the current settings names). The numbers live once in `packages/core/src/constants/rate-limits.ts`. IP keys are a salted hash (`ipHash`, keyed with `RATE_LIMIT_IP_SALT`; the address is taken `TRUSTED_PROXY_HOPS` from the right of `X-Forwarded-For`, OQ-GAP-64), never the address (ADR-018 decision G). Rows marked *provisional* are Stage F choices awaiting a decision (OQ-GAP-62).
 
 | Action | Key | Limit |
 |---|---|---|
@@ -192,19 +194,26 @@ Enforced in Edge Functions with `svc_hit_rate_limit(key, max, window_s)` (fixed 
 | `reveal-code` | user | 10 per minute |
 | `affiliate-click` | user | 30 per minute |
 | `scan` | staff device / scanner user | 60 per minute |
-| Backup code lookup (inside `scan`) | staff device | 5 per minute |
-| `scan-action`, `undo` | staff device | 60 per minute |
+| Backup code lookup (inside `scan`) | scanner (staff device, or business user for owner and manager phones) | 5 per minute, counted before the member code is looked up (ADR-018) |
+| Backup code per student (inside `scan`) | student user id returned by the lookup, across all scanners (never the member code) | 10 per minute, counted before any suffix check (ADR-018) |
+| `scan-action`, `undo` | scanner (staff device, or business user for owner and manager phones) | 60 per minute |
 | `report-create` | user | 10 per day |
 | `device-link-create` | business | 10 per hour |
+| `device-link-create` refresh (`refresh_of`) | one screen opening | 13 per 10 minutes, *provisional* (a refresh skips the per-business count only within this cap) |
 | `business-signup` | IP | 5 per hour + CAPTCHA |
+| `business-signup` `mode: "check"` | IP / user (own counter) | 30 per hour / 30 per hour, *provisional*; anonymous callers also need CAPTCHA |
 | `places-proxy` | user | 60 per hour |
 | `media-sign` | user | 60 per hour |
 | `stripe-checkout` | business | 10 per hour |
 | `partner-apply` | IP | 3 per day + CAPTCHA |
+| `appeal-submit` (Appendix A9) | user | 10 per day, *provisional* |
+| `privacy-complaint-submit` (Appendix A10) | user / IP | 10 per day signed in / 20 per hour signed out + CAPTCHA, *provisional* |
 | Public RPCs (feed, search, map) | IP (Vercel/Supabase edge) | ⚠️ Rely on Supabase's platform limits in P1. Add a gateway limit if abuse appears |
 | Admin functions | admin user | 120 per minute |
 
 Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_after` in seconds. The event is logged and feeds fraud flags.
+
+**Order (ADR-018 rule 10).** On an idempotent endpoint every limit is counted inside the idempotent action, after the key lookup has missed, so a retry of a completed request gets its stored result and never spends quota or gets 429 (CLAUDE.md rule 2). Exceptions: the shared admin limit (counted with the admin check) and a `scan` caller refused by `svc_assert_scanner` (counted, so non-scanners are limited too).
 
 ### 1.11 Logging and audit
 
@@ -240,7 +249,7 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `conflict` | 409 | "That already exists." | Generic unique violation |
 | `version_conflict` | 409 | "Someone else edited this a moment ago. Reload to see the latest version." | `details.current_version` |
 | `idempotency_key_required` | 400 | (developer error) | |
-| `idempotency_conflict` | 409 | (developer error) | Same key, different body |
+| `idempotency_conflict` | 409 | (developer error) | Same key, different body; or `details.in_progress`: the first request with the key is still running, retry with the same key (§1.6) |
 | `rate_limited` | 429 | "Too many attempts. Try again in a minute." | `retry_after` |
 | `feature_disabled` | 403 | "This isn't available yet." | |
 | `upgrade_required` | 426 | "Please update STUCO to continue." | |
@@ -532,8 +541,8 @@ export const VerifyUniStartRes = z.discriminatedUnion("result", [
 | | |
 |---|---|
 | **Logic** | Match the domain or a parent domain in `university_domains` (`dept.bath.ac.uk` → `bath.ac.uk`). `is_student = false` → `staff_domain`. Already verified on another account → `email_in_use`. A pending code less than 60 s old → `verification_pending` |
-| **Errors** | `staff_domain`, `email_in_use`, `verification_pending`, `rate_limited` |
-| **Side effects** | Inserts `verifications (pending)` and `private.verification_codes` (hash = SHA-256 of code + Vault pepper, expiry 10 min). Enqueues `verify.code` email through `notify` (essential type, no limits) |
+| **Errors** | `staff_domain`, `email_in_use`, `verification_pending`, `invalid_email`, `account_inactive`, `rate_limited` |
+| **Side effects** | Inserts `verifications (pending)` and `private.verification_codes` (hash = SHA-256 of code + Vault pepper, expiry 10 min). `svc_start_uni_verification` enqueues the `verify.code` email for `notify` (essential type, no limits) **inside the same transaction** and does **not** return the code (Stage F, `0021`): the code never reaches the Edge Function, its response or the idempotency store. `notify` blanks the message payload once it is final |
 | **Unknown domain** | Not an error. The app then calls `POST /rest/v1/domain_requests` (`domain`, `university_name`) using the RLS insert policy |
 | **Idempotency** | Required |
 | **Rate limit** | 5 per hour per user, 20 per hour per IP |
@@ -592,7 +601,7 @@ export const DeviceRegisterRes = z.object({
 | **Errors** | `account_inactive`, `rate_limited` |
 | **Side effects** | Upserts `student_devices`, replaces `private.device_secrets` (encrypted with the Vault key), queues `account.device_revoked` if anything was revoked |
 | **Security** | Response sent **once over TLS**. The app stores the secret with `WHEN_UNLOCKED_THIS_DEVICE_ONLY`. **Never logged** |
-| **Idempotency** | Not idempotent by design: every call rotates the secret. The app must not retry blindly. On timeout it calls again and uses the newest secret |
+| **Idempotency** | Not idempotent by design: every call rotates the secret. The app must not retry blindly. On timeout it calls again and uses the newest secret. Listed as an exception in §1.6 (ADR-018): no `Idempotency-Key` is read and nothing is stored |
 | **Rate limit** | 10 per hour per user |
 
 ### 4.8 Device list and sign-out of a device
@@ -605,9 +614,9 @@ export const DeviceRegisterRes = z.object({
 | Function | Request | Behaviour |
 |---|---|---|
 | `account-delete` | `{ reason?: string(≤500), reauth_token: string }` | Re-authentication required (fresh OTP or provider login less than 5 min old). Sets `status = pending_deletion`, `deletion_requested_at = now()`, signs out all devices, queues `account.deletion` email. Final deletion after 7 days by cron (D05) |
-| `account-delete-cancel` (new, §14) | `{}` | Allowed only within 7 days. Restores `status = active` |
+| `account-delete-cancel` (new, §14) | `{}` | Allowed only within 7 days. Restores the status held before the request (`active`, or `suspended` for a suspended student; `0021`, Appendix A4). Signing in again inside the 7 days does the same (access-token hook) |
 | `data-export` | `{}` | Calls `svc_export_user_data`, writes JSON to Storage `exports/data/{uid}/…`, returns a **24 h signed URL** and emails a link. 1 per 24 h |
-| **Links** | F21, F30 · STU-22 · INF-20 · D05, D50 |
+| **Links** | F21, F30 · STU-22 · INF-20 · D05, D50 | Stage F: `account-delete` and `account-delete-cancel` are built; `data-export` (admin mode) is deferred to Stage G (OQ-SCOPE-20) |
 
 ---
 
@@ -757,7 +766,7 @@ export interface BuildTokenInput {
   offerId?: string;          // required for "O"
   nowMs: number;             // Date.now() + serverOffsetMs (§6.4)
 }
-/** Returns "S1.{t}.{d}.{w}.{o}.{n}.{mac}" ≈ 95 chars.
+/** Returns "S1.{t}.{d}.{w}.{o}.{n}.{mac}": about 68 chars for an ID QR, 89 for an Offer QR (ADR-016).
  *  w   = floor(unix_seconds / 30)
  *  o   = offer id (22-char base64url) or "-"
  *  n   = 4 random bytes base64url (new nonce each render, even within a window)
@@ -803,27 +812,31 @@ export const ScanRes = z.object({
                               required: z.number().int(), eligible: z.boolean(),
                               cards: z.array(z.object({ card_id: Uuid, status: z.string(),
                                                         stamps: z.number().int() })) })),
+    grace_rewards: z.array(z.object({ card_id: Uuid, template_id: Uuid, title: z.string(),
+                                      reward: z.string(),
+                                      reward_grace_until: z.string().datetime() })),  // D31, BA-13: frozen Reward-ready cards still honoured
   }),
   preselected_offer_id: Uuid.nullable(),                 // Offer QR → one-tap confirm
   max_stamps_per_scan: z.number().int(),
 });
 ```
-**Server checks, in order** (architecture §8.1) [1]:
-1. Parse and check version `S1`. Otherwise `qr_invalid`.
-2. Look up the device: active, not revoked, profile active. Otherwise `device_revoked`.
-3. Decrypt the secret (`svc_device_secret`) and compare the HMAC in constant time. Otherwise `qr_invalid`.
-4. `|server_window − w| ≤ 1`. Otherwise `qr_expired`.
-5. `svc_consume_qr_token(device, w, nonce)` returns false → `qr_replayed`.
-6. Backup code: `svc_backup_devices(member_code)`, try each active device secret for windows −1/0/+1 (60 s). 5 lookups per minute per staff device.
-7. `svc_open_scan_session(scanner, branch, student, type, offer)`. Staff device on another branch → `device_not_linked`.
+**Server checks, in order** (architecture §8.1, rewritten in Stage F per ADR-016 and [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) rule 8) [1]:
+1. `requireUser`. The `scan` limit (60 per minute per scanner: the staff device's own anonymous user, or the owner or manager) is counted for every scan that runs, after a same-key replay has missed (§1.10 order), and for every caller step 2 refuses.
+2. Validate the request shape. The token is not parsed yet.
+3. **Scanner first:** `svc_assert_scanner(scanner, null, branch)`. Staff device linked to another branch → `device_not_linked`; not an owner or manager of the branch → `not_allowed`; inactive branch → `not_at_branch`. Nothing about the code is looked at, consumed or revealed before this passes.
+4. Idempotency is **optional** (step 8 below).
+5. **QR token:** parse and check version `S1` (`qr_invalid`). `svc_device_secret_status(device)` returns one row (secret, owner, device and profile status); no row or no secret (unknown device; a revoked device's secret is deleted) → `qr_invalid`, never `device_revoked`. Compare the MAC in constant time (`qr_invalid`), then `|server_window − w| ≤ 1` (`qr_expired`). **Only after a valid MAC:** revoked device → `device_revoked`, inactive profile → `account_inactive`. Then `svc_consume_qr_token(device, w, nonce)` false → `qr_replayed`.
+6. **Backup code:** the per-scanner counter (5 per minute) is hit **before** anything is looked up, so unknown member codes count too. Parse again on the server (`parseBackupCode`, `qr_invalid`). `svc_backup_devices(member_code)`; none → `qr_invalid`. The per-student counter (10 per minute across all scanners, keyed by the returned user id, never the member code) is hit before any suffix check. Try every active device secret for windows −1/0/+1 (all compared every time); no match → `qr_invalid`; then the same post-MAC status checks as a token. **Single use:** `svc_consume_qr_token(device, backupWindow, 'B.' + suffix)` false → `qr_replayed`.
+7. `svc_open_scan_session(scanner, branch, student, type, offer)` (2-minute session; SQL re-checks the scanner and `account_inactive`). `expires_at` is the session row's own expiry, returned by this RPC (database clock, never the Edge Function's); a replay returns the same value from `svc_scan_session_replay`. `options.grace_rewards` lists frozen Reward-ready cards still honoured until `reward_grace_until` (D31).
+8. **With an `Idempotency-Key`**, the §1.3/§1.6 rules apply, and only `{ session_id, expires_at, token_type, preselected_offer_id }` is stored, never student data. A replay rebuilds the badge and options with `svc_scan_session_replay` without opening a new session; once the session has expired the replay is `session_expired`. **Without a key** the scan runs once and a retry gets `qr_replayed`.
 
 | | |
 |---|---|
-| **Errors** | `qr_invalid`, `qr_expired`, `qr_replayed`, `device_revoked`, `device_not_linked`, `not_allowed`, `account_inactive`, `rate_limited` |
-| **Side effects** | Inserts `private.used_qr_tokens` and `private.scan_sessions`. Logs `outcome` (no token) |
-| **Idempotency** | Not needed: a replayed token is rejected by design. The app shows "Ask for a fresh code" |
-| **Performance** | One DB round trip for decrypt + verify + consume + options (target < 300 ms server, < 1 s p95 end to end, D54) |
-| **Rate limit** | 60 per minute per scanner |
+| **Errors** | `qr_invalid`, `qr_expired`, `qr_replayed`, `device_revoked`, `device_not_linked`, `not_allowed`, `not_at_branch`, `account_inactive`, `session_expired` (keyed replay only), `idempotency_conflict`, `rate_limited` |
+| **Side effects** | Inserts `private.used_qr_tokens` (`B.`-prefixed nonce for backup codes) and `private.scan_sessions`. Logs the session id or branch id only (no token, code or student details) |
+| **Idempotency** | Optional (ADR-018). A replayed token is rejected by design, so the app shows "Ask for a fresh code"; the Business app should send a key so a typed backup code survives a dropped connection |
+| **Performance** | Four short service RPCs (scanner check, secret status, consume, open session with options); target < 300 ms server, < 1 s p95 end to end (D54) |
+| **Rate limit** | 60 per minute per scanner; backup codes also 5 per minute per scanner and 10 per minute per student (§1.10) |
 
 The actions after a scan (`redeem`, `stamp`, `redeem_reward`) are `scan-action`, specified in Part 2 §7.2 and §8.
 

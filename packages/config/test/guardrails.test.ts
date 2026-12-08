@@ -158,3 +158,46 @@ describe("guardrail 3: no service-role key under apps/", () => {
     ).toEqual([]);
   });
 });
+
+describe("Edge Functions log only through _shared/logger.ts", () => {
+  it.each([
+    "supabase/functions/redeem-swipe/index.ts",
+    "supabase/functions/_shared/auth.ts",
+    "supabase/functions/notify/index.ts",
+  ])("rejects console in %s", async (file) => {
+    const ids = await ruleIds('console.log("x"); console.error("y");\nexport {};', file);
+    expect(ids.filter((id) => id === "no-console")).toHaveLength(2);
+  });
+
+  it.each(["supabase/functions/_shared/logger.ts", "supabase/functions/_shared/testing/logs.ts"])(
+    "allows console in %s",
+    async (file) => {
+      expect(await ruleIds('console.log("x");\nexport {};', file)).toEqual([]);
+    },
+  );
+});
+
+describe("PostHog person deletion only from cron-dispatch", () => {
+  const code =
+    'import { deletePosthogPerson } from "../_shared/posthog.ts";\nexport { deletePosthogPerson };';
+
+  it.each(["supabase/functions/account-delete/index.ts", "supabase/functions/notify/index.ts"])(
+    "rejects importing _shared/posthog.ts in %s",
+    async (file) => {
+      expect(await ruleIds(code, file)).toContain("no-restricted-imports");
+    },
+  );
+
+  it("allows it in cron-dispatch", async () => {
+    expect(await ruleIds(code, "supabase/functions/cron-dispatch/jobs.ts")).toEqual([]);
+  });
+
+  it("keeps Resend banned in cron-dispatch", async () => {
+    expect(
+      await ruleIds(
+        'import { Resend } from "npm:resend@4";\nexport { Resend };',
+        "supabase/functions/cron-dispatch/x.ts",
+      ),
+    ).toContain("no-restricted-imports");
+  });
+});

@@ -1,22 +1,26 @@
 /**
  * Server-side feature flags seeded in `public.feature_flags`
- * (table: supabase/migrations/0010_growth_events.sql:160; seed: 0019_seed_reference.sql:287-303).
+ * (table: supabase/migrations/0010_growth_events.sql:160; seed: 0019_seed_reference.sql:287-303,
+ * plus the three Mirror kill switches in 0021_api_support.sql §3, Stage F decision F).
  *
  * The server decides (CLAUDE.md rule 1): Edge Functions and SQL read `public.feature_flags`
  * and return 403 `feature_disabled` for switched-off features (API Part 1 §1.12). The values
  * here are only the seeded defaults, for the apps to fall back to (the safe "off" state)
  * before flags have loaded. A client-side flag may hide UI; it never unlocks anything.
  *
- * Only the 14 seeded keys are listed. The kill switches and PostHog-only flags proposed in
- * docs/architecture/analytics-events.md §7 are not seeded yet (OQ-GAP-08), so they are
- * deliberately absent.
+ * Only the 17 seeded keys are listed. The five PostHog-only flags proposed in
+ * docs/architecture/analytics-events.md §7 are not Mirror flags and are deliberately absent.
+ *
+ * Kill switches (phase "P1") are inverted: `enabled = true` means the feature is KILLED and the
+ * Edge Function returns 403 `feature_disabled`. Their seeded (and launch) value is false, so the
+ * features run.
  */
 
-export type FlagPhase = "P1b" | "P2";
+export type FlagPhase = "P1" | "P1b" | "P2";
 
 export interface FeatureFlagDefinition {
   readonly key: string;
-  /** `enabled` in the 0019 seed. */
+  /** `enabled` in the seed (0019, or 0021 for the kill switches). */
   readonly seededDefault: boolean;
   /** Phase the feature belongs to, from the seed description. */
   readonly phase: FlagPhase;
@@ -24,7 +28,7 @@ export interface FeatureFlagDefinition {
   readonly description: string;
 }
 
-/** In seed order. `description` is copied verbatim from 0019_seed_reference.sql:289-302. */
+/** In seed order. `description` is copied verbatim from 0019_seed_reference.sql:289-302 and 0021 §3. */
 export const FEATURE_FLAGS = [
   {
     key: "events_tab",
@@ -100,6 +104,24 @@ export const FEATURE_FLAGS = [
   },
   { key: "boost", seededDefault: false, phase: "P2", description: "Boost (P2)" },
   { key: "brand_console", seededDefault: false, phase: "P2", description: "Brand console (P2)" },
+  {
+    key: "kill_swipe_redemption",
+    seededDefault: false,
+    phase: "P1",
+    description: "Kill switch (P1): on stops swipe redemption; staff scan still works",
+  },
+  {
+    key: "kill_code_reveal",
+    seededDefault: false,
+    phase: "P1",
+    description: "Kill switch (P1): on stops till and online code reveals",
+  },
+  {
+    key: "kill_affiliate",
+    seededDefault: false,
+    phase: "P1",
+    description: "Kill switch (P1): on hides Brands & Online and stops affiliate clicks",
+  },
 ] as const satisfies readonly FeatureFlagDefinition[];
 
 export type FlagKey = (typeof FEATURE_FLAGS)[number]["key"];
@@ -116,7 +138,8 @@ export function flagKeysForPhase(phase: FlagPhase): FlagKey[] {
 }
 
 /**
- * Flag values at the Bath launch (P1, September 2027): everything off. P1b and P2 features
+ * Flag values at the Bath launch (P1, September 2027): everything off (for the kill switches,
+ * off means the feature runs). P1b and P2 features
  * (Events tab, notifications and marketing push (D40), Boost, ID photo verification, brand
  * console…) stay off until an explicit decision switches them on in `public.feature_flags`.
  */

@@ -8,6 +8,118 @@ first deployed version. Detail lives in the files linked; this log only points a
 
 Nothing yet.
 
+## [Stage F] – 2026-12-08: P1 Edge Functions and `0021_api_support.sql`
+
+### Added
+
+- **Migration `0021_api_support.sql`**: the API Part 3 §14 support for the P1 functions. It adds:
+  - Quick Create (`quick_create_offer`, `offers.client_ref`) and scanning (`svc_assert_scanner`,
+    `svc_device_secret_status`, `svc_scan_session_replay`);
+  - Founding Partner checkout and Stripe event claiming, branch billing claims, the Loyalty wrapper,
+    business closure, appeals, privacy complaints and marketing consent;
+  - account deletion with the PostHog and Storage ledgers, the notify worker RPCs, the
+    `billing_reconcile` cron wrapper, the three Mirror kill switches and the Guarantee target lock.
+
+  It has its own grants block. Never deployed, so the Stage F integration and review findings were
+  folded into it in place. Every object is listed in
+  [migrations README §8 (0021)](../supabase/migrations/README.md). pgTAP `15_api_support.test.sql`.
+- **29 Edge Functions** in `supabase/functions/`, plus the internal `billing-sync` module and nine new
+  `_shared` modules (`admin`, `flags`, `stripe`, `turnstile`, `posthog`, `reauth`, `settings`,
+  `location`, `billing-sync`):
+  - student: `profile-bootstrap`, `verify-uni-start`, `verify-uni-confirm`, `device-register`,
+    `account-delete`, `account-delete-cancel`;
+  - redemption: `redeem-swipe`, `reveal-code`, `scan`, `scan-action`;
+  - business: `business-signup`, `business-submit`, `invite-send`, `invite-accept`, `branch-create`,
+    `device-link-create`, `device-link-claim`, `device-revoke`, `report-create`;
+  - billing: `stripe-checkout`, `stripe-webhook`, `billing-loyalty-toggle`, `business-close`;
+  - trust: `appeal-submit`, `appeal-decide`, `privacy-complaint-submit`, `partner-apply`;
+  - workers: `notify`, `cron-dispatch`.
+
+  [API Part 3 §16.1](api/edge-functions-part-3.md) marks every built endpoint.
+- **[ADR-018](decisions/adr/ADR-018-stage-f-edge-function-contracts.md)**: the Stage F decisions.
+  - Spec names win.
+  - Founding Partner checkout is a Checkout Session with a reservation, not a Payment Link.
+  - The Loyalty toggle covers Founding Partner Year 1 only.
+  - The Guarantee target locks with the population.
+  - PostHog deletion happens at finalise, with a ledger.
+  - Kill switches: `enabled = true` means killed.
+  - Turnstile and salted IP hashing on public forms.
+  - The scan order is rewritten.
+  - The idempotency exceptions are written down.
+- `@stuco/core`: the `0021` error codes, kill switches, the new setting, and the Stage F rate limits.
+  The scan counters are per scanner and per student. The provisional rows are marked.
+- Environment variables `TURNSTILE_SECRET_KEY`, `RATE_LIMIT_IP_SALT` and `TRUSTED_PROXY_HOPS`
+  ([environment-setup runbook](runbooks/environment-setup.md)), plus how to run the real-database
+  Deno tests.
+
+### Changed
+
+- **Tests**, all passing:
+  - pgTAP: **16 files, 660 tests** (on a freshly reset database; see OQ-SCOPE-22);
+  - Deno: **518 passed** with **16 DB-gated tests** skipped, which pass against the local stack with
+    `STUCO_DB_TESTS=1`;
+  - Vitest: **`@stuco/core` 440**, **`@stuco/config` 64**, **`@stuco/api` 60**;
+  - Stage F review fixes: `withIdempotency` claims the key before the action (`0021` §20B, ADR-018
+    rule 10), so an in-flight same-key duplicate never runs the action twice; Edge rate limits are
+    counted after the replay; `branch-create` has a SQL key (`branches.client_ref`) and never sends a
+    client place id; Founding Partner refund decisions are stored on the reservation; a refund that
+    arrives before its invoice is recorded by `invoice.paid`; `business-signup` no longer forwards the
+    Idempotency-Key to Turnstile;
+  - `packages/api/supabase/types.ts` is regenerated for `0021`.
+- **API docs amended in place, citing ADR-018:**
+  - [Part 1](api/edge-functions-part-1.md): §1.6 idempotency exceptions; §1.10 scan counters and
+    provisional rows; §4.5 the code is queued in SQL and never returned; §4.7; §4.9; §6.2; §6.3
+    rewritten scan order;
+  - [Part 2](api/edge-functions-part-2.md): §8.4 `svc_set_loyalty_state`; §9.5 `team.invite` and the
+    48-character invite token;
+  - [Part 3](api/edge-functions-part-3.md): header, §10.1, §10.2, §10.4, §10.7, §11.6, §13.3,
+    §14 status of each item, §16.1 built markers;
+  - [Appendix A](api/appendix-a.md): A1 jobs refused in Bath Lite, PostHog ledger, heartbeats;
+    A4; A5 `business-close` `reauth_token`; A9 and A10 built.
+- [bath-lite-scope.md](product/bath-lite-scope.md): Flow 23 is now a Checkout Session with a
+  reservation (ADR-018 decision C); new "Stage F build status" table; kill switches seeded.
+  Flow 23 is also updated in [flows/admin-billing-partner.md](flows/admin-billing-partner.md) and
+  [flows/README.md](flows/README.md).
+- Architecture:
+  - [backend-supabase.md](architecture/backend-supabase.md) and
+    [overview.md](architecture/overview.md): offer submit is the RPC `submit_offer`, and Quick Create
+    the RPC `quick_create_offer`;
+  - [security.md](architecture/security.md): the outbound host allow-list adds PostHog EU,
+    Cloudflare Turnstile and Expo Push;
+  - [database.md](architecture/database.md): retention rows for the message queue, the PostHog and
+    Storage ledgers, branch billing claims and stored idempotency responses.
+- Features F05, F08, F09, F11, F13, F14, F15, F24 and F30: a "Build status (Stage F)" section each.
+- PRQ: 6 rows set to **Done** and 34 to **In Progress** (INF-02 moves from In Progress to Done), as
+  listed in [prq/README.md](prq/README.md).
+
+### Security
+
+- `scan`:
+  - the scanner is checked before any code is parsed;
+  - `device_revoked` comes only after a valid MAC;
+  - backup codes are single use, and rate-limited per scanner and per student;
+  - a keyed replay stores no student data.
+- The `verify.code` one-time code and the `team.invite` token never reach an Edge response or the
+  idempotency store, and are blanked from the queue once sent.
+- `account-delete` and `business-close` need a fresh sign-in under 5 minutes old.
+- `stripe-webhook`:
+  - verifies the signature on the raw body;
+  - checks the payment status, the session and the amount before applying Founding Partner;
+  - puts a Stripe idempotency key on every write.
+- Branch billing can never charge a branch twice: an unclear Stripe result is left for the admin
+  queue.
+- IP-keyed limits store a salted hash, never the address. The client address is taken
+  `TRUSTED_PROXY_HOPS` from the right of `X-Forwarded-For`.
+
+### Closed
+
+- Open questions OQ-DEC-21, OQ-GAP-01, 05, 08, 20, 21, 22, 24, 26, 27, 29, 31, 32, 34, 38, 44, 45, 46,
+  47, 66–69 and OQ-MISS-05; see the
+  [Closed register](decisions/open-questions.md#closed).
+- New open questions:
+  - PRQ-vs-scope conflicts and deferred functions: OQ-SCOPE-16 to 22;
+  - deferred items, decisions needed and spec deviations: OQ-GAP-57 to 65 and 70 to 80.
+
 ## [Stage E] – 2026-12-07: monorepo foundation and CI
 
 ### Added

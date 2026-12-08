@@ -39,3 +39,17 @@
 * If a business downgrades, content over its new limit is paused, and the owner chooses which offers stay live.
 
 **Track:** launch_delay_refund_requested, launch_delay_refund_issued
+
+## Build status (Stage F, 2026-12-08)
+
+The Founding Partner backend is built ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision C); the portal billing screens are not.
+
+* **`stripe-checkout`:** reserves a place under the city lock and opens a Stripe Checkout Session. It is a one-off Year 1 payment with the card saved for the renewal schedule, never a Payment Link.
+* **`stripe-webhook`:**
+  * verifies the signature and processes each event once;
+  * checks the payment, the session and the amount before applying Founding Partner, and refunds a payment that arrives after the places ran out;
+  * creates the renewal Subscription Schedule (`launch_at + 12 months`, 30% coupon);
+  * handles schedule, invoice, refund, dispute and VAT events.
+* **Student Guarantee:** `cron-dispatch` `guarantee_extend` pushes the renewal start back 6 months for eligible Founding Partners after a missed target. The target locks with the HESA population once `student_population_locked_at` is set; the deadline stays editable (decision D).
+* **Closing:** `business-close` closes the business with re-authentication and cancels billing with no refund (D30).
+* **Not built yet (Stage G):** the delayed-launch refund tool (`admin-refund-delayed-launch`, ADM-75) and its request (BP-105).

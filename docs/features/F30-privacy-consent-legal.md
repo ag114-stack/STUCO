@@ -17,3 +17,19 @@
 * **Paperwork:** privacy impact assessments (DPIAs) for verification, location and partner tracking. Data processing agreements with every supplier.
 
 **Track:** analytics_opt_in_changed (sent only when switched on), privacy_complaint_submitted and privacy_complaint_acknowledged (personless server events: no person, subject or text)
+
+## Build status (Stage F, 2026-12-08)
+
+Partly built.
+
+* **Privacy complaints (s. 164A, D58):** `privacy-complaint-submit` works signed in or signed out.
+  * Signed-out callers pass Cloudflare Turnstile and a salted-IP rate limit.
+  * The subject is held to 3–200 characters in SQL, and `ack_due_at` is 30 days.
+  * The body is never logged.
+  * The day-21 alert emails admins (`admin.privacy_complaint_ack_due`).
+* **Marketing consent:** the RPCs `set_marketing_consent` (students, one `consent_records` row per change) and `set_business_marketing_opt_out` (server-stamped). A direct PATCH of these fields is refused.
+* **Account deletion (D05):**
+  * `account-delete` needs a fresh sign-in under 5 minutes old and signs out every session.
+  * Cancelling, or signing in again during the 7 days, restores the previous status.
+  * PostHog is deleted only at finalise, with a ledger ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision E).
+* **Not built:** the `/legal/privacy-complaint` web page, the admin register (ADM-73), the in-app analytics opt-in screen (STU-83), and the self-service data export (admin-run at launch, OQ-SCOPE-20).

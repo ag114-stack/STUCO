@@ -170,7 +170,7 @@ This is simpler and safer than column-level grants with PostgREST.
 
 ### 6.4 Edge Functions
 
-All functions share `_shared/` code for: resolving the auth context, a zod validation wrapper, error mapping, idempotency, rate limiting, Sentry, and structured JSON logs.
+All functions share `_shared/` code for: resolving the auth context, a zod validation wrapper, error mapping, idempotency, rate limiting, Sentry (not wired yet, OQ-SCOPE-13), and structured JSON logs. Stage F (2026-12-08) built 29 of these functions plus the internal `billing-sync` module; API Part 3 §16.1 marks which, and [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) records the decisions (spec names, billing, kill switches, Turnstile, scan order, idempotency exceptions).
 
 | Function | Called by | Responsibility | Key checks |
 | ----- | ----- | ----- | ----- |
@@ -188,14 +188,14 @@ All functions share `_shared/` code for: resolving the auth context, a zod valid
 | `places-proxy` | Portal, Business app | Google Places autocomplete and details with the server key. Caches results 30 days (per Places terms, ⚠️ verify what caching is allowed) | Rate limit, session tokens |
 | `business-signup` | Portal | Creates the business, first branch and team member (owner or acting owner). Detects duplicates and existing brands | Duplicate `google_place_id`, CAPTCHA |
 | `invite-send` / `invite-accept` | Portal, admin | Claim profile, manager invite, owner handover, join-brand request | Hashed token, expiry, single use |
-| `offer-submit` | Portal, Business app | Draft → (awaiting owner) → pending review. Live text or image edits go to `pending_changes` | Plan limits (Free plan: 1 live offer) |
+| RPC `submit_offer` (not an Edge Function; ADR-018) | Portal, Business app | Draft → (awaiting owner) → pending review. Quick Create uses the RPC `quick_create_offer` (`client_ref` required). Live text or image edits go to `pending_changes` (`offer-live-edit`) | Plan limits (Free plan: 1 live offer), checked in SQL |
 | `admin-moderate` / `admin-edit` / `admin-restore` | Admin | The 6 moderation actions, edits with optimistic locking, restoring a version | aal2, role, audit |
 | `admin-branch-move` | Admin | Moves or merges a branch with everything attached (transaction). Can be reversed for 30 days | super_admin or sales |
 | `media-sign` | All apps | Signs Cloudinary uploads with a fixed folder, preset and aspect ratio | Caller can edit the target entity |
 | `stripe-checkout` | Portal | Founding Partner checkout with a place reservation (§7.8). One-off Year 1 payment (`mode: 'payment'`, card saved off-session) | Owner, city places left |
 | `stripe-portal` | Portal | Customer portal session link | Owner |
 | `stripe-webhook` | Stripe | Activates Founding Partner, creates the renewal Subscription Schedule (starts `launch_at + 12 months`), syncs plans, subscriptions and invoices, and handles failed payments | Signature check, event ID stored once |
-| `billing-sync` | Internal (toggle, location change, renewal job, launch date change) | Updates the renewal schedule (Pro + extra locations + Loyalty, 30% coupon) and its start date. Additions are invoiced pro rata at once (`always_invoice`); removals use `proration_behavior: 'none'` (D31) | — |
+| `billing-sync` (internal module `_shared/billing-sync.ts`, called by `branch-create` in Stage F) | Internal (toggle, location change, renewal job, launch date change) | Updates the renewal schedule (Pro + extra locations + Loyalty, 30% coupon) and its start date. Additions are invoiced pro rata at once (`always_invoice`); removals use `proration_behavior: 'none'` (D31) | — |
 | `report-create` / `case-message` | Student app, portal, Business app, admin | Creates cases (grouping duplicates) and threaded messages | Rate limit, scope |
 | `partner-apply` / `partner-payout-export` | Web, admin | Partner applications (18+ confirmation, `age_confirmation_required`). Monthly payout CSV | 18+ (D36, PTR-14); aal2 finance |
 | `affiliate-import` | Admin | Imports commission CSVs and matches them to click IDs | finance |
@@ -203,11 +203,11 @@ All functions share `_shared/` code for: resolving the auth context, a zod valid
 | `account-delete` / `data-export` | Student app, portal | Deletion as in D05, and data export | Re-authentication |
 | `cron-dispatch` | pg_cron via pg_net | Runs HTTP-based jobs (renewals, emails, guarantee checks) | Shared secret header |
 | `revalidate-web` | Internal | Calls the Next.js on-demand revalidation endpoint after edits | Shared secret |
-| `appeal-submit` (planned) | Portal, Business app, partner web | Business appeal of an upheld case, strike or auto-pause (BP-104); partner appeal of a held/rejected earning or suspension (PTR-15). Inserts `appeals` with `decision_at` and `reply_due_at` computed on the server | Owner (business) or partner lead; within `appeals.window_days` (14) of the decision |
-| `appeal-decide` (planned) | Admin | Records the outcome and reasoned written reply; can reverse strikes, pauses or holds (ADM-74) | aal2; a different admin from the original decision where possible |
-| `privacy-complaint-submit` (planned) | Web `/legal/privacy-complaint`, app | Records an s. 164A complaint in `privacy_complaints` with a 30-day acknowledgement deadline (INF-46) | CAPTCHA, rate limit; works signed out |
-| `admin-refund-delayed-launch` (planned) | Admin | Full Year 1 refund and schedule cancellation when the launch is > 60 days past the date published at payment (ADM-75, BP-105) | aal2 finance or super_admin; eligibility computed on the server |
-| `business-close` (planned) | Portal | Closes the business via `svc_close_business`: ends offers, revokes staff devices, expires stamps and unclaimed rewards, ends the 30% discount (D30, D31) | Owner, re-authentication |
+| `appeal-submit` (built in Stage F) | Portal, Business app, partner web | Business appeal of an upheld case, strike or auto-pause (BP-104); partner appeal of a held/rejected earning or suspension (PTR-15). Inserts `appeals` with `decision_at` and `reply_due_at` computed on the server | Owner (business) or partner lead; within `appeals.window_days` (14) of the decision |
+| `appeal-decide` (built in Stage F) | Admin | Records the outcome and reasoned written reply; can reverse strikes, pauses or holds (ADM-74) | aal2; a different admin from the original decision where possible |
+| `privacy-complaint-submit` (built in Stage F) | Web `/legal/privacy-complaint`, app | Records an s. 164A complaint in `privacy_complaints` with a 30-day acknowledgement deadline (INF-46) | CAPTCHA, rate limit; works signed out |
+| `admin-refund-delayed-launch` (planned, Stage G) | Admin | Full Year 1 refund and schedule cancellation when the launch is > 60 days past the date published at payment (ADM-75, BP-105) | aal2 finance or super_admin; eligibility computed on the server |
+| `business-close` (built in Stage F) | Portal | Closes the business via `svc_close_business`: ends offers, revokes staff devices, expires stamps and unclaimed rewards, ends the 30% discount (D30, D31) | Owner, re-authentication |
 
 ### 6.5 pg_cron jobs
 

@@ -36,3 +36,17 @@
 * Partner appeals work the same way (F14, PTR-15).
 
 **Track:** report_submitted, case_resolved (outcome), business_response_time, strike_issued, appeal_submitted (subject_type), appeal_decided (outcome)
+
+## Build status (Stage F, 2026-12-08)
+
+The backend is built; the app, portal and admin screens are not.
+
+* **`report-create`:** creates or groups a case (10 per day per student). An unknown business → `not_found`.
+* **`appeal-submit`:** a business appeals an upheld case, strike or auto-pause, or a partner appeals a held earning or suspension.
+  * `decision_at` is read on the server, and the 14-day window is enforced in SQL (`appeal_window_closed`).
+  * Only one appeal per subject can be open at a time (`appeal_exists`).
+  * The reply is due 10 working days later, counted in Europe/London.
+  * The rate limit is provisional (OQ-GAP-62).
+* **`appeal-decide`** (admin, aal2): records the written reply. An overturned appeal reverses the strike or pause and recalculates the quality standing (`admin_revoke_strike`, `private.recompute_quality_standing`).
+* **Deadline reminders (BP-45):** the SQL job already queues them, and `notify` now delivers them. Whether they run at launch is open (OQ-SCOPE-18).
+* **Not built yet (Stage G):** the business Issues inbox read (`get_business_cases`).

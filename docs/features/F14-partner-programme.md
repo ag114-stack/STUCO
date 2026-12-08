@@ -29,3 +29,17 @@
 **Until the partner dashboard is built (P1b):** a monthly statement is sent by spreadsheet or email.
 
 **Track:** partner_application_submitted, appeal_submitted (appellant_type: partner, subject_type), appeal_decided (outcome)
+
+## Build status (Stage F, 2026-12-08)
+
+Partly built.
+
+* **`partner-apply`:**
+  * the applicant must be signed in, confirm they are 18 or over (`age_confirmation_required`, D36) and pass Cloudflare Turnstile;
+  * the limit is 3 per day per IP, counted on a salted hash;
+  * a code is generated when none is requested;
+  * unknown city or university ids → `validation_failed`.
+* **Partner appeals:** through `appeal-submit` and `appeal-decide` (F08).
+* **Not built:**
+  * `partner-payout-details` (Stage G);
+  * the partner dashboard and `partner-statement` (P1b; `cron-dispatch` refuses `partner_statements`).

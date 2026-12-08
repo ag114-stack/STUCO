@@ -261,6 +261,7 @@ erDiagram
 | Data | Where | How long | How it's removed | Notes |
 | ----- | ----- | ----- | ----- | ----- |
 | Raw swipe coordinates | `private.location_samples` | **≤ 24 h, hard-capped** | `purge_ephemeral` (every 5 min) | Fraud review only. Never stored on profiles or redemptions. `retention.location_hours` can only be set between 1 and 24 (CHECK on `settings`), and the job also caps it at 24 (OQ-IMP-03, OQ-IMP-04) |
+| Refunded Founding Partner reservations | `private.fp_reservations` (`refunded_at` set) | **30 days** after the refund | `purge_ephemeral` (every 5 min) | Keeps the stored refund decision for Stripe redeliveries (0021 §20C). Other expired, unconsumed reservations go 1 day after expiry |
 | Sign-up device hash | `private.installation_signups` | **31 days** | `purge_ephemeral` (`device.install_hash_retention_days`) | Salted installation hash for the 2-accounts-per-phone limit (D06) |
 | Distance and GPS accuracy at swipe | `redemptions` | 36 months | Cleared by anonymisation | A number, not a location |
 | Redemptions | `redemptions` | **Anonymised at 36 months** | `job_retention`: `user_id`, idempotency key, code, distance and scanner set to null | Business counts stay correct. On account deletion `user_id` becomes null straight away |
@@ -272,7 +273,11 @@ erDiagram
 | Verification codes | `private.verification_codes` | Until used, or 1 day | Deleted when used, otherwise purged | Only a peppered hash is stored |
 | QR replay tokens, scan sessions | `private.*` | 5 min | `purge_ephemeral` |  |
 | Device link tokens | `private.device_link_tokens` | 1 h | `purge_ephemeral` |  |
-| Idempotency keys / rate limits | `private.*` | 48 h / 1 day | `purge_ephemeral` |  |
+| Idempotency keys / rate limits | `private.*` | 48 h / 1 day | `purge_ephemeral` | Stored responses are kept minimal where they would carry personal data: `scan` keeps only the session id, expiry, token type and preselected offer; `scan-action` keeps `{type, redemption_id, undo_until}` and rebuilds the badge on replay; `verify-uni-start` never stores the code; `device-register` stores nothing (ADR-018). IP-keyed rate limits hold a salted hash, never the address |
+| Notification queue | `private.message_queue` | **30 days** after `sent`, `suppressed` or `failed` | `job_retention` | Payloads of `verify.code` and `team.invite` (one-time code, invite token) are blanked as soon as the message is final, including when a stale claim is failed for good (`0021`) |
+| PostHog deletion ledger | `private.analytics_deletions` | Until PostHog confirms the deletion, then **30 days** | Deleted by `svc_confirm_analytics_deletion` | Holds only the pseudonymous `analytics_id`, never the auth user id. Unconfirmed rows are retried daily (ADR-018 decision E) |
+| Storage deletion ledger | `private.storage_deletions` | Until the object is deleted, then **30 days** | Deleted by `svc_confirm_storage_deletion` | Bucket and path of objects still to delete (account deletion and `retention_storage`), keyed by the peppered subject hash, not the user id. Rows parked as `unsafe_path` stay for operator review |
+| Branch billing charge claims | `private.branch_billing_charges` | While the branch exists | Cascade with the branch | One claim per branch (`paid` / `failed`, or open while unclear), so a branch is never charged twice. Amounts and ids only. The invoices themselves follow the 6-year billing row below |
 | View counting | `private.view_dedupe` | 2 h | `purge_ephemeral` | Hashed with a daily salt, so views can't be linked across days |
 | In-app inbox | `notifications` | **12 months** | `job_retention` | D50 (`retention.inbox_months`) |
 | Message log | `private.message_log` | 24 months | `job_retention` | Needed for frequency limits and proof of delivery |
@@ -291,10 +296,10 @@ erDiagram
 ### Account deletion, step by step (D05)
 
 1. **Request:** `account-delete` sets `status = 'pending_deletion'` and `deletion_requested_at = now()`. The account is hidden at once, because `is_student()` and the RLS helpers require `status = 'active'`.
-2. **Cancel window:** if the user logs in within 7 days, the Edge Function sets the account back to `active`.
+2. **Cancel window:** if the user logs in within 7 days, the access-token hook cancels the deletion through `svc_cancel_account_deletion`, which restores the status held before the request (`0021`); `account-delete-cancel` does the same from Settings.
 3. **Day 7:** `job_account_deletion_finalise` sends the ids to `cron-dispatch`, which for each user:
-   * calls `svc_prepare_account_deletion(user)` and deletes the storage paths it returns
-   * deletes the person in **PostHog** by `analytics_id` (person delete API) and asks **Sentry** to remove anything linked to them (⚠️ check both vendors' deletion APIs)
+   * calls `svc_prepare_account_deletion(user)`, which records the Storage objects in `private.storage_deletions` and the `analytics_id` in `private.analytics_deletions`, and deletes the objects it returns (a failure stays in the ledger for `retention_storage`)
+   * deletes the person in **PostHog** by `analytics_id` (person delete API) and confirms the ledger row (⚠️ check PostHog's deletion API; PostHog is never called at request time, ADR-018 decision E). **Sentry** is not called: Edge and app events never carry a user id or other personal data (CLAUDE.md rule 3), so nothing is linked to the person there
    * deletes the Auth user (`auth.admin.deleteUser`), and the foreign keys handle the rest
    * removes the address from Resend contacts or lists if any exist
 4. **By day 30:** every copy has gone, including backups that rotate out.

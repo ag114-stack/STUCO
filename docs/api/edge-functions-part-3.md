@@ -1,6 +1,7 @@
 # API and Edge Functions specification — Part 3 (billing, admin, partner, notifications, Brand API)
 
-> Source: STUCO API & Edge Functions Specification v1.0, Part 3 of 3. Parts 1 and 2 were not supplied for import.
+> Source: STUCO API & Edge Functions Specification v1.0, Part 3 of 3. Parts 1 and 2 were imported in Stage E as [Part 1](edge-functions-part-1.md) and [Part 2](edge-functions-part-2.md).
+> **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** the billing functions (§10.1, §10.2, §10.4, §10.7), the Guarantee target lock (§10.7, §11.6), the notification type names (§13.3), the build status of every §14 item (`0021_api_support.sql`) and of the §16.1 index. Deviations still open are in [open-questions.md](../decisions/open-questions.md) §6, "Stage F".
 
 **Sections 10–16: billing and Stripe, admin, partner, notifications core, migration 0017, outbound brand webhooks (P2), OpenAPI 3.1 skeleton, endpoint index and developer checklist.**
 
@@ -42,7 +43,7 @@
 
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Start Founding Partner checkout with a 30-minute place reservation so two businesses can't buy the last place |
+| **Purpose** | Start Founding Partner checkout with a 30-minute place reservation so two businesses can't buy the last place. A Stripe **Checkout Session**, never a Payment Link (ADR-018 decision C) |
 | **Caller / auth** | Owner or acting owner (B4) |
 | **Links** | F13 · BP-56, 57, 60, 69, 105 · ADM-45, 75 · D28 |
 
@@ -64,18 +65,18 @@ export const CheckoutRes = z.object({
 
 **Server steps:**
 
-1. Caller is owner or acting owner. Business not deleted or suspended.
+1. Caller is owner or acting owner. Business not deleted (`not_found`) or suspended or rejected (`business_inactive`).
 2. Business already Founding Partner → `fp_already`.
 3. City `status` must be `pre_launch` or `live`, places must be on sale, the city must have a published `launch_at`, and the HESA student population must be locked (`student_population_locked_at` set, D29) → otherwise `city_not_open`.
 4. Lock the city row. `places_left = founding_partner_places − paid FP businesses − unexpired reservations`. Zero → `fp_sold_out`.
 5. Insert `private.fp_reservations` (30 min, `locations` = active branch count).
 6. Create or reuse the Stripe Customer (`stripe_customer_id`).
-7. Create a Checkout Session: **`mode = 'payment'`** (one-off Year 1), `payment_intent_data.setup_future_usage = 'off_session'` (card saved for the renewal schedule), line items FP first ×1 and FP extra × (locations − 1), `automatic_tax`, `tax_id_collection`, invoice creation on (⚠️ verify for payment mode), metadata as above plus `published_launch_at` (the `launch_at` shown at payment), `expires_at` = reservation expiry.
+7. Create a Checkout Session: **`mode = 'payment'`** (one-off Year 1), `payment_intent_data.setup_future_usage = 'off_session'` (card saved for the renewal schedule), line items FP first ×1 and FP extra × (locations − 1), `automatic_tax`, `tax_id_collection`, invoice creation on (⚠️ verify for payment mode), metadata as above plus `published_launch_at` (the `launch_at` shown at payment), `expires_at` = reservation expiry **plus 31 minutes** (Stripe refuses an expiry under 30 minutes; a session paid after its reservation lapsed is refunded by the webhook when the places have run out, OQ-GAP-75).
 8. Save `stripe_session_id` on the reservation.
 
 |  |  |
 | ----- | ----- |
-| **Errors** | `fp_already`, `fp_sold_out`, `city_not_open`, `forbidden`, `stripe_error`, `dependency_unavailable` |
+| **Errors** | `fp_already`, `fp_sold_out`, `city_not_open`, `city_required` (the business has no home city; `svc_reserve_fp_place`), `business_inactive`, `not_found`, `forbidden`, `conflict` (a reservation that already has a session is asked for with a different success or cancel path: Stripe idempotency clash), `rate_limited` (10 per hour per business), `stripe_error`, `dependency_unavailable` |
 | **Side effects** | Reservation row. Nothing changes on the business until the webhook arrives |
 | **Idempotency** | Required. A replay within 30 min returns the same `checkout_url`. Stripe calls also use the idempotency key |
 | **Rate limit** | 10 per hour per business |
@@ -103,13 +104,13 @@ export const CheckoutRes = z.object({
 
 | Event | Action |
 | ----- | ----- |
-| `checkout.session.completed` | (`mode = 'payment'`.) Find the reservation by `metadata.reservation_id`. Set `consumed_at`. Business: `plan = founding_partner`, `founding_partner = true`, `founding_partner_discount_pct = 30`, `loyalty_enabled = true`. Insert `subscriptions` with `year1_start_at = cities.launch_at`, `year1_end_at = launch_at + 12 months`, `published_launch_at_purchase = launch_at`, `discount_pct = 30`. Set the saved payment method as the Customer's default. **Create a Subscription Schedule** with `start_date = year1_end_at`: Pro first + Pro extra × (locations − 1) + Loyalty, with coupon `fp_lifetime_30`. Record the Year 1 invoice. Inbox + email "Welcome, Founding Partner". Audit `billing.fp_activated` |
-| `invoice.paid` | Upsert `invoices` (Stripe refs, amounts, VAT, PDF URL, `city_id` from metadata, needed for the partner budget). Clear `past_due`. If this invoice starts a new period: set `plan` from line items (Pro if Pro prices present), `loyalty_enabled` from the Loyalty item, reset `renewal_reminded_30d_at` / `7d_at`. Queue `billing.receipt` |
+| `checkout.session.completed` | (`mode = 'payment'`.) Find the reservation by `metadata.reservation_id`. Set `consumed_at`. Business: `plan = founding_partner`, `founding_partner = true`, `founding_partner_discount_pct = 30`, `loyalty_enabled = true`. Insert `subscriptions` with `year1_start_at = cities.launch_at`, `year1_end_at = launch_at + 12 months`, `published_launch_at_purchase = launch_at`, `discount_pct = 30`. Set the saved payment method as the Customer's default. **Create a Subscription Schedule** with `start_date = year1_end_at`: Pro first + Pro extra × (locations − 1) + Loyalty, with coupon `fp_lifetime_30`. Record the Year 1 invoice. Inbox + email "Welcome, Founding Partner". Audit `billing.fp_activated`. When `svc_apply_founding_partner` returns `refund_required` (reason `already_founding_partner`, `fp_sold_out`, `business_inactive` or `city_not_open`), refund the payment (Stripe idempotency key on the reservation), create no schedule and answer 200. The refund decision is stored on the reservation (`refunded_at`, `refund_reason`) in the same transaction, so a redelivered event gets the same answer and is never applied after its payment was refunded. The First-N re-check for an expired reservation ignores the same business's other reservations, and applying ends them (Stage F review money-04, money-05) |
+| `invoice.paid` | Upsert `invoices` (Stripe refs, amounts, VAT, PDF URL, `city_id` from metadata, needed for the partner budget). Clear `past_due`. If this invoice starts a new period: set `plan` from line items (Pro if Pro prices present), `loyalty_enabled` from the Loyalty item, reset `renewal_reminded_30d_at` / `7d_at`. Queue `billing.receipt`. Then re-read the invoice's payments and their charges from Stripe and, when anything was refunded, call `svc_record_refund` (Stage F review money-03: a `refund_required` Checkout has an invoice too, and its `charge.refunded` can arrive before the invoice is stored) |
 | `invoice.payment_failed` | Subscription `past_due`. Queue `billing.payment_failed` (dunning emails days 0, 3, 7, 14 come from the cron, D33) |
 | `customer.subscription.updated` | Sync `status`, `current_period_*`, `cancel_at_period_end`, item quantities (extra locations), Loyalty item presence |
-| `customer.subscription.deleted` | `subscriptions.status = cancelled`, **`discount_pct = 0` permanently** (D30: downgrade, closure or non-payment ends 30% for life). Business `plan = free`, `loyalty_enabled = false`, `founding_partner_discount_pct = 0`. Call `private.set_loyalty_state(business, false)` (cards frozen, restorable for 12 months). **Pause content over the Free limit**, keeping the most recently redeemed offer live unless the owner had chosen another. Inbox + email explaining what happened |
-| `subscription_schedule.updated` / `.released` / `.completed` | Keep `subscriptions.stripe_schedule_id` in sync |
-| `charge.refunded` | Record the refund against the invoice. For a delayed-launch refund (ADM-75) confirm the schedule is cancelled and the business is on Free. Audit `billing.refunded` |
+| `customer.subscription.deleted` | `subscriptions.status = cancelled`, **`discount_pct = 0` permanently** (D30: downgrade, closure or non-payment ends 30% for life). Business `plan = free`, `loyalty_enabled = false`, `founding_partner_discount_pct = 0`. Cards are frozen inside `svc_sync_subscription` by `private.downgrade_to_free` (`private.freeze_cards`; audit `billing.downgrade_to_free`; restorable for 12 months), not through the `svc_set_loyalty_state` wrapper. **Pause content over the Free limit**, keeping the most recently redeemed offer live unless the owner had chosen another. Inbox + email explaining what happened |
+| `subscription_schedule.updated` / `.released` / `.completed` / `.canceled` | Keep `subscriptions.stripe_schedule_id` in sync (Stage F decision C adds `.canceled`). Re-fetch the schedule and call `svc_sync_fp_schedule(business, schedule_id, schedule.status)`: `not_started` / `active` record the id on the live Founding Partner row when none is recorded; `released`, `completed` and `canceled` clear it, so the Guarantee, `business-close` and `billing_phase_sync` never act on a dead schedule. A schedule matching no row is a no-op (200), never an error |
+| `charge.refunded` | Record the refund against the invoice (`svc_record_refund`). A charge whose invoice is not recorded yet returns `{recorded: false, reason: "no_invoice"}` and is answered 200, never retried; `invoice.paid` records the refund when it stores the invoice. A charge with no Stripe invoice at all records nothing. For a delayed-launch refund (ADM-75) confirm the schedule is cancelled and the business is on Free. Audit `billing.refunded` |
 | `charge.dispute.created` | Flag for finance, audit log, admin queue broadcast |
 | `customer.tax_id.created` / `.updated` | Store the VAT number on the business |
 
@@ -156,7 +157,9 @@ export const LoyaltyToggleRes = z.object({
 | **Founding Partner (year 1)** | Included. Cards restored at once. The renewal schedule gets the Loyalty item | Cards frozen at once (12 months); Reward ready cards honoured for 30 days (`reward_grace_until`). The renewal schedule loses the Loyalty item (renewal price drops) |
 | **Pro** | Cards active at once. Loyalty item added **and billed immediately pro rata** (`proration_behavior: 'always_invoice'`, D31) | Cards frozen at once (12 months); Reward ready cards honoured for 30 days. Item removed at renewal (`proration_behavior: 'none'`). No refund |
 
-Calls `private.set_loyalty_state` (Part 2 §8.4; freezing sets `reward_grace_until` on Reward ready cards) and then updates Stripe. Owner only. Idempotent. Audit `billing.loyalty_toggled`. Links: BP-100, BA-13 · D31.
+**Bath Lite (ADR-018 decision B):** only the Founding Partner Year 1 row is built. The Pro path answers 403 `feature_disabled`; no Pro subscription can exist before Year 1 ends in September 2028.
+
+Calls `public.svc_set_loyalty_state` (the service wrapper of `private.set_loyalty_state`, Part 2 §8.4; freezing sets `reward_grace_until` on Reward ready cards) and then updates Stripe. Owner only. Idempotent: a retry with the same Idempotency-Key after a Stripe failure returns the original `cards_affected`; a new request for the state Loyalty is already in returns `cards_affected: 0`. Audit `billing.loyalty_toggled` (carries a hash of the Idempotency-Key, never the key). Links: BP-100, BA-13 · D31.
 
 #### `billing-sync` (internal, called by `branch-create` and `branch-set-status`)
 
@@ -167,7 +170,7 @@ Calls `private.set_loyalty_state` (Part 2 §8.4; freezing sets `reward_grace_unt
 | Location **removed** | `proration_behavior: 'none'`. No refund. Renewal quantity reduced; the slot can be reassigned to a new branch until renewal at no charge |
 | Launch date moved | Schedule start moved to the new `launch_at + 12 months` |
 
-The server computes every amount; the client only shows the preview. If Stripe fails, the branch is still created but flagged `billing_pending` in the admin queue, so a Stripe outage never blocks a business. Links: BP-106 · D31.
+The server computes every amount; the client only shows the preview. If Stripe fails, the branch is still created but flagged `billing_pending` in the admin queue, so a Stripe outage never blocks a business. A branch is charged for itself at most once: the result is recorded as `paid` whenever Stripe took the money (even if the renewal edit or the first record failed), `failed` only when Stripe definitely took nothing (no Stripe call, a failure before payment, a declined card), and `unknown` when payment was attempted with an unclear result (timeout, 5xx, invoice left unpaid). Only `failed` lets the branch be charged again; `unknown` leaves the charge open for an admin to settle after checking Stripe (`svc_set_branch_billing`, 0021). Links: BP-106 · D31.
 
 ---
 
@@ -189,7 +192,7 @@ The server computes every amount; the client only shows the preview. If Stripe f
 
 | Rule | Detail |
 | ----- | ----- |
-| **Target** | Based on the latest published HESA student population (`cities.student_population`, source in `student_population_source`), fixed and locked (`student_population_locked_at`) on the city launch page **before** Founding Partner sales open. It is never edited afterwards |
+| **Target** | Based on the latest published HESA student population (`cities.student_population`, source in `student_population_source`), fixed and locked (`student_population_locked_at`) on the city launch page **before** Founding Partner sales open. It is never edited afterwards: `cities.guarantee_target` can be edited until `student_population_locked_at` is set, then it is locked with the population, including a change from null to a value (trigger `private.tg_lock_student_population`, `0021`; ADR-018 decision D) |
 | **Guarantee Date** | Derived from `cities.launch_at`, so it shifts when the launch date moves (D28) |
 | **Eligibility** | Applies automatically only to Founding Partners that are **active, paid-up and in Good Standing on the Guarantee Date** (not `past_due`, not suspended, not closed, not on Free). Checked on the server per subscription |
 | **Remedy** | Push the renewal schedule's start date back 6 months (B3), set `subscriptions.guarantee_extended_at`, queue `billing.guarantee_extended`. This is the **sole remedy; never a cash refund** |
@@ -326,7 +329,7 @@ Links: ADM-25–27, 41, 45, 69, 70, 72 · F37.
 
 | Call | Purpose |
 | ----- | ----- |
-| `POST/PATCH /rest/v1/cities` | Status, launch date, places, Guarantee target and deadline, centre (super_admin, sales). Moving `launch_at` appends to `published_launch_history` and triggers `billing-sync` for every FP schedule in the city (§10.3). `student_population` cannot change once `student_population_locked_at` is set (D29) |
+| `POST/PATCH /rest/v1/cities` | Status, launch date, places, Guarantee target (only until `student_population_locked_at` is set; locked with the population afterwards, ADR-018 decision D) and deadline (stays editable, D28), centre (super_admin, sales). Moving `launch_at` appends to `published_launch_history` and triggers `billing-sync` for every FP schedule in the city (§10.3). `student_population` cannot change once `student_population_locked_at` is set (D29) |
 | `POST/PATCH/DELETE /rest/v1/launch_schedule` | Plan offer release times per city |
 | RPC `admin_apply_launch_schedule(p_city)` | Copies planned release times into `offers.starts_at` for offers not yet live |
 | `POST/PATCH /rest/v1/universities`, `university_domains`, `campuses` | Reference data |
@@ -480,7 +483,9 @@ Callers never send email or push directly. They call **`private.enqueue(type, re
 | `billing.receipt`, `billing.renewal_reminder`, `billing.payment_failed`, `billing.guarantee_extended` | email, inbox | Billing |
 | `appeal.received`, `appeal.decided` | inbox, email | Appeals (D38, D47) |
 | `privacy_complaint.acknowledged`, `privacy_complaint.outcome` | email | Privacy complaints (D58) |
-| `business.invite` (new type, add to seed) | email | Invites |
+| `team.invite` (seeded in `0017`; the spec's `business.invite`) | email | Invites. Carries the invite token for the link; the payload is blanked once the message is final (`0021`) |
+| `business.closed` (seeded in `0021`) | email, inbox | Business closed (Appendix A5), to every owner and manager |
+| `admin.privacy_complaint_ack_due` (seeded in `0021`) | email | Day-21 privacy complaint alert to admins (D58) |
 | `partner.statement` | email | Monthly |
 
 ### 13.4 Inbox and preferences (clients)
@@ -506,32 +511,32 @@ Resend bounce and complaint events (signature checked) → `private.email_suppre
 
 ---
 
-## 14. Migration `0017_api_support.sql`: gaps found while writing this spec
+## 14. Migration `0021_api_support.sql` (spec name `0017_api_support.sql`): gaps found while writing this spec
 
-> **Repo note:** `0017` is already taken by `0017_service_rpcs.sql` and `0020` by `0020_edge_harness.sql` (Stage E), so this migration will be written as **`supabase/migrations/0021_api_support.sql`**. Not yet written. This section is the source of truth for its contents.
+> **Repo note:** `0017` is already taken by `0017_service_rpcs.sql` and `0020` by `0020_edge_harness.sql` (Stage E), so this migration was written as **`supabase/migrations/0021_api_support.sql`** in Stage F (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)). The **Status** columns below say what `0021` built and what is deferred; every object `0021` creates is listed in [migrations README §8 (0021)](../../supabase/migrations/README.md).
 
 Everything below is referenced in Parts 1–3. **Re-run the grants block afterwards** (service-only for `svc_*`, authenticated for user RPCs, admin RPCs check `is_admin()` inside).
 
 ### 14.1 New RPCs
 
-| Function | Caller | Part / § |
-| ----- | ----- | ----- |
-| `set_marketing_consent(p_granted)` | authenticated | 1 §4.3 |
-| `get_brand_page(p_brand_slug)` | anon, authenticated | 1 §5.6 |
-| `get_branch_page(p_brand_slug, p_branch_slug)` | anon, authenticated | 1 §5.6 |
-| `get_offer_detail(p_offer_id, p_branch_id)` | anon, authenticated | 1 §5.6 |
-| `get_business_cases(p_business_id, p_status, p_case_id, p_cursor)` | authenticated (owner/manager) | 2 §9.14 |
-| `get_device_today()` | authenticated (staff device) | 2 §9.8 |
-| `submit_punch_card_template(p_template)` | authenticated | 2 §8.5 |
-| `set_template_paused(p_template, p_paused)` | authenticated | 2 §8.5 |
-| `quick_create_offer(...)` | authenticated | 2 §9.11 |
-| `duplicate_offer(p_offer_id, p_branch_ids)` | authenticated | 2 §9.11 |
-| `get_go_live_checklist(p_business)` | authenticated | 2 §9.1 |
-| `get_billing_summary(p_business)` | authenticated (owner) | 3 §10.6 |
-| `mark_all_notifications_read(p_business_id)` | authenticated | 3 §13.4 |
-| `get_partner_summary(p_partner)` | authenticated (partner) | 3 §12.2 |
-| `admin_get_queue`, `admin_get_cases`, `admin_revoke_strike`, `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin_mark_owner_verified`, `admin_resolve_domain_request`, `admin_mark_payout_paid`, `admin_platform_stats`, `admin_city_progress`, `admin_finance_stats` | authenticated + `is_admin(roles)` | 3 §11 |
-| `private.set_loyalty_state(p_business, p_enabled)` | service only | 2 §8.4 |
+| Function | Caller | Part / § | Status |
+| ----- | ----- | ----- | ----- |
+| `set_marketing_consent(p_granted)` | authenticated | 1 §4.3 | Built (`0021`) |
+| `get_brand_page(p_brand_slug)` | anon, authenticated | 1 §5.6 | Deferred (Stage G) |
+| `get_branch_page(p_brand_slug, p_branch_slug)` | anon, authenticated | 1 §5.6 | Deferred (Stage G) |
+| `get_offer_detail(p_offer_id, p_branch_id)` | anon, authenticated | 1 §5.6 | Deferred (Stage G) |
+| `get_business_cases(p_business_id, p_status, p_case_id, p_cursor)` | authenticated (owner/manager) | 2 §9.14 | Deferred (Stage G) |
+| `get_device_today()` | authenticated (staff device) | 2 §9.8 | Deferred (Stage G) |
+| `submit_punch_card_template(p_template)` | authenticated | 2 §8.5 | Exists (`0017`); not changed |
+| `set_template_paused(p_template, p_paused)` | authenticated | 2 §8.5 | Deferred (Stage G) |
+| `quick_create_offer(...)` | authenticated | 2 §9.11 | Built (`0021`; `client_ref` required) |
+| `duplicate_offer(p_offer_id, p_branch_ids)` | authenticated | 2 §9.11 | Deferred (Stage G) |
+| `get_go_live_checklist(p_business)` | authenticated | 2 §9.1 | Built (`0021`) |
+| `get_billing_summary(p_business)` | authenticated (owner) | 3 §10.6 | Deferred (Stage G) |
+| `mark_all_notifications_read(p_business_id)` | authenticated | 3 §13.4 | Deferred (Stage G) |
+| `get_partner_summary(p_partner)` | authenticated (partner) | 3 §12.2 | Deferred (P1b partner dashboard) |
+| `admin_get_queue`, `admin_get_cases`, `admin_revoke_strike`, `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin_mark_owner_verified`, `admin_resolve_domain_request`, `admin_mark_payout_paid`, `admin_platform_stats`, `admin_city_progress`, `admin_finance_stats` | authenticated + `is_admin(roles)` | 3 §11 | `admin_revoke_strike` built (`0021`); `admin_mark_payout_paid` exists (`0017`); the others deferred (Stage G) |
+| `private.set_loyalty_state(p_business, p_enabled)` | service only | 2 §8.4 | Built (`0021`) with the service wrapper `public.svc_set_loyalty_state` |
 
 ### 14.2 New Edge Functions (add to architecture §6.4)
 
@@ -539,18 +544,28 @@ Everything below is referenced in Parts 1–3. **Re-run the grants block afterwa
 
 **Planned in Stage C** (schemas in Appendix A A5, A9 and A10): `appeal-submit`, `appeal-decide`, `privacy-complaint-submit`, `admin-refund-delayed-launch`, `business-close`.
 
+**Stage F status** (ADR-018; the deferred Stage G list is OQ-SCOPE-21):
+
+| Status | Functions |
+| ----- | ----- |
+| Built (Stage F) | `account-delete-cancel`, `business-submit`, `branch-create` (owner only; admin callers for ADM-69 deferred, OQ-GAP-60), `billing-loyalty-toggle` (Founding Partner Year 1 only), `appeal-submit`, `appeal-decide`, `privacy-complaint-submit`, `business-close` |
+| Built (Stage E) | `health` |
+| Deferred to Stage G | `student-device-revoke`, `branch-set-status`, `offer-live-edit`, `admin-moderate`, `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-details`, `resend-webhook`, `admin-refund-delayed-launch` |
+| LATER in Bath Lite (OQ-SCOPE-16) | `join-request-decide`, `team-remove` |
+| P1b | `ownership-transfer`, `billing-choose-free`, `billing-resume`, `partner-statement` |
+
 ### 14.3 Schema changes
 
-| Change | Why |
-| ----- | ----- |
-| `offers.client_ref text`, unique per `(business_id, client_ref)` | Quick Create idempotency |
-| `profiles.login_email` sync trigger on `auth.users` email change (`auth-email-sync`) | Linked identities can change the login email |
-| `branches.billing_pending boolean` | Stripe outage during branch creation (§10.4) |
-| `public.legal_documents (id, document, version, body_md, major, published_at, requires_reacceptance)` | ADM-62 (B6) |
-| `public.help_articles (id, audience, category, slug, title, body_md, status, sort_order, updated_at)` | ADM-61 (B6) |
-| `private.branch_moves (id, branch_id, from_business, to_business, snapshot jsonb, moved_at, undone_at)` | 30-day undo for `admin-branch-move` |
-| Seed: notification type `business.invite`; setting `redeem.location_max_age_s = 60` | §9.5, §7.1 |
-| Error code `location_stale` added to the catalogue (§2.5) | G8 |
+| Change | Why | Status |
+| ----- | ----- | ----- |
+| `offers.client_ref text`, unique per `(business_id, client_ref)` | Quick Create idempotency | Built (`0021`) |
+| `profiles.login_email` sync trigger on `auth.users` email change (`auth-email-sync`) | Linked identities can change the login email | Built (`0021`, trigger `auth_email_sync`) |
+| `branches.billing_pending boolean` | Stripe outage during branch creation (§10.4) | Built (`0021`) |
+| `public.legal_documents (id, document, version, body_md, major, published_at, requires_reacceptance)` | ADM-62 (B6) | Deferred (Stage G) |
+| `public.help_articles (id, audience, category, slug, title, body_md, status, sort_order, updated_at)` | ADM-61 (B6) | Deferred (Stage G) |
+| `private.branch_moves (id, branch_id, from_business, to_business, snapshot jsonb, moved_at, undone_at)` | 30-day undo for `admin-branch-move` | Deferred (P1b, ADM-70) |
+| Seed: notification type `business.invite` (the seeded name is `team.invite`); setting `redeem.location_max_age_s = 60` | §9.5, §7.1 | `team.invite` already seeded in `0017` and used instead; the setting is seeded in `0021` |
+| Error code `location_stale` added to the catalogue (§2.5) | G8 | Catalogued (Stage E); enforced by `redeem-swipe` |
 
 ---
 
@@ -847,19 +862,21 @@ components:
 
 ### 16.1 Endpoint index (P1 unless marked)
 
+✅ = built (Edge Functions in Stage F, `health` in Stage E; RPCs in `0021`). Unmarked P1 functions are deferred to Stage G or are LATER in Bath Lite (open-questions OQ-SCOPE-16, OQ-SCOPE-21; ADR-018). RPCs and tables from earlier migrations are not marked.
+
 | Area | Edge Functions | RPCs / tables |
 | ----- | ----- | ----- |
-| Auth & account | `profile-bootstrap`, `verify-uni-start`, `verify-uni-confirm`, `device-register`, `student-device-revoke`, `account-delete`, `account-delete-cancel`, `data-export` | `profiles` (PATCH), `set_marketing_consent`, `domain_requests` (POST), `student_devices` (GET) |
+| Auth & account | `profile-bootstrap` ✅, `verify-uni-start` ✅, `verify-uni-confirm` ✅, `device-register` ✅, `student-device-revoke`, `account-delete` ✅, `account-delete-cancel` ✅, `data-export` (admin mode, Stage G) | `profiles` (PATCH), `set_marketing_consent` ✅, `domain_requests` (POST), `student_devices` (GET) |
 | Discovery | — | `compute_feed`, `map_branches`, `nearby_branches`, `search_offers`, `you_are_here`, `get_brand_page`, `get_branch_page`, `get_offer_detail`, `get_offer_state`, `record_offer_view`, `v_public_*`, `favourites`, `follows` |
-| QR & wallet | `scan`, `health` | `get_my_wallet`, `get_my_history` |
-| Redemption | `redeem-swipe`, `scan-action`, `reveal-code`, `affiliate-click`, `undo` | — |
-| Punch cards | `scan-action`, `stamp-correct` | `punch_card_templates`, `submit_punch_card_template`, `set_template_paused` |
-| Business | `places-proxy`, `business-signup`, `business-submit`, `invite-send`, `invite-accept`, `join-request-decide`, `ownership-transfer` (P1b), `branch-create`, `branch-set-status`, `team-remove`, `device-link-create`, `device-link-claim`, `device-revoke`, `media-sign`, `offer-live-edit`, `report-create` | `get_my_business_context`, `get_go_live_checklist`, `quick_create_offer`, `duplicate_offer`, `offers`, `offer_branches`, `submit_offer`, `owner_review_offer` (P1b), `set_offer_paused`, `get_business_cases`, `case_business_reply`, `case_student_reply`, `business_stats`, `get_device_today` |
-| Billing | `stripe-checkout`, `stripe-webhook`, `billing-choose-free`, `billing-resume`, `billing-loyalty-toggle`, `billing-sync` (internal), `stripe-portal` (P1b), `business-close` (planned) | `subscriptions`, `invoices`, `get_billing_summary` |
-| Admin | `admin-moderate`, `admin-edit`, `admin-restore`, `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-branch-move`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-export`, `affiliate-import`, `revalidate-web`, `admin-refund-delayed-launch` (planned), `appeal-decide` (planned) | all `admin_*` RPCs, reference tables, `settings`, `feature_flags`, `app_config`, `legal_documents`, `help_articles`, `audit_log`, `appeals`, `privacy_complaints` |
-| Partner | `partner-apply`, `partner-payout-details`, `partner-statement` (P1b) | `get_partner_summary`, `referrals`, `partner_earnings`, `partner_payouts` |
-| Appeals & complaints | `appeal-submit` (planned), `privacy-complaint-submit` (planned) | `appeals` (read own) |
-| Notifications | `notify` (internal), `resend-webhook`, `cron-dispatch` (internal) | `notifications`, `mark_all_notifications_read`, `notification_types`, `notification_preferences`, `business_mutes` |
+| QR & wallet | `scan` ✅, `health` ✅ | `get_my_wallet`, `get_my_history` |
+| Redemption | `redeem-swipe` ✅, `scan-action` ✅, `reveal-code` ✅, `affiliate-click`, `undo` | — |
+| Punch cards | `scan-action` ✅, `stamp-correct` | `punch_card_templates`, `submit_punch_card_template`, `set_template_paused` |
+| Business | `places-proxy`, `business-signup` ✅, `business-submit` ✅, `invite-send` ✅ (`claim_business` only), `invite-accept` ✅, `join-request-decide`, `ownership-transfer` (P1b), `branch-create` ✅ (owner), `branch-set-status`, `team-remove`, `device-link-create` ✅, `device-link-claim` ✅, `device-revoke` ✅, `media-sign`, `offer-live-edit`, `report-create` ✅ | `get_my_business_context`, `get_go_live_checklist` ✅, `quick_create_offer` ✅, `duplicate_offer`, `offers`, `offer_branches`, `submit_offer`, `owner_review_offer` (P1b), `set_offer_paused`, `get_business_cases`, `case_business_reply`, `case_student_reply`, `business_stats`, `get_device_today` |
+| Billing | `stripe-checkout` ✅, `stripe-webhook` ✅, `billing-choose-free`, `billing-resume`, `billing-loyalty-toggle` ✅ (FP Year 1), `billing-sync` (internal module `_shared/billing-sync.ts`) ✅, `stripe-portal` (P1b), `business-close` ✅ | `subscriptions`, `invoices`, `get_billing_summary` |
+| Admin | `admin-moderate`, `admin-edit`, `admin-restore`, `admin-business-create`, `admin-business-import`, `admin-set-plan`, `admin-branch-move`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-export`, `affiliate-import`, `revalidate-web`, `admin-refund-delayed-launch` (Stage G), `appeal-decide` ✅ | all `admin_*` RPCs, reference tables, `settings`, `feature_flags`, `app_config`, `legal_documents`, `help_articles`, `audit_log`, `appeals`, `privacy_complaints` |
+| Partner | `partner-apply` ✅, `partner-payout-details`, `partner-statement` (P1b) | `get_partner_summary`, `referrals`, `partner_earnings`, `partner_payouts` |
+| Appeals & complaints | `appeal-submit` ✅, `privacy-complaint-submit` ✅ | `appeals` (read own) |
+| Notifications | `notify` (internal) ✅, `resend-webhook`, `cron-dispatch` (internal) ✅ | `notifications`, `mark_all_notifications_read`, `notification_types`, `notification_preferences`, `business_mutes` |
 
 ### 16.2 Checklist before building
 
@@ -867,11 +884,11 @@ components:
 | ----- | ----- |
 | ☐ | Put all zod schemas from this spec into `packages/core/schemas/` and import them in Edge Functions (Deno import map) |
 | ☐ | Build `_shared/` once: auth context, zod wrapper, error mapper (§1.5, §2), idempotency (§1.6), rate limiter, logger without PII, Sentry |
-| ☐ | Add migration `0021_api_support.sql` (§14; called 0017 in this spec) and re-run the function grants |
+| ☑ | Add migration `0021_api_support.sql` (§14; called 0017 in this spec) and re-run the function grants (done in Stage F) |
 | ☐ | Create Stripe products and prices with the lookup keys in §10.0 **in test mode**, and test the full Founding Partner → year-2 renewal with **test clocks** (including a launch date move, the > 60-day refund, Guarantee extension, mid-term additions and removals, and failed payment) |
 | ☐ | Write contract tests: each Edge Function returns the documented errors for its main refusal paths |
 | ☐ | Generate typed clients in `packages/api/edge/` from the schemas |
-| ☐ | Add `location_stale` and the new types (`business.invite`) to the catalogue and seed |
+| ☑ | Add `location_stale` and the new types (`team.invite`, the seeded name for the spec's `business.invite`) to the catalogue and seed (done: `location_stale` in Stage E, `team.invite` in `0017`) |
 | ☐ | Run the concurrency test for "first N" against `redeem-swipe` end to end, not just the SQL (k6, 300 attempts on 50 units) |
 
 ### 16.3 ⚠️ Things to verify

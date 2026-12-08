@@ -14,10 +14,10 @@ select throws_ok($$select public.svc_profile_bootstrap(tests.new_user('c@x.test'
 select is((select count(*)::int from public.referrals r join public.profiles p on p.id = r.user_id
            where p.login_email = 'a@x.test'), 1, 'Partner code creates a referral');
 
--- University verification start.
-select is(public.svc_start_uni_verification(tests.id('member'), 'm@sub.test.ac.uk') ->> 'status', 'code_sent',
+-- University verification start (0021: the field is `result`, Part 1 §4.5 / OQ-GAP-31).
+select is(public.svc_start_uni_verification(tests.id('member'), 'm@sub.test.ac.uk') ->> 'result', 'code_sent',
           'Parent-domain match sends a code');
-select is(public.svc_start_uni_verification(tests.id('member'), 'm@unknown.example') ->> 'status', 'unknown_domain',
+select is(public.svc_start_uni_verification(tests.id('member'), 'm@unknown.example') ->> 'result', 'unknown_domain',
           'Unknown domain is reported');
 
 -- Staff devices: Free plan allows 1.
@@ -29,6 +29,9 @@ select throws_ok(format($$select public.svc_claim_device_link(tests.new_user(nul
 
 -- Founding Partner places.
 update public.cities set founding_partner_places = 1 where id = tests.id('city');   -- biz already uses it
+-- 0021: places go on sale only once the HESA population is locked (Part 3 §10.1 step 3, D29).
+update public.cities set student_population = 19000, student_population_source = 'HESA 2025/26',
+                         student_population_locked_at = now() where id = tests.id('city');
 select throws_ok(format('select public.svc_reserve_fp_place(%L, %L)', tests.id('owner2'), tests.id('biz2')),
                  'P0001', 'fp_sold_out', 'No place left → sold out');
 

@@ -1,7 +1,7 @@
 ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
 NTF-01,F15,Framework,List of notification types,Backend+Admin,Must,P1,Not Started,• Marketing types switched off
 NTF-02,F15,Framework,Channels,All,Must,P1,Not Started,• Email and in-app inbox at launch • Push built but off
-NTF-03,F15,Framework,Central notification service,Backend,Must,P1,Not Started,• Nothing bypasses it
+NTF-03,F15,Framework,Central notification service,Backend,Must,P1,Done,• Nothing bypasses it
 NTF-04,F15,Framework,Push device registration,Backend,Should,P1,Not Started,• Built • Only starts once push is switched on
 NTF-05,F25,Controls,Push permission prompt,App,Must,P2,Not Started,• Shown after a meaningful moment
 NTF-06,F15,Controls,Preferences,App+Web,Must,P1,Not Started,• Account emails and marketing opt-in now • Settings per type in P2
