@@ -72,21 +72,31 @@ export interface SeedSetting {
   readonly description: string;
 }
 
-/** Parses the `insert into public.settings` block of 0019_seed_reference.sql. */
+/**
+ * Parses every `insert into public.settings` block in supabase/migrations (0019 seeds the
+ * catalogue; later migrations such as 0021 add keys with the same row form).
+ */
 export function seededSettings(): SeedSetting[] {
-  const sql = readFileSync(`${migrationsDir}0019_seed_reference.sql`, "utf8");
-  const start = sql.indexOf("insert into public.settings");
-  const end = sql.indexOf("on conflict", start);
-  const block = sql.slice(start, end);
   const row =
     /^\s*\('([^']+)',\s*'((?:[^']|'')*)',\s*(?:'([^']+)'|null),\s*(true|false),\s*'((?:[^']|'')*)'\)/gm;
-  return [...block.matchAll(row)].map((m) => ({
-    key: m[1] ?? "",
-    value: JSON.parse((m[2] ?? "").replace(/''/g, "'")) as unknown,
-    decision: m[3] ?? null,
-    clientVisible: m[4] === "true",
-    description: (m[5] ?? "").replace(/''/g, "'"),
-  }));
+  const blocks: string[] = [];
+  for (const { sql } of readMigrations()) {
+    let start = sql.indexOf("insert into public.settings");
+    while (start !== -1) {
+      const end = sql.indexOf("on conflict", start);
+      blocks.push(sql.slice(start, end));
+      start = sql.indexOf("insert into public.settings", end);
+    }
+  }
+  return blocks
+    .flatMap((block) => [...block.matchAll(row)])
+    .map((m) => ({
+      key: m[1] ?? "",
+      value: JSON.parse((m[2] ?? "").replace(/''/g, "'")) as unknown,
+      decision: m[3] ?? null,
+      clientVisible: m[4] === "true",
+      description: (m[5] ?? "").replace(/''/g, "'"),
+    }));
 }
 
 export interface DocErrorRow {

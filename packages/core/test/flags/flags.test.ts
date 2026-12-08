@@ -30,11 +30,11 @@ function seededFlags(): Array<{ key: string; enabled: boolean; description: stri
   return rows;
 }
 
-describe("feature flags mirror the 0019 seed", () => {
+describe("feature flags mirror the migration seeds (0019 + 0021)", () => {
   const seed = seededFlags();
 
-  it("finds the 14 seeded flags", () => {
-    expect(seed).toHaveLength(14);
+  it("finds the 17 seeded flags", () => {
+    expect(seed).toHaveLength(17);
   });
 
   it("has exactly the seeded keys, in seed order", () => {
@@ -55,8 +55,13 @@ describe("feature flags mirror the 0019 seed", () => {
     for (const flag of FEATURE_FLAGS) expect(flag.description).toContain(`(${flag.phase}`);
   });
 
-  it("does not include unseeded kill switches or PostHog-only flags (analytics-events.md §7)", () => {
-    for (const key of ["kill_swipe_redemption", "kill_code_reveal", "kill_affiliate", "onboarding_tips"]) {
+  it("includes the three Mirror kill switches, seeded off (decision F)", () => {
+    expect(flagKeysForPhase("P1")).toEqual(["kill_swipe_redemption", "kill_code_reveal", "kill_affiliate"]);
+    for (const key of flagKeysForPhase("P1")) expect(P1_LAUNCH_DEFAULTS[key]).toBe(false);
+  });
+
+  it("does not include PostHog-only flags (analytics-events.md §7)", () => {
+    for (const key of ["onboarding_tips", "app_rating_prompt", "redemption_feedback", "exp_feed_row_order"]) {
       expect(isFlagKey(key)).toBe(false);
     }
   });

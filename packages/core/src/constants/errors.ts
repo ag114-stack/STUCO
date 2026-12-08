@@ -227,7 +227,7 @@ export const ERROR_CATALOGUE = {
     http: 422,
     message: "That looks like a staff email. Please use your student email.",
     group: "account",
-    source: `${P1} §2.2`,
+    source: `${P1} §2.2, §4.5; 0021 svc_start_uni_verification (OQ-GAP-31)`,
   },
   email_in_use: {
     http: 409,
@@ -253,7 +253,7 @@ export const ERROR_CATALOGUE = {
     http: 409,
     message: "We've already sent you a code. Check your inbox.",
     group: "account",
-    source: `${P1} §2.2`,
+    source: `${P1} §2.2, §4.5; 0021 svc_start_uni_verification (pending code under 60 s old, OQ-GAP-31)`,
   },
   deletion_window_passed: {
     http: 422,
@@ -261,6 +261,15 @@ export const ERROR_CATALOGUE = {
     group: "account",
     source: "Appendix A §A4 account-delete-cancel; 0017 svc_cancel_account_deletion",
     note: "HTTP not documented: 422 by the §1.5 rule",
+  },
+  deletion_not_due: {
+    http: 409,
+    message: null,
+    presentation: "developer",
+    group: "account",
+    source:
+      "0021_api_support.sql svc_prepare_account_deletion (re-reads state, Appendix A §A1 / AA:29); D05, C20b",
+    note: "Internal: cron-dispatch skips the user. Raised when the account is not pending deletion past the grace period (students) or not yet eligible under C20b (business users)",
   },
   invalid_email: {
     http: 422,
@@ -722,6 +731,13 @@ export const ERROR_CATALOGUE = {
     group: "business",
     source: `${P1} §2.7; 0014`,
   },
+  ends_before_start: {
+    http: 422,
+    message: "The end date must be after the start date.",
+    group: "business",
+    source: "0021_api_support.sql quick_create_offer; OQ-GAP-38 (CHECK offers.ends_after_start, 0005)",
+    note: "HTTP not documented: 422 by the §1.5 rule",
+  },
   below_redeemed: {
     http: 422,
     message: "You can't set the quantity below what's already been redeemed.",
@@ -884,24 +900,45 @@ export const ERROR_CATALOGUE = {
     message: "All Founding Partner places in {city} are taken. You can start on Free.",
     group: "billing",
     source: `${P1} §2.8; 0017 svc_reserve_fp_place`,
+    note: "0021 svc_apply_founding_partner also returns reason 'fp_sold_out' with refund_required (expired reservation paid after the places ran out); stripe-webhook refunds, it is not raised",
   },
   fp_already: {
     http: 409,
     message: "You're already a Founding Partner.",
     group: "billing",
     source: `${P1} §2.8; SQL raises already_founding_partner (0017 svc_reserve_fp_place)`,
+    note: "0021 svc_apply_founding_partner returns reason 'already_founding_partner' with refund_required (second paid session); stripe-webhook refunds, it is not raised",
   },
   city_not_open: {
     http: 422,
     message: "Founding Partner places for {city} aren't on sale yet.",
     group: "billing",
-    source: `${P1} §2.8; 0017 svc_reserve_fp_place`,
+    source: `${P1} §2.8; 0017 svc_reserve_fp_place, re-created in 0021`,
+    note: "0021: also raised without a published launch_at or a locked HESA population (P3 §10.1 step 3, D29); svc_apply_founding_partner returns it as a refund_required reason instead of raising",
   },
   stripe_error: {
     http: 502,
     message: "Payment provider error. Please try again.",
     group: "billing",
     source: `${P1} §2.8`,
+  },
+  checkout_session_mismatch: {
+    http: 409,
+    message: null,
+    presentation: "developer",
+    group: "billing",
+    source:
+      "0021_api_support.sql svc_apply_founding_partner; Stage F security correction 6.3 (session id must match fp_reservations)",
+    note: "stripe-webhook only; stored as a scrubbed event error and retried by Stripe",
+  },
+  checkout_amount_mismatch: {
+    http: 409,
+    message: null,
+    presentation: "developer",
+    group: "billing",
+    source:
+      "0021_api_support.sql svc_apply_founding_partner; Stage F security correction 6.3 (pre-tax amount must equal the server price, D28)",
+    note: "stripe-webhook only; Founding Partner is not applied and finance is alerted",
   },
   webhook_signature_invalid: {
     http: 400,
@@ -1043,10 +1080,18 @@ export const ERROR_CATALOGUE = {
   },
   appeal_window_closed: {
     http: 422,
-    message: null,
+    message: "The time to appeal this decision has passed.",
     group: "admin_partner",
-    source: "Appendix A §A9 appeal-submit (new); D47 (appeals.window_days)",
+    source:
+      "Appendix A §A9 appeal-submit (new); D47 (appeals.window_days); raised by 0021 svc_submit_appeal; copy: Stage F",
     note: "HTTP not documented: 422 by the §1.5 rule",
+  },
+  appeal_exists: {
+    http: 409,
+    message: "This decision has already been appealed.",
+    group: "admin_partner",
+    source:
+      "0021_api_support.sql svc_submit_appeal (one appeal per subject, partial unique index); Appendix A §A9; D47",
   },
   cannot_deactivate_self: {
     http: 422,
