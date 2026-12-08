@@ -127,6 +127,7 @@ function setup(result: Record<string, unknown> = closeResult()) {
     if (row !== undefined) row["deleted_at"] ??= CLOSED_AT;
     return result;
   });
+  t.db.onRpc("svc_sign_out_all", { sessions_revoked: 1, refresh_tokens_revoked: 1 });
   t.net.on("GET", `${API}/subscriptions/sub_1`, () =>
     jsonResponse(200, { id: "sub_1", object: "subscription", status: "active" }),
   );
@@ -186,6 +187,10 @@ Deno.test(
     assertEquals(call.role, "service");
     assertEquals(deviceDeletes(auth).sort(), [DEV1, DEV2]);
     for (const d of auth.deleted) assertEquals(d.authorization, "Bearer test-service-role-key");
+    // Each device is signed out in SQL first (fn_integ #17), then its auth user deleted.
+    const signOuts = t.db.rpcCalls("svc_sign_out_all");
+    assertEquals(signOuts.map((c) => c.args["p_user"]).sort(), [DEV1, DEV2]);
+    for (const c of signOuts) assertEquals(c.role, "service");
     const cancelSub = t.net.calls.find(
       (c) => c.method === "DELETE" && c.url.startsWith(`${API}/subscriptions/sub_1`),
     )!;
@@ -368,6 +373,11 @@ Deno.test("business-close: an Auth admin failure → 503; a user already gone co
     const res = await t.invoke(options, handler, { body, user: owner });
     assertEquals([res.status, res.error?.code], [503, "dependency_unavailable"]);
     assertEquals(deviceDeletes(auth), [DEV1]);
+    // Auth down or not, both devices' sessions are already gone (SQL sign-out).
+    assertEquals(
+      t.db.rpcCalls("svc_sign_out_all").map((c) => c.args["p_user"]),
+      [DEV1, DEV2],
+    );
   }
   {
     const { t, owner, auth, body } = setup(
@@ -381,6 +391,24 @@ Deno.test("business-close: an Auth admin failure → 503; a user already gone co
     assertEquals((res.data as { billing_cancelled: boolean }).billing_cancelled, false);
   }
 });
+
+Deno.test(
+  "business-close: a failed SQL sign-out is a 503 (not stored), and every device is still handled",
+  async () => {
+    const { t, owner, auth, body } = setup(
+      closeResult({ stripe_subscription_ids: [], stripe_schedule_ids: [] }),
+    );
+    using _ = t;
+    t.db.onRpc("svc_sign_out_all", (args: Record<string, unknown>) => {
+      if (args["p_user"] === DEV1) throw sqlError("dependency_unavailable");
+      return { sessions_revoked: 1, refresh_tokens_revoked: 1 };
+    });
+    const res = await t.invoke(options, handler, { body, user: owner });
+    assertEquals(res.status, 503);
+    assertEquals(deviceDeletes(auth).sort(), [DEV1, DEV2]);
+    assertEquals(t.db.idempotency.size, 0);
+  },
+);
 
 Deno.test("business-close: auth, idempotency key, validation and replay", async () => {
   const { t, owner, body } = setup();

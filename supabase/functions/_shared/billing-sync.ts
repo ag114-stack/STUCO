@@ -17,29 +17,38 @@
 // 2. syncBranchBilling(): what `branch-create` (and later `branch-set-status`) calls after a
 //    location is added (§10.4 billing-sync table):
 //    - Reads `svc_branch_billing_quote(branch)` (0021 §10), which decides the action and amount.
-//    - A closed business (`deleted_at` set) is never billed: the quote does not look at
-//      `deleted_at` and svc_close_business leaves the subscription row `active`.
+//    - A closed business (`deleted_at` set) is never billed: the quote answers `none` with
+//      `reason: business_closed` (fn_integ #9), and a last `deleted_at` read just before any
+//      Stripe write covers a close that lands between the quote and the charge
+//      (svc_close_business leaves the subscription row `active`).
+//    - Invoices for the one-off charge are recorded by stripe-webhook with
+//      `invoices.kind = 'location_change'` (0021 §1, fn_integ #15).
 //    - `fp_year1_charge`: a one-off pro-rata invoice for THIS location only (Stripe metadata
 //      `stuco_kind = location_change`), then the renewal schedule's extra-location quantity is
 //      raised (never lowered: a slower, older request cannot undo a newer one).
-//      The quote prices every unpaid location, (locations − paid) × pro-rata, so two
-//      branch-creates running at once, or one after an earlier failed charge, would each be
-//      charged for the other's location as well (Stage F review billing-spec-01). billing-sync
-//      therefore charges `amount_minor / (locations − paid)`, the pro-rata price of one
-//      location, keyed on this branch: every branch is charged for itself exactly once, no
-//      matter how requests interleave, and a branch whose charge failed stays
-//      `billing_pending` (unpaid, correctly) for the admin queue.
-//      The paid count is recorded as the quote's `paid_locations` (the paid extra count read
-//      by the quote, plus this one). Under concurrency this can only under-count (two requests
-//      that read the same count both record it + 1), never over-count, so a later location is
-//      never wrongly treated as already paid. The DB fix (quote one location, serialise
-//      quote → charge → record under a per-business lock or a per-branch paid marker) has
-//      been reported.
+//      Since the 0021 integration amendments (fn_integ #9) the quote prices exactly one location,
+//      for this branch, and claims the charge in `private.branch_billing_charges` under the branch
+//      row lock: a branch already paid, or with a charge in progress, is quoted `none` with a
+//      `reason`, and open claims of other branches are not counted again, so concurrent
+//      branch-creates are each charged for their own location exactly once. The claim keeps the
+//      branch `billing_pending` until `svc_set_branch_billing` settles it, so a crash between the
+//      Stripe charge and the record shows in the admin queue and is never charged twice.
+//      The paid count sent with the record (the quote's `paid_locations`) is only a floor: SQL adds
+//      exactly one paid extra location per settled FP charge, so two concurrent records both count.
 //    - `subscription_quantity` (Pro, P1b in practice): the extra-location quantity is raised
 //      with `proration_behavior: 'always_invoice'` (D31).
-//    - Success → `svc_set_branch_billing(branch, false, extra)`. Any failure (Stripe down, a
-//      declined card, no saved customer) → `svc_set_branch_billing(branch, true)`, which flags
-//      the branch `billing_pending` for the admin queue. It NEVER throws: the branch already
+//    - Success → `svc_set_branch_billing(branch, false, extra, 'paid')`. Any failure flags the
+//      branch `billing_pending` for the admin queue, with an explicit outcome (Stage F review
+//      correctness-1, security-billing-01/02), because only `failed` lets SQL charge it again:
+//        · `paid`: Stripe took the money but the renewal edit or the first record failed: the
+//          paid count is still recorded (the fallback after a failed record says `paid` too);
+//        · `failed`: Stripe definitely took nothing: no quote, no saved customer, a failure
+//          before payment was attempted, a declined card at payment, or a Pro quantity change
+//          (re-checked against Stripe's own quantity, so a retry can never charge twice);
+//        · `unknown`: FP payment was attempted and the result is unclear (timeout, connection
+//          drop, 5xx, an invoice left unpaid): the claim stays open (`charge_in_progress`), so
+//          nothing re-charges it after the 24 h Stripe idempotency window; an admin settles it.
+//      It NEVER throws: the branch already
 //      exists, and a Stripe outage must never block a business (§10.4) or turn a created
 //      branch into a retried, duplicated one.
 //    - Every Stripe write carries a deterministic idempotency key on the branch id, so a
@@ -370,6 +379,8 @@ export const BranchBillingQuote = z.object({
   branch_id: z.uuid(),
   plan: z.enum(["free", "founding_partner", "pro"]),
   action: z.enum(["none", "fp_year1_charge", "subscription_quantity"]),
+  /** Why the action is `none` when a charge was otherwise due (fn_integ #9). */
+  reason: z.enum(["already_paid", "charge_in_progress", "business_closed"]).nullable().optional(),
   amount_minor: z.number().int().min(0),
   currency: z.string().length(3),
   locations: z.number().int().min(0),
@@ -396,20 +407,35 @@ export interface BranchBillingResult {
 const FP_LOCATION_DESCRIPTION = "Founding Partner: extra location for the rest of Year 1";
 
 /**
- * The pro-rata price of ONE location from an `fp_year1_charge` quote. The quote's amount is
- * `per-location × (locations − paid_locations)` (0021 svc_branch_billing_quote), so the division
- * is exact; anything else is a contract break (500, so the branch is flagged, never guessed).
+ * The pro-rata price of the ONE location an `fp_year1_charge` quote is for. Since fn_integ #9 the
+ * quote's `amount_minor` is already that price (0021 svc_branch_billing_quote); anything but a
+ * whole, non-negative amount is a contract break (500, so the branch is flagged, never guessed).
  */
 export function oneLocationAmountMinor(quote: BranchBillingQuote): number {
-  const unpaid = quote.locations - quote.paid_locations;
-  if (unpaid < 1 || quote.amount_minor % unpaid !== 0) {
+  if (!Number.isInteger(quote.amount_minor) || quote.amount_minor < 0) {
     throw new ApiError("internal_error", { cause: "svc_branch_billing_quote amount" });
   }
-  return quote.amount_minor / unpaid;
+  return quote.amount_minor;
+}
+
+/** How far an FP Year 1 charge got: set just before `invoices.pay`, the only call that takes money. */
+interface ChargeProgress {
+  payAttempted: boolean;
+}
+
+/** True only for a definite refusal of the payment by Stripe (a declined card), never a timeout. */
+function definitelyDeclined(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.code !== "stripe_error") return false;
+  const cause = error.options.cause;
+  return typeof cause === "string" && cause.startsWith("StripeCardError");
 }
 
 /** One-off pro-rata charge for this one extra location in FP Year 1 (B2, D31). */
-async function chargeFpYear1Location(quote: BranchBillingQuote, amountMinor: number): Promise<void> {
+async function chargeFpYear1Location(
+  quote: BranchBillingQuote,
+  amountMinor: number,
+  progress: ChargeProgress,
+): Promise<void> {
   const customer = quote.stripe_customer_id;
   if (customer === null) throw new ApiError("internal_error", { cause: "stripe_customer_missing" });
   const currency = quote.currency.toLowerCase();
@@ -458,6 +484,7 @@ async function chargeFpYear1Location(quote: BranchBillingQuote, amountMinor: num
       ),
     );
   }
+  progress.payAttempted = true;
   const paid = await stripeCall((stripe) =>
     stripe.invoices.pay(invoiceId, {}, stripeRequestOptions("loc-pay", branch)),
   );
@@ -512,17 +539,22 @@ async function businessOpen(ctx: RequestContext, businessId: string): Promise<bo
   return row !== undefined && row.deleted_at === null;
 }
 
+/** What Stripe did with the charge, as `svc_set_branch_billing` records it (0021 §10). */
+type ChargeOutcome = "paid" | "failed" | "unknown";
+
 async function setBranchBilling(
   ctx: RequestContext,
   branchId: string,
   pending: boolean,
   extraLocations: number | null,
+  outcome: ChargeOutcome,
 ): Promise<boolean> {
   try {
     await rpc(serviceClient(ctx), "svc_set_branch_billing", {
       p_branch: branchId,
       p_pending: pending,
       p_extra_locations: extraLocations,
+      p_outcome: outcome,
     });
     return true;
   } catch {
@@ -545,10 +577,13 @@ export async function syncBranchBilling(ctx: RequestContext, branchId: string): 
     quote = parsed.data;
     open = quote.action === "none" ? true : await businessOpen(ctx, quote.business_id);
   } catch {
-    await setBranchBilling(ctx, branchId, true, null);
+    await setBranchBilling(ctx, branchId, true, null, "failed"); // no Stripe call was made
     return { billing_pending: true, action: "unknown", amount_minor: 0 };
   }
 
+  if (quote.reason === "business_closed") {
+    return { billing_pending: false, action: "business_closed", amount_minor: 0 };
+  }
   if (quote.action === "none") return { billing_pending: false, action: "none", amount_minor: 0 };
   if (!open) return { billing_pending: false, action: "business_closed", amount_minor: 0 };
 
@@ -558,11 +593,12 @@ export async function syncBranchBilling(ctx: RequestContext, branchId: string): 
   const paidExtra = fp ? quote.paid_locations : quote.extra_locations_required;
   let charged = false;
   let amount = 0;
+  const progress: ChargeProgress = { payAttempted: false };
   try {
     const prices = await planPrices();
     if (fp) {
       amount = oneLocationAmountMinor(quote);
-      if (amount > 0) await chargeFpYear1Location(quote, amount);
+      if (amount > 0) await chargeFpYear1Location(quote, amount, progress);
       charged = true;
       const scheduleId = quote.stripe_schedule_id;
       if (scheduleId !== null) {
@@ -581,14 +617,23 @@ export async function syncBranchBilling(ctx: RequestContext, branchId: string): 
       await raiseSubscriptionQuantity(quote, prices);
       charged = true;
     }
-  } catch {
-    // Charged but the renewal edit failed: record the paid count, still flag for the admin
-    // queue (billing_phase_sync rebuilds the schedule before renewal anyway, §10.3).
-    await setBranchBilling(ctx, branchId, true, charged ? paidExtra : null);
-    return { billing_pending: true, action: quote.action, amount_minor: charged ? amount : 0 };
+  } catch (error) {
+    if (charged) {
+      // Charged but the renewal edit failed: record the paid count, still flag for the admin
+      // queue (billing_phase_sync rebuilds the schedule before renewal anyway, §10.3).
+      await setBranchBilling(ctx, branchId, true, paidExtra, "paid");
+      return { billing_pending: true, action: quote.action, amount_minor: amount };
+    }
+    // Payment attempted with an unclear result: leave the claim open, never 'failed' (which
+    // would let a later quote charge again once Stripe's 24 h idempotency window has passed).
+    const unclear = progress.payAttempted && !definitelyDeclined(error);
+    await setBranchBilling(ctx, branchId, true, null, unclear ? "unknown" : "failed");
+    return { billing_pending: true, action: quote.action, amount_minor: 0 };
   }
 
-  const recorded = await setBranchBilling(ctx, branchId, false, paidExtra);
-  if (!recorded) await setBranchBilling(ctx, branchId, true, null);
+  // The charge went through: even the fallback record says so, so the paid location is counted
+  // and the claim can never be re-charged (Stage F review correctness-1, security-billing-01).
+  const recorded = await setBranchBilling(ctx, branchId, false, paidExtra, "paid");
+  if (!recorded) await setBranchBilling(ctx, branchId, true, paidExtra, "paid");
   return { billing_pending: !recorded, action: quote.action, amount_minor: amount };
 }

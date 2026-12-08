@@ -13,7 +13,7 @@
 //      step 3), so out-of-order deliveries do not matter. Each handler can run twice safely:
 //      SQL replays, and every Stripe write carries a deterministic idempotency key.
 //   5. Success → `svc_finish_stripe_event(id)` and 200 `{ "received": true }`. An event that
-//      needs a person rather than a retry (a dispute, a VAT number with nowhere to go yet) is
+//      needs a person rather than a retry (a VAT number SQL refuses as malformed) is
 //      finished with a `finance_*` code and 200: the row stays out of the "done" state and
 //      shows on the billing webhook-failures view (devops-observability.md "Billing"). Failure →
 //      `svc_finish_stripe_event(id, code)` with a scrubbed code only (never a Stripe message,
@@ -27,18 +27,20 @@
 //     `metadata.reservation_id` and `payment_status = 'paid'` in GBP. svc_apply_founding_partner
 //     checks the session is the reservation's own and the pre-tax amount equals the server
 //     price (correction 6.3). `refund_required` → refund the PaymentIntent (key
-//     `fp-refund:{reservation}`), no schedule, 200. Applied → the business and its live FP
-//     subscription are read: a business closed since (a Stripe retry of an earlier attempt
-//     whose schedule step failed; svc_apply_founding_partner's replay does not look at
-//     `deleted_at`) or one with no live FP subscription gets NO renewal schedule (D30: closure
-//     ends the discount; billing-spec-06). Otherwise the saved card becomes the Customer's
+//     `fp-refund:{reservation}`), no schedule, 200. A replay for a business closed since (a
+//     Stripe retry of an earlier attempt whose schedule step failed) answers `applied: false,
+//     reason: business_closed` (0021 fn_integ #12): no schedule, 200. Applied → the business
+//     and its live FP subscription are read: a business closed since or one with no live FP
+//     subscription gets NO renewal schedule (D30: closure ends the discount; billing-spec-06). Otherwise the saved card becomes the Customer's
 //     default (`fp-default-pm:{reservation}`), then the renewal Subscription Schedule starts
 //     at year1_end_at, its items built from CURRENT state, not the reservation (billing-spec-07):
 //     Pro first + Pro extra × `subscriptions.extra_locations` + Loyalty only when
 //     `businesses.loyalty_enabled`, coupon fp_lifetime_30. The recorded `stripe_schedule_id` is
 //     checked first, then the customer's schedules for one carrying this reservation id, and
 //     only then is one created with key `fp-schedule:{reservation}`; `svc_set_fp_schedule`
-//     records it (correction 5.2).
+//     records it (correction 5.2). A close that lands between the read and the record makes
+//     `svc_set_fp_schedule` answer `not_found` (fn_integ #12): the schedule just created is
+//     cancelled (key `fp-schedule-cancel:{id}`, no proration) so it can never bill, then 200.
 //   invoice.paid       Re-fetch; sync the subscription first (clears past_due, sets plan and
 //                      Loyalty), then `svc_upsert_invoice` (receipt queued in SQL).
 //   invoice.payment_failed  Re-fetch; an unpaid subscription invoice syncs the subscription as
@@ -52,13 +54,20 @@
 //                      no-op, never an error.
 //   charge.refunded    Re-fetch; the invoice is found through Invoice Payments; then
 //                      `svc_record_refund`. No invoice (`no_invoice`) is answered 200.
-//   charge.dispute.created  Re-fetch the dispute (and its charge, for the business); finished
-//                      with `finance_dispute_open` so the event row is flagged for finance (§10.2
-//                      "Flag for finance"). The audit row and admin-queue broadcast need an RPC
-//                      (svc_flag_dispute; reported as a DB change).
-//   customer.tax_id.created / .updated  Re-fetch the tax id; for a STUCO customer, finished with
-//                      `finance_vat_number_unstored` (§10.2 "Store the VAT number on the
-//                      business" needs an RPC; reported). The VAT number is never logged.
+//   charge.dispute.created  Re-fetch the dispute (and its charge, for the business);
+//                      `svc_flag_dispute(charge, business, amount, reason)` (0021 §20A,
+//                      fn_integ #11) writes one `billing.dispute` audit row per charge and
+//                      broadcasts `billing_dispute` on `admin:queue` (§10.2 "Flag for finance,
+//                      audit log, admin queue broadcast"); a redelivery is a no-op. A metadata
+//                      business id SQL does not know is retried once as "no business" (every
+//                      charge on the account is STUCO's, so a dispute is always flagged).
+//   customer.tax_id.created / .updated  Re-fetch the tax id; a VAT number (`gb_vat`, `eu_vat`)
+//                      is stored on the business by `svc_set_business_vat(customer, value)`
+//                      (0021 §20A, fn_integ #11; matched by Stripe customer, normalised in SQL;
+//                      no match is a plain 200). Other tax id types are not VAT numbers and are
+//                      ignored. A value SQL refuses as malformed is finished with
+//                      `finance_vat_number_invalid` (a person must look, a retry cannot help).
+//                      The VAT number is never logged.
 // The business is found from our own metadata (`business_id`, set on every object we create),
 // falling back to `businesses.stripe_customer_id`.
 
@@ -145,8 +154,7 @@ const ClaimResult = z.enum(["claimed", "done", "busy"]);
  * (module comment, step 5). `[a-z0-9_]` only, so svc_finish_stripe_event keeps them as they are.
  */
 export const FINANCE_FLAGS = {
-  dispute: "finance_dispute_open",
-  vatNumber: "finance_vat_number_unstored",
+  vatNumberInvalid: "finance_vat_number_invalid",
 } as const;
 type FinanceFlag = (typeof FINANCE_FLAGS)[keyof typeof FINANCE_FLAGS];
 
@@ -287,10 +295,23 @@ async function onCheckoutCompleted(ctx: RequestContext, sessionId: string): Prom
     paymentMethod,
     prices,
   });
-  await rpc(serviceClient(ctx), "svc_set_fp_schedule", {
-    p_business: result.business_id,
-    p_stripe_schedule: scheduleId,
-  });
+  try {
+    await rpc(serviceClient(ctx), "svc_set_fp_schedule", {
+      p_business: result.business_id,
+      p_stripe_schedule: scheduleId,
+    });
+  } catch (thrown) {
+    // The business closed after renewalStateFor read it (fn_integ #12): never leave a live
+    // schedule nobody records, or it would bill a closed business.
+    if (!(thrown instanceof ApiError) || thrown.code !== "not_found") throw thrown;
+    await stripeCall((stripe) =>
+      stripe.subscriptionSchedules.cancel(
+        scheduleId,
+        { invoice_now: false, prorate: false },
+        stripeRequestOptions("fp-schedule-cancel", scheduleId),
+      ),
+    );
+  }
 }
 
 const BusinessStateRow = z.object({ deleted_at: z.string().nullable(), loyalty_enabled: z.boolean() });
@@ -476,9 +497,10 @@ async function onInvoicePaid(ctx: RequestContext, invoiceId: string): Promise<vo
     p_stripe_invoice: invoice.id,
     p_business: business,
     p_stripe_subscription: subscriptionId,
-    // invoices.kind allows subscription / brand_deal / other (0008): a location_change
-    // one-off is `other`; Year 1 and renewals are plan payments.
-    p_kind: invoice.metadata?.["stuco_kind"] === "location_change" ? "other" : "subscription",
+    // invoices.kind (0021 §1 adds 'location_change'): a mid-term extra-location one-off is
+    // `location_change`, so finance reconciles it apart from plan payments; Year 1 and renewals
+    // are `subscription`.
+    p_kind: invoice.metadata?.["stuco_kind"] === "location_change" ? "location_change" : "subscription",
     p_status: invoice.status ?? "paid",
     p_number: invoice.number,
     p_amount_due: invoice.amount_due,
@@ -542,28 +564,83 @@ async function onChargeRefunded(ctx: RequestContext, chargeId: string): Promise<
 
 // ---------- Finance flags: disputes, VAT numbers ----------
 
-async function onDisputeCreated(ctx: RequestContext, disputeId: string): Promise<FinanceFlag> {
+/** `svc_flag_dispute` result (0021 §20A). */
+const DisputeResult = z.object({ flagged: z.boolean(), replayed: z.boolean() });
+
+/** `svc_set_business_vat` result (0021 §20A). */
+const VatResult = z.object({
+  matched: z.boolean(),
+  changed: z.boolean(),
+  business_id: z.uuid().optional(),
+});
+
+/** Stripe tax id types that are VAT numbers (the only ones stored on the business). */
+const VAT_TAX_ID_TYPES = new Set(["gb_vat", "eu_vat"]);
+
+async function flagDispute(
+  ctx: RequestContext,
+  charge: string,
+  business: string | null,
+  amountMinor: number,
+  reason: string,
+): Promise<void> {
+  const parsed = DisputeResult.safeParse(
+    await rpc(serviceClient(ctx), "svc_flag_dispute", {
+      p_charge: charge,
+      p_business: business,
+      p_amount_minor: amountMinor,
+      p_reason: reason,
+    }),
+  );
+  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_flag_dispute shape" });
+  if (parsed.data.replayed) ctx.log.replayed = true;
+}
+
+async function onDisputeCreated(ctx: RequestContext, disputeId: string): Promise<null> {
   const dispute = await stripeCall((stripe) => stripe.disputes.retrieve(disputeId, { expand: ["charge"] }));
   const charge = typeof dispute.charge === "object" ? dispute.charge : null;
+  const chargeId = stripeId(dispute.charge as string | { id: string } | null);
+  if (chargeId === null) throw new ApiError("validation_failed", { cause: "dispute charge" });
   const business = await resolveBusiness(
     ctx,
     charge?.metadata,
     charge?.customer as string | { id: string } | null | undefined,
   );
   if (business !== null) ctx.log.entityId = business;
-  // Every charge on the account is STUCO's, so a dispute is flagged even with no business.
-  return FINANCE_FLAGS.dispute;
+  const reason = typeof dispute.reason === "string" ? dispute.reason : "unknown";
+  try {
+    await flagDispute(ctx, chargeId, business, dispute.amount, reason);
+  } catch (thrown) {
+    // Our metadata named a business SQL does not have: still flag the dispute, without one.
+    if (business === null || !(thrown instanceof ApiError) || thrown.code !== "not_found") throw thrown;
+    await flagDispute(ctx, chargeId, null, dispute.amount, reason);
+  }
+  return null;
 }
 
 async function onTaxIdChanged(ctx: RequestContext, taxIdId: string): Promise<FinanceFlag | null> {
   const taxId = await stripeCall((stripe) => stripe.taxIds.retrieve(taxIdId));
+  if (!VAT_TAX_ID_TYPES.has(String(taxId.type))) return null; // not a VAT number
   const customer =
     stripeId(taxId.customer as string | { id: string } | null) ??
     stripeId(taxId.owner?.customer as string | { id: string } | undefined);
-  const business = await resolveBusiness(ctx, null, customer);
-  if (business === null) return null; // not a STUCO business customer
-  ctx.log.entityId = business;
-  return FINANCE_FLAGS.vatNumber;
+  if (customer === null) return null; // not a customer's tax id (an account's own)
+  let raw: unknown;
+  try {
+    raw = await rpc(serviceClient(ctx), "svc_set_business_vat", {
+      p_stripe_customer: customer,
+      p_vat_number: taxId.value,
+    });
+  } catch (thrown) {
+    if (thrown instanceof ApiError && thrown.code === "validation_failed") {
+      return FINANCE_FLAGS.vatNumberInvalid;
+    }
+    throw thrown;
+  }
+  const parsed = VatResult.safeParse(raw);
+  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_set_business_vat shape" });
+  if (parsed.data.business_id !== undefined) ctx.log.entityId = parsed.data.business_id;
+  return null; // no match: not a STUCO business customer
 }
 
 // ---------- Dispatch ----------

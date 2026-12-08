@@ -8,6 +8,8 @@ export interface JobCounts {
   processed: number;
   failed: number;
   skipped: number;
+  /** Extra numeric counts for the job heartbeat only (never in the response, never ids). */
+  details?: Record<string, number>;
 }
 
 export function emptyCounts(): JobCounts {

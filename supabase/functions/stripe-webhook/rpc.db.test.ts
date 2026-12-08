@@ -8,8 +8,9 @@
 //     deno test --frozen --config supabase/functions/deno.json --allow-env --allow-net \
 //     supabase/functions/stripe-webhook/rpc.db.test.ts
 //
-// Uses only random ids and `evt_dbtest_*` event ids: nothing outside private.stripe_events is
-// written, and no real data is read.
+// Uses only random ids, `evt_dbtest_*` event ids and `ch_dbtest*` charge ids: nothing is written
+// outside private.stripe_events and one synthetic `billing.dispute` audit row, and no real data
+// is read.
 
 import { assert, assertEquals } from "@std/assert";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -139,11 +140,12 @@ Deno.test({
       await code(rpc(db, "svc_close_business", { p_actor: actor, p_business: business })),
       "not_allowed",
     );
+    // 0021 fn_integ #14: the business is locked first, so a missing one is not_found.
     assertEquals(
       await code(
         rpc(db, "svc_add_branch", { p_actor: actor, p_business: business, p_branch: { name: "x" } }),
       ),
-      "not_allowed",
+      "not_found",
     );
     assertEquals(
       await code(rpc(db, "svc_set_loyalty_state", { p_business: business, p_enabled: true, p_actor: actor })),
@@ -176,5 +178,44 @@ Deno.test({
     if (id === undefined) return; // empty local database: nothing to check
     const parsed = BranchBillingQuote.safeParse(await rpc(db, "svc_branch_billing_quote", { p_branch: id }));
     assert(parsed.success, JSON.stringify(parsed.error?.issues));
+  },
+});
+
+Deno.test({
+  name: "db: dispute flag and VAT number RPCs (fn_integ #11) answer the shapes stripe-webhook parses",
+  ignore,
+  sanitizeResources: false,
+  sanitizeOps: false,
+  async fn() {
+    const db = client();
+    const charge = `ch_dbtest${crypto.randomUUID().replaceAll("-", "")}`;
+    const flag = { p_charge: charge, p_business: null, p_amount_minor: 1234, p_reason: "fraudulent" };
+    assertEquals(await rpc(db, "svc_flag_dispute", flag), { flagged: true, replayed: false });
+    assertEquals(await rpc(db, "svc_flag_dispute", flag), { flagged: false, replayed: true });
+    assertEquals(await code(rpc(db, "svc_flag_dispute", { ...flag, p_business: random() })), "not_found");
+    assertEquals(await code(rpc(db, "svc_flag_dispute", { ...flag, p_charge: "dp_x" })), "validation_failed");
+
+    const customer = `cus_dbtest${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    assertEquals(
+      await rpc(db, "svc_set_business_vat", { p_stripe_customer: customer, p_vat_number: "GB 123 456 789" }),
+      { matched: false, changed: false },
+    );
+    assertEquals(
+      await code(rpc(db, "svc_set_business_vat", { p_stripe_customer: customer, p_vat_number: "nonsense!" })),
+      "validation_failed",
+    );
+  },
+});
+
+Deno.test({
+  name: "db: svc_sign_out_all (fn_integ #17) answers counts for a user with no sessions",
+  ignore,
+  sanitizeResources: false,
+  sanitizeOps: false,
+  async fn() {
+    assertEquals(await rpc(client(), "svc_sign_out_all", { p_user: random() }), {
+      sessions_revoked: 0,
+      refresh_tokens_revoked: 0,
+    });
   },
 });

@@ -47,6 +47,18 @@ function revealed(args: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** reveal_code's branch-only geofence (0021, re-show included): a refusal is an SQL error. */
+function geofenced(allowUnconfirmed: boolean, reshow = false) {
+  return (args: Record<string, unknown>): Record<string, unknown> => {
+    const geo = args["p_geo_result"];
+    if (geo === "unconfirmed" && !allowUnconfirmed) throw sqlError("location_unconfirmed");
+    if (geo !== "confirmed" && geo !== "unconfirmed") throw sqlError("too_far");
+    return reshow
+      ? { code: CODE, counted: false, redemption_id: EARLIER, branch_name: "Branch A" }
+      : revealed(args);
+  };
+}
+
 function setUp(t: TestHarness): { student: TestUser } {
   const student = t.db.addUser({ claim: { roles: ["student"] } });
   t.db.setTable("student_devices", [
@@ -60,7 +72,6 @@ function setUp(t: TestHarness): { student: TestUser } {
       reveal_only_at_branch: false,
       valid_slots: [{ days: ["mon", "tue", "wed", "thu"], from: "14:00", to: "17:00" }],
       deleted_at: null,
-      business: { allow_unconfirmed_location: false },
     },
     {
       id: ONLINE,
@@ -68,7 +79,6 @@ function setUp(t: TestHarness): { student: TestUser } {
       reveal_only_at_branch: false,
       valid_slots: [],
       deleted_at: null,
-      business: { allow_unconfirmed_location: false },
     },
     {
       id: BRANCH_ONLY,
@@ -76,11 +86,8 @@ function setUp(t: TestHarness): { student: TestUser } {
       reveal_only_at_branch: true,
       valid_slots: [],
       deleted_at: null,
-      business: { allow_unconfirmed_location: false },
     },
   ]);
-  // The earlier reveal re-shown inside its window (the branch name is read from it).
-  t.db.setTable("redemptions", [{ id: EARLIER, user_id: student.id, branch: { name: "Branch A" } }]);
   t.db.onRpc("reveal_code", revealed);
   t.db.onRpc("svc_geofence_result", [{ result: "confirmed", distance_m: 9.5 }]);
   t.db.onRpc("svc_record_location_sample", 77);
@@ -172,31 +179,28 @@ Deno.test("reveal-code: an online code has no branch and the online copy hint", 
 Deno.test("reveal-code: re-showing an earlier reveal is not counted again", async () => {
   using t = harness();
   const { student } = setUp(t);
-  t.db.onRpc("reveal_code", { code: CODE, counted: false, redemption_id: EARLIER });
+  // 0021 fn_integ #3: SQL returns the branch stored on the earlier reveal.
+  t.db.onRpc("reveal_code", { code: CODE, counted: false, redemption_id: EARLIER, branch_name: "Branch A" });
   const res = await t.invoke(options, handler, request(student, tillBody));
   assertEquals(res.status, 200);
   const data = res.data as Record<string, unknown>;
   assertEquals(data["counted"], false);
   assertEquals(data["redemption_id"], EARLIER);
   assertEquals(data["branch_name"], "Branch A");
-  // The name comes from the student's own earlier redemption, not the client's branch_id.
-  const read = t.db.calls.filter((c) => c.kind === "select" && c.name === "redemptions");
-  assertEquals(read[0]?.args, { id: `eq.${EARLIER}`, user_id: `eq.${student.id}` });
+  // Nothing is read at the Edge: the name never comes from the client's branch_id.
   assertEquals(
-    t.db.calls.filter((c) => c.kind === "select" && c.name === "branches"),
+    t.db.calls.filter((c) => c.kind === "select" && (c.name === "branches" || c.name === "redemptions")),
     [],
   );
 });
 
-Deno.test("reveal-code: a re-show never names a branch the client chose", async () => {
+Deno.test("reveal-code: a re-show without a stored branch has no branch name", async () => {
   using t = harness();
   const { student } = setUp(t);
-  t.db.onRpc("reveal_code", { code: CODE, counted: false, redemption_id: EARLIER });
-  // Another student's redemption, or no row at all: no name, whatever branch_id was sent.
-  t.db.setTable("redemptions", [{ id: EARLIER, user_id: crypto.randomUUID(), branch: { name: "Branch A" } }]);
-  const other = await t.invoke(options, handler, request(student, tillBody));
-  assertEquals(other.status, 200);
-  assertEquals((other.data as Record<string, unknown>)["branch_name"], null);
+  t.db.onRpc("reveal_code", { code: CODE, counted: false, redemption_id: EARLIER, branch_name: null });
+  const res = await t.invoke(options, handler, request(student, tillBody));
+  assertEquals(res.status, 200);
+  assertEquals((res.data as Record<string, unknown>)["branch_name"], null);
 });
 
 Deno.test("reveal-code: auth, kill switch, rate limit, validation and idempotency key", async () => {
@@ -327,6 +331,7 @@ Deno.test(
   async () => {
     using t = harness();
     const { student } = setUp(t);
+    t.db.onRpc("reveal_code", geofenced(false));
     for (const [geo, code] of [
       ["too_far", "too_far"],
       ["unconfirmed", "location_unconfirmed"],
@@ -342,16 +347,19 @@ Deno.test(
       const attach = t.db.rpcCalls("svc_attach_location_sample");
       assertEquals(attach[attach.length - 1]?.args["p_outcome"], code);
     }
-    // Refused before reveal_code, so its re-show path can never bypass the geofence.
-    assertEquals(t.db.rpcCalls("reveal_code").length, 0);
+    // SQL decides (0021): the verdict is passed to reveal_code, which refuses.
+    assertEquals(
+      t.db.rpcCalls("reveal_code").map((c) => c.args["p_geo_result"]),
+      ["too_far", "unconfirmed"],
+    );
   },
 );
 
 Deno.test("reveal-code: a branch-only re-show from too far away is refused", async () => {
   using t = harness();
   const { student } = setUp(t);
-  // reveal_code would re-show the earlier code without checking the geofence (0021).
-  t.db.onRpc("reveal_code", { code: CODE, counted: false, redemption_id: EARLIER });
+  // 0021 fn_integ #3: reveal_code's re-show path applies the geofence too.
+  t.db.onRpc("reveal_code", geofenced(false, true));
   t.db.onRpc("svc_geofence_result", [{ result: "too_far", distance_m: 2000 }]);
   const res = await t.invoke(
     options,
@@ -361,7 +369,7 @@ Deno.test("reveal-code: a branch-only re-show from too far away is refused", asy
   assertEquals(res.status, 422);
   assertEquals(res.error?.code, "too_far");
   assertEquals(res.error?.details?.["fallback"], "offer_qr");
-  assertEquals(t.db.rpcCalls("reveal_code").length, 0);
+  assertEquals(t.db.rpcCalls("reveal_code")[0]?.args["p_geo_result"], "too_far");
   assertEquals(t.db.rpcCalls("svc_attach_location_sample")[0]?.args["p_outcome"], "too_far");
   t.logs.assertNotContains(CODE);
 });
@@ -369,16 +377,7 @@ Deno.test("reveal-code: a branch-only re-show from too far away is refused", asy
 Deno.test("reveal-code: an unconfirmed fix passes when the business allows it", async () => {
   using t = harness();
   const { student } = setUp(t);
-  t.db.setTable("offers", [
-    {
-      id: BRANCH_ONLY,
-      check_method: "till_code",
-      reveal_only_at_branch: true,
-      valid_slots: [],
-      deleted_at: null,
-      business: { allow_unconfirmed_location: true },
-    },
-  ]);
+  t.db.onRpc("reveal_code", geofenced(true));
   t.db.onRpc("svc_geofence_result", [{ result: "unconfirmed", distance_m: 120 }]);
   const res = await t.invoke(
     options,
@@ -392,7 +391,7 @@ Deno.test("reveal-code: an unconfirmed fix passes when the business allows it", 
 Deno.test("reveal-code: branch-only re-show does not link the new sample to the old redemption", async () => {
   using t = harness();
   const { student } = setUp(t);
-  t.db.onRpc("reveal_code", { code: CODE, counted: false, redemption_id: EARLIER });
+  t.db.onRpc("reveal_code", { code: CODE, counted: false, redemption_id: EARLIER, branch_name: "Branch A" });
   const res = await t.invoke(
     options,
     handler,
@@ -408,6 +407,8 @@ Deno.test("reveal-code: SQL refusals pass through", async () => {
   for (const code of [
     "method_not_supported",
     "tier_locked",
+    "not_live",
+    "not_at_branch",
     "branch_required",
     "sold_out",
     "ended",
@@ -422,6 +423,13 @@ Deno.test("reveal-code: SQL refusals pass through", async () => {
     assertEquals(res.status, 422);
     assertEquals(res.error?.details?.["fallback"], undefined);
   }
+  // A suspended student is refused on a re-show too (0021 fn_integ #3).
+  t.db.rateLimitHits.clear();
+  t.db.onRpc("reveal_code", () => {
+    throw sqlError("account_inactive");
+  });
+  const inactive = await t.invoke(options, handler, request(student, tillBody));
+  assertEquals([inactive.status, inactive.error?.code], [403, "account_inactive"]);
 });
 
 Deno.test("reveal-code: an unknown offer is left to reveal_code (not_found)", async () => {

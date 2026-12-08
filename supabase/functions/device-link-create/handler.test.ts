@@ -24,8 +24,6 @@ function setup(t: TestHarness): TestUser {
       accepted_at: "2026-12-01T00:00:00Z",
     },
   ]);
-  t.db.setTable("businesses", [{ id: BIZ, plan: "free", plan_exception: false }]);
-  t.db.setTable("staff_devices", []);
   t.db.onRpc("svc_create_device_link", () => ({
     nonce: NONCE,
     expires_at: new Date(Date.now() + 60_000).toISOString(),
@@ -193,40 +191,22 @@ Deno.test("device-link-create: refreshes of one opening are capped, then 429", a
   assertEquals(res.status, 201);
 });
 
-Deno.test("device-link-create: a Free business at its device allowance is plan_limit_devices", async () => {
+Deno.test("device-link-create: the Free plan device limit is SQL's (plan_limit_devices)", async () => {
   using t = createTestHarness();
   const owner = setup(t);
-  t.db.setTable("staff_devices", [
-    { id: "99999999-9999-4999-8999-999999999999", business_id: BIZ, revoked_at: null },
-  ]);
+  // 0021 fn_integ #7: svc_create_device_link raises it before a link is shown.
+  t.db.onRpc("svc_create_device_link", () => {
+    throw sqlError("plan_limit_devices");
+  });
   const res = await t.invoke(options, handler, { body: body(), user: owner });
   assertEquals([res.status, res.error?.code], [422, "plan_limit_devices"]);
-  assertEquals(t.db.rpcCalls("svc_create_device_link").length, 0);
-  assertEquals(t.db.rateLimitHits.size, 0); // refused before the business's quota is spent
-});
-
-Deno.test("device-link-create: revoked devices, plan_exception, paid plans and the setting", async () => {
-  using t = createTestHarness();
-  const owner = setup(t);
-  const device = (revoked_at: string | null) => ({
-    id: "99999999-9999-4999-8999-999999999999",
-    business_id: BIZ,
-    revoked_at,
-  });
-  t.db.setTable("staff_devices", [device("2026-12-01T00:00:00Z")]);
-  assertEquals((await t.invoke(options, handler, { body: body(), user: owner })).status, 201);
-
-  t.db.setTable("staff_devices", [device(null)]);
-  t.db.setTable("businesses", [{ id: BIZ, plan: "free", plan_exception: true }]);
-  assertEquals((await t.invoke(options, handler, { body: body(), user: owner })).status, 201);
-
-  t.db.setTable("businesses", [{ id: BIZ, plan: "founding_partner", plan_exception: false }]);
-  assertEquals((await t.invoke(options, handler, { body: body(), user: owner })).status, 201);
-
-  // An admin raising `plan.free_staff_devices` to 2 lets a second device link.
-  t.db.setTable("businesses", [{ id: BIZ, plan: "free", plan_exception: false }]);
-  t.db.setTable("settings", [{ key: "plan.free_staff_devices", value: 2 }]);
-  assertEquals((await t.invoke(options, handler, { body: body(), user: owner })).status, 201);
+  // The Edge reads neither the plan nor the devices any more.
+  assertEquals(
+    t.db.calls.filter(
+      (c) => c.kind === "select" && ["businesses", "staff_devices", "settings"].includes(c.name),
+    ),
+    [],
+  );
 });
 
 Deno.test("device-link-create: a refresh_of the server cannot verify counts as a new opening", async () => {
@@ -285,4 +265,10 @@ Deno.test("device-link-create: SQL refusals keep their catalogue codes", async (
   });
   const res = await t.invoke(options, handler, { body: body(), user: owner });
   assertEquals([res.status, res.error?.code], [403, "not_allowed"]);
+  // A branch or business closed since the owner check (0021 fn_integ #7).
+  t.db.onRpc("svc_create_device_link", () => {
+    throw sqlError("not_found");
+  });
+  const gone = await t.invoke(options, handler, { body: body(), user: owner });
+  assertEquals([gone.status, gone.error?.code], [404, "not_found"]);
 });

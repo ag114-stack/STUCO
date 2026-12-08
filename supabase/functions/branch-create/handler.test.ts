@@ -6,7 +6,6 @@ import { createTestHarness, jsonResponse, sqlError } from "../_shared/testing/mo
 import { handler, options, slugify } from "./handler.ts";
 
 const BIZ = "7b0c8c52-3a43-4b8e-9a51-1a2b3c4d5e6f";
-const CITY = "c1c1c1c1-0000-4000-8000-000000000001";
 const BRANCH = "3f1d2c4b-5a69-4788-9abc-0123456789ab";
 
 const branch = {
@@ -25,7 +24,8 @@ function setup(plan: "free" | "founding_partner" = "free") {
   resetBillingPriceCache();
   const t = createTestHarness();
   const owner = t.db.addUser({ claim: { roles: ["business_user"] } });
-  t.db.setTable("businesses", [{ id: BIZ, home_city_id: CITY, deleted_at: null }]);
+  // Read only by billing-sync's last check before charging, never by branch-create itself.
+  t.db.setTable("businesses", [{ id: BIZ, deleted_at: null }]);
   t.db.onRpc("svc_add_branch", { branch_id: BRANCH, billing_update_required: plan !== "free" });
   return { t, owner };
 }
@@ -58,7 +58,13 @@ Deno.test("branch-create: owner adds a pending branch; the server sets slug and 
   assertEquals(call.args["p_business"], BIZ);
   const p = call.args["p_branch"] as Record<string, unknown>;
   assertEquals(p["slug"], "milsom-street");
-  assertEquals(p["city_id"], CITY); // the client's city_id is stripped
+  // The client's city_id is stripped and none is added: SQL derives the city from the location
+  // (0021 fn_integ #14), and the Edge reads no business row first.
+  assertEquals("city_id" in p, false);
+  assertEquals(
+    t.db.calls.filter((c) => c.kind === "select" && c.name === "businesses"),
+    [],
+  );
   assertEquals(p["country_code"], "GB");
   assertEquals(p["opening_hours"], { mon: [["08:00", "17:00"]] });
   assertEquals(t.db.rpcCalls("svc_branch_billing_quote").length, 0);
@@ -115,33 +121,46 @@ Deno.test("branch-create: SQL refusals pass through", async () => {
   }
 });
 
-Deno.test("branch-create: a missing or closed business is not_found before svc_add_branch", async () => {
-  for (const rows of [[], [{ id: BIZ, home_city_id: CITY, deleted_at: "2027-10-01T00:00:00Z" }]]) {
-    const { t, owner } = setup();
-    using _ = t;
-    t.db.setTable("businesses", rows);
-    const res = await t.invoke(options, handler, { body: { business_id: BIZ, branch }, user: owner });
-    assertEquals([res.status, res.error?.code], [404, "not_found"]);
-    assertEquals(t.db.rpcCalls("svc_add_branch").length, 0);
-  }
+Deno.test("branch-create: a missing or closed business is SQL's not_found (fn_integ #14)", async () => {
+  const { t, owner } = setup("founding_partner");
+  using _ = t;
+  t.db.onRpc("svc_add_branch", () => {
+    throw sqlError("not_found");
+  });
+  const res = await t.invoke(options, handler, { body: { business_id: BIZ, branch }, user: owner });
+  assertEquals([res.status, res.error?.code], [404, "not_found"]);
+  assertEquals(t.db.rpcCalls("svc_branch_billing_quote").length, 0);
+  assertEquals(t.net.callsTo("api.stripe.com").length, 0);
 });
 
-Deno.test(
-  "branch-create: a business closed while the branch was added → not_found, nothing billed",
-  async () => {
-    const { t, owner } = setup("founding_partner");
-    using _ = t;
-    t.db.onRpc("svc_add_branch", () => {
-      // svc_add_branch does not refuse a closed business (0017:390-406): the close races in.
-      t.db.setTable("businesses", [{ id: BIZ, home_city_id: CITY, deleted_at: "2027-10-01T00:00:00Z" }]);
-      return { branch_id: BRANCH, billing_update_required: true };
-    });
-    const res = await t.invoke(options, handler, { body: { business_id: BIZ, branch }, user: owner });
-    assertEquals([res.status, res.error?.code], [404, "not_found"]);
-    assertEquals(t.db.rpcCalls("svc_branch_billing_quote").length, 0);
-    assertEquals(t.net.callsTo("api.stripe.com").length, 0);
-  },
-);
+Deno.test("branch-create: a business closed after the branch was added is never billed", async () => {
+  const { t, owner } = setup("founding_partner");
+  using _ = t;
+  // The quote sees the closure under its own lock (fn_integ #9) and answers `none`.
+  t.db.onRpc("svc_branch_billing_quote", {
+    business_id: BIZ,
+    branch_id: BRANCH,
+    plan: "founding_partner",
+    action: "none",
+    reason: "business_closed",
+    amount_minor: 0,
+    currency: "GBP",
+    locations: 2,
+    paid_locations: 1,
+    extra_locations_required: 1,
+    stripe_customer_id: "cus_1",
+    stripe_subscription_id: null,
+    stripe_schedule_id: null,
+    subscription_id: null,
+    year1_start_at: null,
+    year1_end_at: null,
+  });
+  const res = await t.invoke(options, handler, { body: { business_id: BIZ, branch }, user: owner });
+  assertEquals(res.status, 201);
+  assertEquals((res.data as { billing_pending: boolean }).billing_pending, false);
+  assertEquals(t.net.callsTo("api.stripe.com").length, 0);
+  assertEquals(t.db.rpcCalls("svc_set_branch_billing").length, 0);
+});
 
 Deno.test(
   "branch-create: Founding Partner → billing-sync; a Stripe failure still creates the branch (billing_pending)",
@@ -183,6 +202,7 @@ Deno.test(
       p_branch: BRANCH,
       p_pending: true,
       p_extra_locations: null,
+      p_outcome: "failed", // nothing reached Stripe's payment step
     });
   },
 );

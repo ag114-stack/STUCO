@@ -42,7 +42,12 @@ function setup(opts: { confirmed?: boolean; captcha?: boolean } = {}): {
   t.db.setTable("businesses", []);
   t.db.setTable("reserved_slugs", [{ slug: "admin" }]);
   t.db.setTable("branches", []);
-  t.db.onRpc("svc_business_signup", () => ({ business_id: BIZ, branch_id: BRANCH, owner_confirmed: true }));
+  t.db.onRpc("svc_business_signup", () => ({
+    business_id: BIZ,
+    branch_id: BRANCH,
+    owner_confirmed: true,
+    city_id: BATH,
+  }));
   return { t, owner: t.db.addUser() };
 }
 
@@ -304,11 +309,20 @@ Deno.test("business-signup create: happy path through the service RPC", async ()
   assertEquals(call.args["p_is_owner"], true);
   assertEquals(call.args["p_slug"], "cafe-costa-and-co");
   assertEquals(call.args["p_email"], `user-${owner.id.slice(0, 8)}@example.test`);
+  // Role title goes to SQL (stored on the owner's membership, fn_integ #5); no website or phone.
+  assertEquals(call.args["p_role_title"], "Owner");
+  assertEquals([call.args["p_website"], call.args["p_business_phone"]], [null, null]);
   const branch = call.args["p_branch"] as Record<string, unknown>;
-  assertEquals(branch["city_id"], BATH);
+  // City and time zone are SQL's to decide from lat/lng (fn_integ #5): never sent, never read.
+  assertEquals("city_id" in branch, false);
+  assertEquals("timezone" in branch, false);
+  // Cities are read only for slug collisions, never to pick the branch's city.
+  assertEquals(
+    t.db.calls.filter((c) => c.kind === "select" && c.name === "cities" && !("slug" in c.args)),
+    [],
+  );
   assertEquals(branch["country_code"], "GB");
   assertEquals(branch["slug"], "milsom-street");
-  assertEquals(branch["timezone"], "Europe/London");
   // The client's place id is never sent to SQL, so the address is flagged for admin review.
   assertEquals(branch["google_place_id"], null);
   assertEquals(t.net.callsTo("turnstile").length, 1);
@@ -422,7 +436,7 @@ Deno.test("business-signup create: a slug race is retried with the next suffix",
   t.db.onRpc("svc_business_signup", () => {
     calls++;
     if (calls === 1) throw sqlError("slug_taken");
-    return { business_id: BIZ, branch_id: BRANCH, owner_confirmed: true };
+    return { business_id: BIZ, branch_id: BRANCH, owner_confirmed: true, city_id: null };
   });
   const res = await t.invoke(options, handler, { body: createBody(), user: owner });
   assertEquals(res.status, 201);
@@ -454,21 +468,6 @@ Deno.test("business-signup create: duplicate_place raced in SQL is 409 and not r
   assertEquals(t.db.rpcCalls("svc_business_signup").length, 1);
 });
 
-Deno.test("business-signup create: an unknown town leaves the city for admin review", async () => {
-  const { t, owner } = setup();
-  using _t = t;
-  const body = createBody();
-  const res = await t.invoke(options, handler, {
-    body: { ...body, branch: { ...body.branch, town: "Frome", google_place_id: undefined } },
-    user: owner,
-  });
-  assertEquals(res.status, 201);
-  const branch = t.db.rpcCalls("svc_business_signup")[0]?.args["p_branch"] as Record<string, unknown>;
-  assertEquals(branch["city_id"], null);
-  assertEquals(branch["google_place_id"], null);
-  assertEquals("timezone" in branch, false);
-});
-
 Deno.test("business-signup create: an unexpected RPC shape is a 500 with nothing leaked", async () => {
   const { t, owner } = setup();
   using _t = t;
@@ -491,7 +490,7 @@ Deno.test("business-signup create: a place id a live branch already has is 409 b
   assertEquals(t.db.rpcCalls("svc_business_signup").length, 0);
 });
 
-Deno.test("business-signup create: website and phone are written to the new business", async () => {
+Deno.test("business-signup create: website and phone are stored by the RPC, not a later write", async () => {
   const { t, owner } = setup();
   using _t = t;
   const res = await t.invoke(options, handler, {
@@ -506,21 +505,27 @@ Deno.test("business-signup create: website and phone are written to the new busi
     }),
     user: owner,
   });
-  // The fake rejects PATCH; the write is best effort, so the sign-up still succeeds.
   assertEquals(res.status, 201);
-  const patches = t.net.calls.filter((c) => c.method === "PATCH" && c.url.includes("/rest/v1/businesses"));
-  assertEquals(patches.length, 1);
-  const patch = patches[0];
-  assertExists(patch);
-  assert(patch.url.includes(`id=eq.${BIZ}`));
-  assertEquals(JSON.parse(patch.bodyText), { website: "https://costa.example.test", phone: "01225 000000" });
-  t.logs.assertNotContains("01225 000000");
+  const call = t.db.rpcCalls("svc_business_signup")[0];
+  assertExists(call);
+  assertEquals(call.args["p_website"], "https://costa.example.test");
+  assertEquals(call.args["p_business_phone"], "01225 000000");
+  // The contact's phone stays p_phone (business_users.phone).
+  assertEquals(call.args["p_phone"], "07700900123");
+  assertEquals(t.net.calls.filter((c) => c.method === "PATCH").length, 0);
+  t.logs.assertNotContains("01225 000000", "costa.example.test");
 });
 
-Deno.test("business-signup create: no website or phone means no extra write", async () => {
+Deno.test("business-signup create: SQL's field refusals pass through as 422 with fields", async () => {
   const { t, owner } = setup();
   using _t = t;
+  t.db.onRpc("svc_business_signup", () => {
+    throw sqlError("validation_failed", { fields: { "business.phone": "Enter a valid phone number." } });
+  });
   const res = await t.invoke(options, handler, { body: createBody(), user: owner });
-  assertEquals(res.status, 201);
-  assertEquals(t.net.calls.filter((c) => c.method === "PATCH").length, 0);
+  assertEquals([res.status, res.error?.code], [422, "validation_failed"]);
+  assertEquals(
+    (res.error?.details?.["fields"] as Record<string, unknown> | undefined)?.["business.phone"],
+    "Enter a valid phone number.",
+  );
 });

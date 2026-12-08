@@ -34,12 +34,9 @@ const application = {
   captcha_token: "XXXX.DUMMY.TOKEN.XXXX",
 };
 
-/** A harness whose reference tables hold the application's city and university. */
+/** A plain harness: SQL checks the city and university itself (fn_integ #19). */
 function harness(): TestHarness {
-  const t = createTestHarness();
-  t.db.setTable("cities", [{ id: CITY }]);
-  t.db.setTable("universities", [{ id: UNI }]);
-  return t;
+  return createTestHarness();
 }
 
 function stubApply(t: TestHarness) {
@@ -179,37 +176,31 @@ Deno.test("partner-apply: invalid body → 422 with field errors, CAPTCHA not sp
   assertEquals(t.db.rpcCalls("svc_partner_apply").length, 0);
 });
 
-Deno.test("partner-apply: unknown city or university → 422 on the field, CAPTCHA not spent", async () => {
+Deno.test("partner-apply: unknown city or university → SQL's 422 on the field (fn_integ #19)", async () => {
   using t = harness();
   const me = t.db.addUser();
-  stubApply(t);
   stubTurnstile(t);
-  const unknownCity = await t.invoke(options, handler, {
-    body: { ...application, city_id: crypto.randomUUID() },
+  t.db.onRpc("svc_partner_apply", () => {
+    throw sqlError("validation_failed", {
+      fields: {
+        city_id: "Choose a city from the list.",
+        university_id: "Choose a university from the list.",
+      },
+    });
+  });
+  const res = await t.invoke(options, handler, {
+    body: { ...application, city_id: crypto.randomUUID(), university_id: crypto.randomUUID() },
     user: me,
     ip: IP,
     client: WEB,
   });
-  assertEquals(unknownCity.status, 422);
-  assertEquals(unknownCity.error?.code, "validation_failed");
-  assertEquals(Object.keys(unknownCity.error?.details?.["fields"] as object), ["city_id"]);
-  const unknownUni = await t.invoke(options, handler, {
-    body: { ...application, university_id: crypto.randomUUID() },
-    user: me,
-    ip: "198.51.100.2",
-    client: WEB,
-  });
-  assertEquals(unknownUni.status, 422);
-  assertEquals(Object.keys(unknownUni.error?.details?.["fields"] as object), ["university_id"]);
-  const both = await t.invoke(options, handler, {
-    body: { ...application, city_id: crypto.randomUUID(), university_id: crypto.randomUUID() },
-    user: me,
-    ip: "198.51.100.3",
-    client: WEB,
-  });
-  assertEquals(Object.keys(both.error?.details?.["fields"] as object).sort(), ["city_id", "university_id"]);
-  assertEquals(t.net.callsTo("challenges.cloudflare.com").length, 0);
-  assertEquals(t.db.rpcCalls("svc_partner_apply").length, 0);
+  assertEquals([res.status, res.error?.code], [422, "validation_failed"]);
+  assertEquals(Object.keys(res.error?.details?.["fields"] as object).sort(), ["city_id", "university_id"]);
+  // The Edge no longer reads the reference tables itself.
+  assertEquals(
+    t.db.calls.filter((c) => c.kind === "select" && (c.name === "cities" || c.name === "universities")),
+    [],
+  );
 });
 
 Deno.test("partner-apply: CAPTCHA missing, failed or unavailable → refused before SQL", async () => {

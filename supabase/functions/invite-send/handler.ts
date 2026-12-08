@@ -24,10 +24,13 @@
 //      foreign key would surface as a 500), and must not already have an accepted, not removed
 //      owner (422 `already_claimed`, the code `svc_accept_invite` would raise only when the
 //      owner clicked the link; a claim invite is for a profile STUCO prepared, Flow 14)
-//      → `public.svc_create_invite` (0017_service_rpcs.sql:409),
+//      → `public.svc_create_invite` (0021 §20A, re-created from 0017),
 //      which re-checks the admin role, revokes any open claim invite for the same email (a
 //      re-send, not a 409 `conflict`), stores only the token's SHA-256 and enqueues the
-//      essential `team.invite` email through `private.enqueue` — never Resend from here.
+//      essential `team.invite` email through `private.enqueue` — never Resend from here. Since
+//      0021 (fn_integ #1) that payload carries the raw token, so `notify` renders the claim link
+//      `{WEB_URL}/business/claim/{token}` in the email; the payload is blanked once the message is
+//      final (notify and `svc_finish_message`), so only the hash stays in the database.
 // Response 201 `{ invite_id, expires_at, link }`. `link` is set only for `channel:
 // "whatsapp_link"`: `{WEB_URL}/business/claim/{token}` (web.md route `/business/claim/[token]`).
 // The raw token is never stored by the idempotency layer (the stored response has `link: null`),
@@ -74,7 +77,7 @@ export const InviteSendRes = z.object({
 });
 export type InviteSendRes = z.output<typeof InviteSendRes>;
 
-/** `svc_create_invite` result (0017_service_rpcs.sql:457). */
+/** `svc_create_invite` result (0021 §20A). */
 const SvcInviteResult = z.object({
   invite_id: z.uuid(),
   token: z.string().regex(/^[0-9a-f]{32,128}$/),

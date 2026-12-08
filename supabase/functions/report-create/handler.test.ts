@@ -62,13 +62,12 @@ Deno.test("report-create: attached to an existing case; empty comment becomes nu
   using t = createTestHarness();
   const me = student(t);
   stubCreate(t, { attached: true, priority: "normal" });
-  t.db.setTable("businesses", [{ id: BUSINESS }]);
   const res = await t.invoke(options, handler, {
     body: { reason: "wrong_info", business_id: BUSINESS, comment: "   " },
     user: me,
   });
   assertEquals(res.status, 201);
-  assertEquals(t.db.calls.filter((c) => c.kind === "select" && c.name === "businesses")[0]?.role, "service");
+  assertEquals(t.db.rpcCalls("create_report")[0]?.args["p_business"], BUSINESS);
   assertEquals(res.data, { case_id: CASE, attached: true, priority: "normal" });
   const args = t.db.rpcCalls("create_report")[0]?.args;
   assertEquals(args?.["p_comment"], null);
@@ -198,21 +197,23 @@ Deno.test("report-create: 10 per day per user, then 429 with Retry-After", async
   assertEquals(other.status, 201);
 });
 
-Deno.test("report-create: an unknown business_id is 404 not_found, never a foreign-key 500", async () => {
+Deno.test("report-create: an unknown business_id is SQL's 404 not_found (fn_integ #19)", async () => {
   using t = createTestHarness();
   const me = student(t);
-  stubCreate(t);
-  t.db.setTable("businesses", [{ id: BUSINESS }]);
+  t.db.onRpc("create_report", () => {
+    throw sqlError("not_found");
+  });
   const res = await t.invoke(options, handler, {
     body: { reason: "wrong_info", business_id: crypto.randomUUID() },
     user: me,
   });
   assertEquals(res.status, 404);
   assertEquals(res.error?.code, "not_found");
-  assertEquals(t.db.rpcCalls("create_report").length, 0);
-  // Without a business_id there is nothing to look up: SQL decides from the offer/branch.
-  await t.invoke(options, handler, { body: storeRefused, user: me });
-  assertEquals(t.db.calls.filter((c) => c.kind === "select" && c.name === "businesses").length, 1);
+  // The Edge reads no businesses row first any more: create_report checks it.
+  assertEquals(
+    t.db.calls.filter((c) => c.kind === "select" && c.name === "businesses"),
+    [],
+  );
 });
 
 Deno.test("report-create: context fields are bounded tokens, not free text", async () => {

@@ -239,6 +239,15 @@ Deno.test({
           { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from: "00:00", to: "23:59" },
         ],
       });
+      const branchOnlyOffer = await offer("Integration branch-only till offer", {
+        check_method: "till_code",
+        till_code: "ITHERE20",
+        reveal_only_at_branch: true,
+        frequency: "daily",
+        valid_slots: [
+          { days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], from: "00:00", to: "23:59" },
+        ],
+      });
       const scanOffer = await offer("Integration scan offer", { check_method: "offer_scan" });
       const template = await insert("punch_card_templates", {
         business_id: businessId,
@@ -313,6 +322,21 @@ Deno.test({
         const second = await invoke(revealCode, studentReq({ offer_id: tillOffer, branch_id: branchId }));
         assertEquals(second.data?.["counted"], false);
         assertEquals(second.data?.["redemption_id"], parsed.redemption_id);
+        // 0021 fn_integ #3: the re-show's branch name comes from SQL (the earlier reveal).
+        assertEquals(second.data?.["branch_name"], "Integration Branch");
+      });
+
+      await t.step("reveal-code: a branch-only re-show from 2 km away is refused by SQL", async () => {
+        const here = { offer_id: branchOnlyOffer, branch_id: branchId, location: fix(AT) };
+        const first = await invoke(revealCode, studentReq(here));
+        assertEquals(first.status, 200, JSON.stringify(first.error));
+        assertEquals(first.data?.["counted"], true);
+        const far = await invoke(revealCode, studentReq({ ...here, location: fix(FAR) }));
+        assertEquals(far.error?.code, "too_far");
+        assertEquals(far.error?.details?.["fallback"], "offer_qr");
+        const again = await invoke(revealCode, studentReq(here));
+        assertEquals(again.status, 200, JSON.stringify(again.error));
+        assertEquals([again.data?.["counted"], again.data?.["branch_name"]], [false, "Integration Branch"]);
       });
 
       await t.step("scan: a student session is not a scanner", async () => {

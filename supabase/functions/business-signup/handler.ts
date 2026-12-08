@@ -15,10 +15,11 @@
 //   rejected or suspended business `business_name` is "" so the check cannot be used to list
 //   unpublished names. Brand match here is "same website host" or "same normalised name
 //   (slug)"; the spec's chain hint and trigram ≥ 0.6 need a `svc_business_signup_check` RPC
-//   (reported as a database gap).
-// - `create` (idempotent, §1.6): one transaction in `public.svc_business_signup`
-//   (0017_service_rpcs.sql:348): business_users row, business (pending, free), first branch
-//   (pending), owner team member, audit row and admin queue broadcast. Returns 201
+//   (fn_integ #6, deferred to open-questions §6).
+// - `create` (idempotent, §1.6): one transaction in `public.svc_business_signup` (0021 §20A,
+//   fn_integ #5): business_users row, business (pending, free, with its website and phone),
+//   first branch (pending, city and time zone from its location), owner team member (with
+//   `role_title`), audit row and admin queue broadcast. Returns 201
 //   `{ result: "created", business_id, branch_id, slug, owner_confirmed }`.
 //
 // Order for `create` (the server decides every limit, CLAUDE.md rule 1):
@@ -43,19 +44,20 @@
 //      d. Cloudflare Turnstile (`captcha_token`), always required: the wizard is the web portal
 //         (backend-supabase.md §business-signup), and the client header is not proof of a
 //         mobile app. Checked after the cheap refusals so a single-use token is not spent on them.
-//      e. City: the city whose name matches the branch town (server-side; null when none, so an
-//         admin sets it on review). The client never sends a city id.
+//      e. City: SQL picks it from the branch location (`private.city_for_point`, within
+//         `business.city_match_radius_km`; null when none, so an admin sets it on review) and
+//         the time zone with it. The client never sends a city id, and the Edge no longer looks
+//         one up (the old town-name match is gone).
 //      f. Slug: from the display name, made unique (`costa-2`) against existing business slugs,
 //         `reserved_slugs` and city slugs, then retried on a `slug_taken` / `slug_reserved`
 //         race (OQ-GAP-34: "the server picks another automatically").
-//      g. `business.website` and `business.phone` are written to the new business with the
-//         service client straight after the RPC (`svc_business_signup` has no parameters for
-//         them; reported). Best effort: a failure here must not fail the request, because the
-//         business already exists and a retry would create a second one; both stay editable.
+//      g. `business.website`, `business.phone` and `contact.role_title` go to the RPC
+//         (`p_website`, `p_business_phone`, `p_role_title`) and are stored in the same
+//         transaction; SQL validates them and refuses with 422 `validation_failed` and
+//         `details.fields` (`business.website`, `business.phone`, `contact.role_title`).
 // Errors: `duplicate_place` (409), `slug_reserved` / `slug_taken` (only after the retries),
 // `validation_failed`, `feature_disabled`, `rate_limited`, `forbidden`.
-// Not stored anywhere: `contact.role_title` (no column exists) and `partner_code` (P2, PTR-10)
-// — both reported as database gaps.
+// Not stored anywhere: `partner_code` (P2, PTR-10).
 
 import { z } from "zod";
 import { RATE_LIMITS } from "@stuco/core/constants/index.ts";
@@ -158,8 +160,13 @@ export const BusinessSignupRes = z.union([
 ]);
 export type BusinessSignupRes = z.output<typeof BusinessSignupRes>;
 
-/** `svc_business_signup` result (0017_service_rpcs.sql:386). */
-const SvcSignupResult = z.object({ business_id: Uuid, branch_id: Uuid, owner_confirmed: z.boolean() });
+/** `svc_business_signup` result (0021 §20A). */
+const SvcSignupResult = z.object({
+  business_id: Uuid,
+  branch_id: Uuid,
+  owner_confirmed: z.boolean(),
+  city_id: Uuid.nullable(),
+});
 
 // ---------- Helpers ----------
 
@@ -205,14 +212,6 @@ export function websiteHost(website: string | null | undefined): string | null {
   }
 }
 
-function normaliseName(value: string): string {
-  return value
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLowerCase();
-}
-
 const SlugRows = z.array(z.object({ slug: z.string() }));
 
 async function selectRows<S extends z.ZodType>(
@@ -240,24 +239,6 @@ async function takenSlugs(ctx: RequestContext, base: string): Promise<Set<string
   return new Set(
     [...businesses, ...reserved, ...cities].map((r) => r.slug.toLowerCase()).filter((s) => own.test(s)),
   );
-}
-
-const CityRows = z.array(
-  z.object({ id: Uuid, name: z.string(), timezone: z.string().nullable().optional() }),
-);
-
-/** The city whose name equals the branch town (case- and accent-insensitive), or null. */
-async function cityForTown(
-  ctx: RequestContext,
-  town: string,
-): Promise<z.output<typeof CityRows>[number] | null> {
-  const rows = await selectRows(
-    serviceClient(ctx).from("cities").select("id, name, timezone"),
-    CityRows,
-    "cities",
-  );
-  const wanted = normaliseName(town);
-  return rows.find((c) => normaliseName(c.name) === wanted) ?? null;
 }
 
 // ---------- check ----------
@@ -374,7 +355,8 @@ function brandMatch(ctx: RequestContext, row: z.output<typeof BrandRows>[number]
 
 // ---------- create ----------
 
-function branchJson(branch: BranchInput, cityId: string | null, timezone: string | null) {
+/** The branch for `svc_business_signup`. No city or time zone: SQL derives both from lat/lng. */
+function branchJson(branch: BranchInput) {
   return {
     name: branch.name,
     slug: slugify(branch.name, "main"),
@@ -388,30 +370,7 @@ function branchJson(branch: BranchInput, cityId: string | null, timezone: string
     opening_hours: branch.opening_hours,
     phone: branch.phone ?? null,
     google_place_id: null, // never trusted from the client (header step 4c)
-    city_id: cityId,
-    ...(timezone === null ? {} : { timezone }),
   };
-}
-
-/**
- * Writes `website` and `phone` to the new business (header step 4g). Best effort: the business
- * exists already, so a failure is swallowed rather than turned into a retry that would create a
- * second business. Neither value is logged.
- */
-async function saveContactDetails(
-  ctx: RequestContext,
-  businessId: string,
-  business: z.output<typeof CreateReq>["business"],
-): Promise<void> {
-  const patch: Record<string, string> = {};
-  if (business.website !== undefined) patch["website"] = business.website;
-  if (business.phone !== undefined && business.phone !== "") patch["phone"] = business.phone;
-  if (Object.keys(patch).length === 0) return;
-  try {
-    await serviceClient(ctx).from("businesses").update(patch).eq("id", businessId);
-  } catch {
-    // Network failure after the commit: same reasoning as an error result (see above).
-  }
 }
 
 async function create(
@@ -433,10 +392,9 @@ async function create(
 
   await verifyTurnstile(ctx, body.captcha_token, { idempotencyKey: requireIdempotencyKey(ctx) });
 
-  const city = await cityForTown(ctx, body.branch.town);
   const base = slugify(body.business.display_name);
   const taken = await takenSlugs(ctx, base);
-  const branch = branchJson(body.branch, city?.id ?? null, city?.timezone ?? null);
+  const branch = branchJson(body.branch);
 
   for (let attempt = 1; ; attempt++) {
     const slug = firstFreeSlug(base, taken);
@@ -452,11 +410,13 @@ async function create(
         p_category: body.business.category_id,
         p_is_owner: true,
         p_branch: branch,
+        p_website: body.business.website ?? null,
+        p_business_phone: body.business.phone ?? null,
+        p_role_title: body.contact.role_title,
       });
       const parsed = SvcSignupResult.safeParse(raw);
       if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_business_signup shape" });
       ctx.log.entityId = parsed.data.business_id;
-      await saveContactDetails(ctx, parsed.data.business_id, body.business);
       return {
         result: "created",
         business_id: parsed.data.business_id,

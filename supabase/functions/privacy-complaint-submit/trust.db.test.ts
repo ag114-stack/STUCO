@@ -256,7 +256,8 @@ dbTest("partner-apply: applies, 18+ gate, taken code", async (s) => {
     assertEquals(under.error?.code, "age_confirmation_required");
     assertEquals(under.error?.details?.["min_age"], 18);
 
-    // An unknown city is a 422 on the field, never a foreign-key 500.
+    // An unknown city is svc_partner_apply's 422 on the field (0021 fn_integ #19), never a
+    // foreign-key 500.
     const unknownCity = await call(partnerOptions, partnerHandler, {
       body: { ...application, city_id: crypto.randomUUID() },
       user: me,
@@ -302,7 +303,26 @@ dbTest("report-create and appeal-submit: real SQL refusals for a user with no ri
     assertEquals(report.status, 403);
     assertEquals(report.error?.code, "account_inactive");
 
-    // An unknown business is refused by the handler with 404, never a foreign-key 500.
+    // With an active student profile, an unknown business is create_report's 404 (0021 fn_integ
+    // #19), never a foreign-key 500.
+    const cities = await json<{ id: string }[]>(await service(s, "/rest/v1/cities?select=id&limit=1"));
+    await json(
+      await service(s, "/rest/v1/profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          id: me.id,
+          first_name: "Trust",
+          last_name: "Test",
+          date_of_birth: "2004-01-01",
+          login_email: me.email,
+          student_intent: false,
+          show_student_offers: false,
+          tier: "member",
+          home_city_id: cities[0]?.id,
+          terms_version: "test-v1",
+        }),
+      }),
+    );
     const unknownBusiness = await call(reportOptions, reportHandler, {
       body: { reason: "wrong_info", business_id: crypto.randomUUID() },
       user: me,

@@ -57,8 +57,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Raw invite token as svc_create_invite really makes it: `private.random_token(24)` (0017), i.e.
  * 48 lower-case hex characters. Same pattern as invite-send's schema (Part 2 §9.5 still says
  * `string(43)`; reported as a spec fix, and a shared @stuco/core pattern as a follow-up).
- * NOTE: the 0017 `team.invite` enqueue does not put the token in the payload yet (reported as a
- * DB change), so until it does every emailed invite falls back to "open the app" copy.
+ * The `team.invite` payload carries the token since 0021 (fn_integ #1); SQL blanks it once the
+ * message is final. A payload without one falls back to "open the app" copy.
  */
 export const INVITE_TOKEN = /^[0-9a-f]{32,128}$/;
 
@@ -443,6 +443,22 @@ const TEMPLATES: Readonly<Record<string, Template>> = {
       ],
       title: "Student Guarantee: 6 free months added",
       body: `Your plan now renews on ${on}.`,
+    };
+  },
+
+  // 0021 fn_integ #10: svc_close_business queues this for every owner and manager (Appendix A §A5).
+  "business.closed": (p) => {
+    const name = str(p, "business_name", 80);
+    const subject =
+      name === null ? "Your business has been closed on STUCO" : `${name} has been closed on STUCO`;
+    return {
+      subject,
+      paragraphs: [
+        "The business account has been closed. Its offers have ended, its staff devices have been signed out, and any stamps and unclaimed rewards have expired.",
+        "Owner and manager accounts are removed 30 days after closing. If you didn't expect this, contact STUCO support.",
+      ],
+      title: subject,
+      body: "Its offers have ended and staff devices have been signed out.",
     };
   },
 

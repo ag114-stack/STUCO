@@ -13,20 +13,15 @@
 //      `last_owner` or `not_found` → the user is skipped. It anonymises the user's rows, writes
 //      the deletion ledger, queues every analytics_id in `private.analytics_deletions` and
 //      returns the storage paths to remove.
-//   2. Storage: each returned path is removed from the `case-attachments` (report photos) and
-//      `id-photos` (ID photos, P2) buckets (database.md retention table). The paths are not
-//      bucket-qualified, so both buckets are tried; a missing object or bucket is "nothing to
-//      delete". Every safe path is removed even when another path is refused by
-//      safeStoragePath; only the refused or failed paths are left behind. A storage failure
-//      keeps the auth user for this run (counted as failed).
-//      KNOWN GAP (reported as a DB change): svc_prepare_account_deletion clears
-//      `reports.photo_path` and `verifications.id_image_path` in the same transaction that
-//      returns them, so a later run CANNOT retry a failed removal: it gets an empty list and
-//      deletes the auth user, and the files stay in Storage. Until SQL keeps the paths in a
-//      pending ledger (with a confirm RPC, like `analytics_deletions`), each run that leaves
-//      paths behind writes one `audit_log` row (action `account.storage_orphaned`, entity
-//      `storage.objects`, no entity id) holding only the count, so operators can find these
-//      cases. No path, user id or bucket name is written.
+//   2. Storage (storage.ts): every object SQL returns (`storage_objects`, bucket-qualified, from
+//      `private.storage_deletions`; 0021 fn_integ #20) is removed from its bucket and confirmed
+//      with `svc_confirm_storage_deletion`. SQL records the objects BEFORE it clears
+//      `reports.photo_path` / `verifications.id_image_path`, and returns every object of this
+//      person still pending, so a removal that failed on an earlier run is retried here, and by
+//      the daily `retention_storage` sweep, instead of being orphaned. A Storage failure is
+//      counted (`failed`) and left pending in the ledger; it no longer holds back the account
+//      deletion, because the ledger, not the auth user, is what keeps the retry alive. (The old
+//      `account.storage_orphaned` audit count is gone.)
 //   3. PostHog (decision E): every unconfirmed analytics_id from
 //      svc_pending_analytics_deletions (this run's and any earlier failures) is deleted with one
 //      bulk call (_shared/posthog.ts, EU host), then confirmed with
@@ -38,7 +33,8 @@
 //      longer has (404) was already deleted, which counts as done.
 //
 // Counters: `processed` = users deleted, `skipped` = users not (or no longer) due, `failed` =
-// users whose storage or auth step failed, plus analytics ids whose PostHog deletion failed.
+// users whose prepare or auth step failed, plus Storage objects left pending and analytics ids
+// whose PostHog deletion failed.
 
 import { z } from "zod";
 import type { RequestContext } from "../_shared/context.ts";
@@ -46,19 +42,17 @@ import { rpc, serviceClient } from "../_shared/db.ts";
 import { ApiError } from "../_shared/errors.ts";
 import { deletePosthogPersons, POSTHOG_BULK_DELETE_MAX } from "../_shared/posthog.ts";
 import { emptyCounts, errorCode, type JobCounts, parseRpc, UuidLike } from "./common.ts";
+import { deleteStorageObjects, StorageObject } from "./storage.ts";
 
-/** Buckets that hold personal files (database.md retention table). */
-export const PERSONAL_BUCKETS = ["case-attachments", "id-photos"] as const;
 /** Analytics ids handled per run (svc_pending_analytics_deletions default). */
 export const ANALYTICS_BATCH = 200;
-/** Storage `remove` accepts up to 1000 paths per call. */
-const STORAGE_CHUNK = 1000;
-
 /** Refusals from svc_prepare_account_deletion that mean "not due": skip, never fail. */
 const NOT_DUE = new Set(["deletion_not_due", "last_owner", "not_found"]);
 
+/** `svc_prepare_account_deletion` result (0021 §16; `storage_objects` since fn_integ #20). */
 export const PrepareResult = z.object({
   storage_paths: z.array(z.string()),
+  storage_objects: z.array(StorageObject),
   kind: z.enum(["student", "business_user"]),
   analytics_ids: z.array(UuidLike).optional(),
 });
@@ -66,88 +60,6 @@ export const PrepareResult = z.object({
 export const PendingAnalytics = z.array(
   z.object({ analytics_id: UuidLike, subject_kind: z.string(), attempts: z.number().int() }),
 );
-
-/** A storage object path we are willing to send to the Storage API. */
-export function safeStoragePath(path: string): boolean {
-  return (
-    path.length > 0 &&
-    path.length <= 1024 &&
-    !path.startsWith("/") &&
-    !path.split("/").some((segment) => segment === ".." || segment === "." || segment === "") &&
-    ![...path].some((ch) => {
-      const code = ch.codePointAt(0) ?? 0;
-      return code < 0x20 || code === 0x7f || ch === "\\";
-    })
-  );
-}
-
-function bucketMissing(error: unknown): boolean {
-  const e = error as { status?: unknown; statusCode?: unknown; code?: unknown };
-  return e.statusCode === "404" || e.status === 404 || e.code === "NoSuchBucket";
-}
-
-/** Outcome of the storage step for one user. */
-export interface StorageRemoval {
-  /** Paths refused by safeStoragePath (never sent to Storage). */
-  readonly unsafe: number;
-  /** Safe paths whose removal failed in at least one bucket. */
-  readonly failed: number;
-}
-
-/** Action of the audit row that counts files a deletion run had to leave behind. */
-export const STORAGE_ORPHAN_ACTION = "account.storage_orphaned";
-
-/**
- * Removes the paths from every personal bucket. Safe paths are always removed, even when some
- * other path is refused; the result counts what was left behind.
- */
-export async function removeStoragePaths(
-  ctx: RequestContext,
-  paths: readonly string[],
-): Promise<StorageRemoval> {
-  const accepted = paths.filter(safeStoragePath);
-  const unsafe = paths.length - accepted.length;
-  const safe = [...new Set(accepted)];
-  if (safe.length === 0) return { unsafe, failed: 0 };
-  const storage = serviceClient(ctx).storage;
-  const failed = new Set<string>();
-  for (const bucket of PERSONAL_BUCKETS) {
-    for (let i = 0; i < safe.length; i += STORAGE_CHUNK) {
-      const chunk = safe.slice(i, i + STORAGE_CHUNK);
-      let removed: boolean;
-      try {
-        const { error } = await storage.from(bucket).remove(chunk);
-        removed = !error || bucketMissing(error);
-      } catch {
-        removed = false;
-      }
-      if (!removed) for (const path of chunk) failed.add(path);
-    }
-  }
-  return { unsafe, failed: failed.size };
-}
-
-/**
- * Records how many files this run left behind (see the header: SQL has already forgotten the
- * paths). Count only: no path, user id or bucket. Best effort, never changes the counters.
- */
-async function recordStorageOrphans(ctx: RequestContext, orphaned: number): Promise<void> {
-  if (orphaned <= 0) return;
-  try {
-    await serviceClient(ctx)
-      .from("audit_log")
-      .insert({
-        actor_type: "system",
-        action: STORAGE_ORPHAN_ACTION,
-        entity: "storage.objects",
-        entity_id: null,
-        after: { storage_orphaned: orphaned },
-        request_id: ctx.requestId,
-      });
-  } catch {
-    // Ignored on purpose (best effort).
-  }
-}
 
 /** Deletes the auth user. A user Auth no longer has counts as deleted. */
 async function deleteAuthUser(ctx: RequestContext, userId: string): Promise<boolean> {
@@ -204,7 +116,6 @@ export async function runDeletionJob(ctx: RequestContext, userIds: readonly stri
   const counts = emptyCounts();
   const service = serviceClient(ctx);
   const ready: string[] = [];
-  let orphaned = 0;
 
   for (const userId of [...new Set(userIds.map((id) => id.toLowerCase()))]) {
     let prepared: z.output<typeof PrepareResult>;
@@ -219,20 +130,10 @@ export async function runDeletionJob(ctx: RequestContext, userIds: readonly stri
       else counts.failed += 1;
       continue;
     }
-    let removal: StorageRemoval;
-    try {
-      removal = await removeStoragePaths(ctx, prepared.storage_paths);
-    } catch {
-      removal = { unsafe: 0, failed: prepared.storage_paths.length };
-    }
-    const left = removal.unsafe + removal.failed;
-    if (left === 0) ready.push(userId);
-    else {
-      orphaned += left;
-      counts.failed += 1;
-    }
+    // Failures stay pending in the ledger and are retried (header step 2): never a blocker.
+    counts.failed += (await deleteStorageObjects(ctx, prepared.storage_objects)).failed;
+    ready.push(userId);
   }
-  await recordStorageOrphans(ctx, orphaned);
 
   // PostHog before the auth deletion (Appendix A1 order). The ledger already holds the ids,
   // so a failure here is retried later and never blocks the account deletion.

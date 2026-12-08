@@ -18,22 +18,20 @@
 //      no `location` → 422 `validation_failed` (`location`); then the method A rules: stale fix
 //      → `location_stale`, `svc_geofence_result`, and the raw sample recorded BEFORE the reveal
 //      (D50; 0021 §6). For any other offer a sent location is ignored and never stored.
-//   8. Branch-only till codes: the geofence verdict is applied HERE, before reveal_code, with
-//      redeem_offer's own rule (0021 redeem_offer: `confirmed` passes; `unconfirmed` passes only
-//      when the business's `allow_unconfirmed_location` is on, else `location_unconfirmed`;
-//      anything else `too_far`). reveal_code's re-show path returns the earlier code before
-//      redeem_offer runs, so without this a student 2 km away could re-show a branch-only code
-//      (review finding redeem-spec-2). The refusal is attached to the sample first.
-//   9. `reveal_code(p_user, offer, branch, key, geo, distance, accuracy)`. SQL decides
+//   8. `reveal_code(p_user, offer, branch, key, geo, distance, accuracy)`. SQL decides
 //      `method_not_supported`, `branch_required`, `tier_locked` (students-only codes never go to
 //      unverified users), every §2.5 refusal, `too_far` / `location_unconfirmed` for branch-only
-//      codes, quantity and limits.
-//  10. `svc_attach_location_sample` links a counted reveal or records the refusal code.
+//      codes (redeem_offer's rule: `confirmed` passes, `unconfirmed` only when the business allows
+//      it), quantity and limits. Since 0021 fn_integ #3 the re-show path (`counted: false`)
+//      applies the same account (`account_inactive`), tier, business (`not_live`), branch
+//      (`not_at_branch`) and branch-only geofence rules, so a student 2 km away, suspended, or
+//      whose verification lapsed never sees the code again (review finding redeem-spec-2). The
+//      Edge copy of the geofence rule that used to run before reveal_code is gone.
+//   9. `svc_attach_location_sample` links a counted reveal, or records the refusal code.
 // Refusals `too_far` / `location_unconfirmed` carry `details.fallback = "offer_qr"`.
 //
-// A re-show (`counted: false`) carries no branch name from SQL; it is read from the stored
-// redemption (`redemptions.branch_id`, this student's row only), never from the client's
-// `branch_id` (review finding redeem-security-2).
+// A re-show's `branch_name` comes from SQL: the branch stored on the earlier reveal, never the
+// client's `branch_id` (review finding redeem-security-2, 0021 fn_integ #3).
 //
 // The code is returned to the student only; it is never logged (logger allow-list). It is
 // stored with the idempotent response for 48 h, like the confirmation payload of method A.
@@ -71,12 +69,14 @@ const OfferRow = z
     reveal_only_at_branch: z.boolean(),
     valid_slots: z.unknown(),
     deleted_at: z.string().nullable(),
-    business: z.object({ allow_unconfirmed_location: z.boolean() }),
   })
   .nullable();
 type OfferRow = NonNullable<z.output<typeof OfferRow>>;
 
-/** `reveal_code` (0021 §7): the redeem payload plus `{ code, counted }`, or a re-show. */
+/**
+ * `reveal_code` (0021 §7): the redeem payload plus `{ code, counted }`, or a re-show
+ * `{ code, counted: false, redemption_id, branch_name }` (fn_integ #3).
+ */
 const RevealPayload = z.object({
   code: z.string(),
   counted: z.boolean(),
@@ -87,49 +87,13 @@ const RevealPayload = z.object({
 async function readOffer(ctx: RequestContext, offerId: string): Promise<OfferRow | null> {
   const { data, error } = await serviceClient(ctx)
     .from("offers")
-    .select(
-      "check_method, reveal_only_at_branch, valid_slots, deleted_at, business:businesses(allow_unconfirmed_location)",
-    )
+    .select("check_method, reveal_only_at_branch, valid_slots, deleted_at")
     .eq("id", offerId)
     .maybeSingle();
   if (error) throw apiErrorFromPostgrest(error);
   const row = OfferRow.safeParse(data);
   if (!row.success) throw new ApiError("internal_error", { cause: "offers shape" });
   return row.data === null || row.data.deleted_at !== null ? null : row.data;
-}
-
-/**
- * The branch name of a re-shown till code, read from the earlier redemption itself and only if
- * it is this student's (never from a branch id the client sent). Best effort: display only.
- */
-async function reshownBranchName(
-  ctx: RequestContext,
-  redemptionId: string,
-  userId: string,
-): Promise<string | null> {
-  const { data, error } = await serviceClient(ctx)
-    .from("redemptions")
-    .select("branch:branches(name)")
-    .eq("id", redemptionId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  // Read after the reveal has happened: a failed read must not turn it into an error.
-  if (error) return null;
-  const row = z
-    .object({ branch: z.object({ name: z.string() }).nullable() })
-    .nullable()
-    .safeParse(data);
-  return row.success ? (row.data?.branch?.name ?? null) : null;
-}
-
-/** redeem_offer's geofence rule for branch-only reveals (0021), applied before reveal_code. */
-export function geoRefusal(
-  geo: LocationCheck["geo"],
-  allowUnconfirmed: boolean,
-): "too_far" | "location_unconfirmed" | null {
-  if (geo === "confirmed") return null;
-  if (geo === "unconfirmed") return allowUnconfirmed ? null : "location_unconfirmed";
-  return "too_far";
 }
 
 export const handler: Handler = async (ctx) => {
@@ -155,11 +119,6 @@ export const handler: Handler = async (ctx) => {
         });
       }
       loc = await checkLocation(ctx, user.id, body.branch_id, body.location);
-      const refusal = geoRefusal(loc.geo, offer.business.allow_unconfirmed_location);
-      if (refusal !== null) {
-        await attachSample(ctx, loc.sampleId, user.id, { refusal });
-        throw withLocationFallback(new ApiError(refusal));
-      }
     }
 
     let raw: unknown;
@@ -187,13 +146,11 @@ export const handler: Handler = async (ctx) => {
     }
 
     const till = offer !== null ? offer.check_method === "till_code" : body.branch_id !== null;
-    const name =
-      p.branch_name ?? (till && !p.counted ? await reshownBranchName(ctx, p.redemption_id, user.id) : null);
     const result = RevealCodeRes.safeParse({
       code: p.code,
       counted: p.counted,
       redemption_id: p.redemption_id,
-      branch_name: name,
+      branch_name: p.branch_name ?? null,
       valid_times: offer === null ? null : formatValidTimes(offer.valid_slots),
       copy_hint: till ? "till" : "online",
     });

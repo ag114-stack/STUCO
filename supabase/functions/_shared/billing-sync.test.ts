@@ -311,6 +311,7 @@ Deno.test(
       p_branch: BRANCH,
       p_pending: false,
       p_extra_locations: 1,
+      p_outcome: "paid",
     });
     assertEquals(t.db.rpcCalls("svc_set_branch_billing")[0]?.role, "service");
   },
@@ -326,12 +327,60 @@ Deno.test("syncBranchBilling: a declined card flags billing_pending and never th
   const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
   assertEquals(result.billing_pending, true);
   assertEquals(result.amount_minor, 0);
+  // A declined card is a definite refusal: the claim may be charged again (fn_integ #9).
   assertEquals(t.db.rpcCalls("svc_set_branch_billing")[0]?.args, {
     p_branch: BRANCH,
     p_pending: true,
     p_extra_locations: null,
+    p_outcome: "failed",
   });
   assertEquals(t.net.callsTo("subscription_schedules").length, 0);
+});
+
+// Stage F review security-billing-02: once payment has been attempted, only a declined card
+// is 'failed'; anything unclear leaves the claim open so it can never be charged twice.
+for (const [label, response] of [
+  [
+    "a 5xx at payment",
+    () =>
+      jsonResponse(
+        500,
+        { error: { type: "api_error", message: "test" } },
+        { "Stripe-Should-Retry": "false" },
+      ),
+  ],
+  ["an invoice left unpaid", () => jsonResponse(200, { id: "in_1", object: "invoice", status: "open" })],
+  ["a dropped connection at payment", () => Promise.reject(new TypeError("connection reset"))],
+] as const) {
+  Deno.test(`syncBranchBilling: ${label} leaves the charge claim open (unknown), never failed`, async () => {
+    using t = harness();
+    stubPrices(t);
+    t.net.on("POST", `${API}/invoices/in_1/pay`, response);
+    stubFpCharge(t);
+    t.db.onRpc("svc_branch_billing_quote", quote());
+    t.db.onRpc("svc_set_branch_billing", { branch_id: BRANCH, billing_pending: true });
+    const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
+    assertEquals(result, { billing_pending: true, action: "fp_year1_charge", amount_minor: 0 });
+    assertEquals(
+      t.db.rpcCalls("svc_set_branch_billing").map((c) => c.args),
+      [{ p_branch: BRANCH, p_pending: true, p_extra_locations: null, p_outcome: "unknown" }],
+    );
+  });
+}
+
+Deno.test("syncBranchBilling: a failure before payment is attempted is a definite failure", async () => {
+  using t = harness();
+  stubPrices(t);
+  t.net.on("POST", `${API}/invoiceitems`, () =>
+    stripeErrorResponse(400, "invalid_request_error", "parameter_invalid"),
+  );
+  stubFpCharge(t);
+  t.db.onRpc("svc_branch_billing_quote", quote());
+  t.db.onRpc("svc_set_branch_billing", { branch_id: BRANCH, billing_pending: true });
+  const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
+  assertEquals(result.billing_pending, true);
+  assertEquals(t.net.callsTo("/pay").length, 0);
+  assertEquals(t.db.rpcCalls("svc_set_branch_billing")[0]?.args["p_outcome"], "failed");
 });
 
 Deno.test(
@@ -355,6 +404,7 @@ Deno.test(
       p_branch: BRANCH,
       p_pending: true,
       p_extra_locations: 1,
+      p_outcome: "paid",
     });
   },
 );
@@ -367,6 +417,7 @@ Deno.test("syncBranchBilling: no saved customer, quote failure or record failure
     t.db.onRpc("svc_set_branch_billing", { branch_id: BRANCH, billing_pending: true });
     assertEquals((await syncBranchBilling(t.context("branch-create"), BRANCH)).billing_pending, true);
     assertEquals(stripeWrites(t).length, 0);
+    assertEquals(t.db.rpcCalls("svc_set_branch_billing")[0]?.args["p_outcome"], "failed");
   }
   {
     using t = harness();
@@ -392,7 +443,14 @@ Deno.test("syncBranchBilling: no saved customer, quote failure or record failure
     });
     const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
     assertEquals(result.billing_pending, true);
-    assertEquals(t.db.rpcCalls("svc_set_branch_billing")[1]?.args["p_pending"], true);
+    // correctness-1, security-billing-01: the fallback after a successful charge still reports
+    // the charge, so the paid location is counted and the claim is never settled 'failed'.
+    assertEquals(t.db.rpcCalls("svc_set_branch_billing")[1]?.args, {
+      p_branch: BRANCH,
+      p_pending: true,
+      p_extra_locations: 1,
+      p_outcome: "paid",
+    });
   }
 });
 
@@ -443,56 +501,48 @@ function stubSchedule(t: TestHarness, items: [string, number][]): void {
   );
 }
 
-Deno.test("oneLocationAmountMinor: the quote's amount over its unpaid locations, exactly", () => {
+Deno.test("oneLocationAmountMinor: the quote already prices this branch's one location (fn_integ #9)", () => {
   const q = (o: Record<string, unknown>) => BranchBillingQuote.parse(quote(o));
   assertEquals(oneLocationAmountMinor(q({ amount_minor: 3675, locations: 2, paid_locations: 1 })), 3675);
-  assertEquals(oneLocationAmountMinor(q({ amount_minor: 7350, locations: 3, paid_locations: 1 })), 3675);
-  for (const bad of [
-    { amount_minor: 7351, locations: 3, paid_locations: 1 },
-    { amount_minor: 3675, locations: 1, paid_locations: 1 },
-  ]) {
-    try {
-      oneLocationAmountMinor(q(bad));
-      throw new Error("expected a contract error");
-    } catch (error) {
-      assert(error instanceof ApiError && error.code === "internal_error");
-    }
+  assertEquals(oneLocationAmountMinor(q({ amount_minor: 3675, locations: 3, paid_locations: 1 })), 3675);
+  try {
+    oneLocationAmountMinor({ ...q({}), amount_minor: 36.5 });
+    throw new Error("expected a contract error");
+  } catch (error) {
+    assert(error instanceof ApiError && error.code === "internal_error");
   }
 });
 
-Deno.test(
-  "syncBranchBilling: a quote covering two unpaid locations charges only this branch's one",
-  async () => {
-    // Either another branch-create is in flight, or an earlier branch's charge failed (it
-    // stays billing_pending): the quote prices both, this branch pays only for itself.
-    using t = harness();
-    stubPrices(t);
-    stubFpCharge(t);
-    stubSchedule(t, [
-      ["price_pro_first", 1],
-      ["price_pro_extra", 1],
-      ["price_loyalty", 1],
-    ]);
-    t.db.onRpc(
-      "svc_branch_billing_quote",
-      quote({ amount_minor: 7350, locations: 3, paid_locations: 1, extra_locations_required: 2 }),
-    );
-    t.db.onRpc("svc_set_branch_billing", { branch_id: BRANCH, billing_pending: false });
+Deno.test("syncBranchBilling: with two unpaid locations, only this branch's one is charged", async () => {
+  // Either another branch-create is in flight, or an earlier branch's charge failed (it
+  // stays billing_pending): the quote prices this branch's location only (fn_integ #9).
+  using t = harness();
+  stubPrices(t);
+  stubFpCharge(t);
+  stubSchedule(t, [
+    ["price_pro_first", 1],
+    ["price_pro_extra", 1],
+    ["price_loyalty", 1],
+  ]);
+  t.db.onRpc(
+    "svc_branch_billing_quote",
+    quote({ amount_minor: 3675, locations: 3, paid_locations: 1, extra_locations_required: 2 }),
+  );
+  t.db.onRpc("svc_set_branch_billing", { branch_id: BRANCH, billing_pending: false });
 
-    const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
-    assertEquals(result, { billing_pending: false, action: "fp_year1_charge", amount_minor: 3675 });
-    const item = stripeForm(stripeWrites(t).find((w) => w.url === `${API}/invoiceitems`)!);
-    assertEquals(item.get("amount"), "3675");
-    // Only this branch is cleared, and the paid count is the quote's paid count + this one.
-    assertEquals(
-      t.db.rpcCalls("svc_set_branch_billing").map((c) => c.args),
-      [{ p_branch: BRANCH, p_pending: false, p_extra_locations: 1 }],
-    );
-    // The renewal covers every live location.
-    const schedule = stripeForm(stripeWrites(t).find((w) => w.url.includes("subscription_schedules"))!);
-    assertEquals(schedule.get("phases[0][items][1][quantity]"), "2");
-  },
-);
+  const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
+  assertEquals(result, { billing_pending: false, action: "fp_year1_charge", amount_minor: 3675 });
+  const item = stripeForm(stripeWrites(t).find((w) => w.url === `${API}/invoiceitems`)!);
+  assertEquals(item.get("amount"), "3675");
+  // Only this branch is cleared, and the paid count is the quote's paid count + this one.
+  assertEquals(
+    t.db.rpcCalls("svc_set_branch_billing").map((c) => c.args),
+    [{ p_branch: BRANCH, p_pending: false, p_extra_locations: 1, p_outcome: "paid" }],
+  );
+  // The renewal covers every live location.
+  const schedule = stripeForm(stripeWrites(t).find((w) => w.url.includes("subscription_schedules"))!);
+  assertEquals(schedule.get("phases[0][items][1][quantity]"), "2");
+});
 
 Deno.test(
   "syncBranchBilling: two branch-creates that read the same quote are charged once each",
@@ -505,7 +555,7 @@ Deno.test(
     t.db.onRpc("svc_branch_billing_quote", (args: Record<string, unknown>) =>
       quote({
         branch_id: args["p_branch"],
-        amount_minor: 7350,
+        amount_minor: 3675,
         locations: 3,
         paid_locations: 1,
         extra_locations_required: 2,
@@ -562,14 +612,26 @@ Deno.test("syncBranchBilling: a closed business is never billed", async () => {
   assertEquals(t.db.rpcCalls("svc_set_branch_billing").length, 0);
 });
 
-Deno.test("syncBranchBilling: a quote amount that does not divide is flagged, never guessed", async () => {
+Deno.test("syncBranchBilling: a branch already paid or being charged is never charged again", async () => {
+  for (const reason of ["already_paid", "charge_in_progress"] as const) {
+    using t = harness();
+    stubPrices(t);
+    stubFpCharge(t);
+    t.db.onRpc("svc_branch_billing_quote", quote({ action: "none", amount_minor: 0, reason }));
+    const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
+    assertEquals(result, { billing_pending: false, action: "none", amount_minor: 0 });
+    assertEquals(stripeWrites(t).length, 0);
+  }
+});
+
+Deno.test("syncBranchBilling: a quote for a closed business is never billed", async () => {
   using t = harness();
   stubPrices(t);
-  stubFpCharge(t);
-  t.db.onRpc("svc_branch_billing_quote", quote({ amount_minor: 7351, locations: 3, paid_locations: 1 }));
-  t.db.onRpc("svc_set_branch_billing", { branch_id: BRANCH, billing_pending: true });
+  t.db.onRpc(
+    "svc_branch_billing_quote",
+    quote({ action: "none", amount_minor: 0, reason: "business_closed" }),
+  );
   const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
-  assertEquals(result, { billing_pending: true, action: "fp_year1_charge", amount_minor: 0 });
+  assertEquals(result, { billing_pending: false, action: "business_closed", amount_minor: 0 });
   assertEquals(stripeWrites(t).length, 0);
-  assertEquals(t.db.rpcCalls("svc_set_branch_billing")[0]?.args["p_pending"], true);
 });

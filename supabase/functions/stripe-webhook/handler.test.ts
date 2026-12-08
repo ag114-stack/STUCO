@@ -642,7 +642,7 @@ Deno.test(
     assertEquals((await deliver(t, event("invoice.paid", { id: "in_1" }))).status, 200);
     assertEquals(t.db.rpcCalls("svc_sync_subscription").length, 0);
     const args = t.db.rpcCalls("svc_upsert_invoice")[0]!.args;
-    assertEquals([args["p_kind"], args["p_stripe_subscription"]], ["other", null]);
+    assertEquals([args["p_kind"], args["p_stripe_subscription"]], ["location_change", null]);
   },
 );
 
@@ -772,10 +772,12 @@ Deno.test(
 );
 
 Deno.test(
-  "stripe-webhook: charge.dispute.created re-fetches the dispute and flags it for finance",
+  "stripe-webhook: charge.dispute.created re-fetches the dispute and flags it in SQL (audit + admin queue)",
   async () => {
     const { t } = setup();
     using _ = t;
+    t.db.setTable("businesses", [{ id: BIZ, stripe_customer_id: "cus_1" }]);
+    t.db.onRpc("svc_flag_dispute", { flagged: true, replayed: false });
     t.net.on("GET", `${API}/disputes/dp_1`, () =>
       jsonResponse(200, {
         id: "dp_1",
@@ -790,17 +792,50 @@ Deno.test(
     assertEquals(t.db.rpcCalls("svc_claim_stripe_event")[0]?.args["p_type"], "charge.dispute.created");
     const fetch = t.net.callsTo(`${API}/disputes/dp_1`)[0]!;
     assert(decodeURIComponent(fetch.url).includes("expand[0]=charge"));
-    // Distinguishable from a plain processed event: the row carries the finance flag.
-    assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: "finance_dispute_open" }]);
+    // fn_integ #11: one audit row and an admin:queue broadcast, in SQL.
+    const flag = t.db.rpcCalls("svc_flag_dispute");
+    assertEquals(
+      flag.map((c) => [c.role, c.args]),
+      [["service", { p_charge: "ch_1", p_business: BIZ, p_amount_minor: 9900, p_reason: "fraudulent" }]],
+    );
+    assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: null }]);
     assertEquals(res.logLine?.["entity_id"], BIZ);
   },
 );
 
-Deno.test("stripe-webhook: customer.tax_id.* flags a STUCO customer's VAT number for finance", async () => {
+Deno.test(
+  "stripe-webhook: a dispute whose metadata business SQL does not know is still flagged",
+  async () => {
+    const { t } = setup();
+    using _ = t;
+    t.db.onRpc("svc_flag_dispute", (args: Record<string, unknown>) => {
+      if (args["p_business"] !== null) throw sqlError("not_found");
+      return { flagged: true, replayed: false };
+    });
+    t.net.on("GET", `${API}/disputes/dp_1`, () =>
+      jsonResponse(200, {
+        id: "dp_1",
+        object: "dispute",
+        amount: 500,
+        reason: "general",
+        charge: { id: "ch_9", object: "charge", customer: null, metadata: { business_id: BIZ } },
+      }),
+    );
+    const res = await deliver(t, event("charge.dispute.created", { id: "dp_1", object: "dispute" }));
+    assertEquals(res.status, 200);
+    assertEquals(
+      t.db.rpcCalls("svc_flag_dispute").map((c) => c.args["p_business"]),
+      [BIZ, null],
+    );
+    assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: null }]);
+  },
+);
+
+Deno.test("stripe-webhook: customer.tax_id.* stores a STUCO customer's VAT number in SQL", async () => {
   for (const type of ["customer.tax_id.created", "customer.tax_id.updated"]) {
     const { t } = setup();
     using _ = t;
-    t.db.setTable("businesses", [{ id: BIZ, stripe_customer_id: "cus_1" }]);
+    t.db.onRpc("svc_set_business_vat", { matched: true, changed: true, business_id: BIZ });
     t.net.on("GET", `${API}/tax_ids/txi_1`, () =>
       jsonResponse(200, {
         id: "txi_1",
@@ -813,20 +848,70 @@ Deno.test("stripe-webhook: customer.tax_id.* flags a STUCO customer's VAT number
     );
     const res = await deliver(t, event(type, { id: "txi_1", object: "tax_id", value: "GB123456789" }));
     assertEquals(res.status, 200, type);
-    assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: "finance_vat_number_unstored" }]);
+    assertEquals(
+      t.db.rpcCalls("svc_set_business_vat").map((c) => [c.role, c.args]),
+      [["service", { p_stripe_customer: "cus_1", p_vat_number: "GB123456789" }]],
+    );
+    assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: null }]);
+    assertEquals(res.logLine?.["entity_id"], BIZ);
     t.logs.assertNotContains("GB123456789");
   }
   {
-    // Not a STUCO business customer: a plain processed event.
+    // Not a STUCO business customer: SQL matches nothing, a plain processed event.
     const { t } = setup();
     using _ = t;
-    t.db.setTable("businesses", []);
+    t.db.onRpc("svc_set_business_vat", { matched: false, changed: false });
     t.net.on("GET", `${API}/tax_ids/txi_1`, () =>
-      jsonResponse(200, { id: "txi_1", object: "tax_id", customer: "cus_other", owner: null }),
+      jsonResponse(200, {
+        id: "txi_1",
+        object: "tax_id",
+        type: "eu_vat",
+        value: "IE1234567T",
+        customer: "cus_other",
+        owner: null,
+      }),
     );
     assertEquals((await deliver(t, event("customer.tax_id.created", { id: "txi_1" }))).status, 200);
     assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: null }]);
   }
+  {
+    // Not a VAT number at all: ignored, nothing stored.
+    const { t } = setup();
+    using _ = t;
+    t.net.on("GET", `${API}/tax_ids/txi_1`, () =>
+      jsonResponse(200, {
+        id: "txi_1",
+        object: "tax_id",
+        type: "us_ein",
+        value: "12-3456789",
+        customer: "cus_1",
+      }),
+    );
+    assertEquals((await deliver(t, event("customer.tax_id.created", { id: "txi_1" }))).status, 200);
+    assertEquals(t.db.rpcCalls("svc_set_business_vat").length, 0);
+    assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: null }]);
+  }
+});
+
+Deno.test("stripe-webhook: a VAT number SQL refuses is flagged for finance, not retried", async () => {
+  const { t } = setup();
+  using _ = t;
+  t.db.onRpc("svc_set_business_vat", () => {
+    throw sqlError("validation_failed");
+  });
+  t.net.on("GET", `${API}/tax_ids/txi_1`, () =>
+    jsonResponse(200, {
+      id: "txi_1",
+      object: "tax_id",
+      type: "gb_vat",
+      value: "nonsense!",
+      customer: "cus_1",
+    }),
+  );
+  const res = await deliver(t, event("customer.tax_id.updated", { id: "txi_1" }));
+  assertEquals(res.status, 200);
+  assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: "finance_vat_number_invalid" }]);
+  t.logs.assertNotContains("nonsense!");
 });
 
 // ---------- billing-spec-06/07: the renewal schedule follows current state ----------
@@ -860,6 +945,53 @@ Deno.test(
       assertEquals(t.db.rpcCalls("svc_set_fp_schedule").length, 0);
       assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: null }]);
     }
+  },
+);
+
+Deno.test(
+  "stripe-webhook: a replay SQL answers business_closed (fn_integ #12) creates no renewal",
+  async () => {
+    const { t } = setup();
+    using _ = t;
+    stubCheckout(t, {
+      apply: {
+        replayed: true,
+        applied: false,
+        refund_required: false,
+        reason: "business_closed",
+        business_id: BIZ,
+        locations: 3,
+        stripe_customer_id: "cus_1",
+        stripe_schedule_id: null,
+        year1_end_at: YEAR1_END,
+      },
+    });
+    const res = await deliver(t, checkoutEvent());
+    assertEquals(res.status, 200);
+    assertEquals(stripePosts(t).length, 0);
+    assertEquals(t.db.rpcCalls("svc_set_fp_schedule").length, 0);
+    assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: null }]);
+  },
+);
+
+Deno.test(
+  "stripe-webhook: a close racing the schedule record cancels the new schedule (never bills)",
+  async () => {
+    const { t } = setup();
+    using _ = t;
+    stubCheckout(t);
+    t.db.onRpc("svc_set_fp_schedule", () => {
+      throw sqlError("not_found");
+    });
+    t.net.on("POST", `${API}/subscription_schedules/sub_sched_new/cancel`, () =>
+      jsonResponse(200, { id: "sub_sched_new", object: "subscription_schedule", status: "canceled" }),
+    );
+    const res = await deliver(t, checkoutEvent());
+    assertEquals(res.status, 200);
+    const cancel = stripePosts(t).find((p) => p.url === `${API}/subscription_schedules/sub_sched_new/cancel`);
+    assert(cancel !== undefined);
+    assertEquals(cancel.headers.get("Idempotency-Key"), "stuco:fp-schedule-cancel:sub_sched_new");
+    assertEquals(finishArgs(t), [{ p_id: "evt_test_1", p_error: null }]);
   },
 );
 

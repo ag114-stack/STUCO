@@ -4,7 +4,7 @@
 //
 // POST `{ branch_id, device_name, refresh_of? }` → 201 `{ nonce, expires_at, qr_payload,
 // branch_id, refresh_until }`, where `qr_payload = "stuco-link:1:{nonce}"`. The nonce is made by
-// `public.svc_create_device_link` (0017_service_rpcs.sql:593): 32 random bytes as hex, single
+// `public.svc_create_device_link` (0021 §20A, re-created from 0017): 32 random bytes as hex, single
 // use, expiring after `qr.device_link_seconds` (60 s). The phone shows it as a QR and asks for a
 // new one every 55 s while the screen is open.
 //
@@ -17,14 +17,7 @@
 //      `private.actor_can_manage_branch(…, 'devices')`, which would also let a manager in; the
 //      Edge check narrows that to owners for Bath Lite. It runs before the rate limit so a
 //      stranger cannot use up a business's quota.
-//   4. Free plan device limit (§9.8 `plan_limit`; D27 `plan.free_staff_devices`, seed 1): a
-//      `free` business without `plan_exception` whose live (not revoked) staff devices already
-//      reach the setting → 422 `plan_limit_devices` (the catalogue code `svc_claim_device_link`
-//      raises; not aliased, ADR-017). Same rule as SQL (0017:620-623), read with the service
-//      client, so the owner hears it before a second phone scans. `svc_claim_device_link`
-//      still re-checks at claim, which stays the binding check (a race between two links).
-//      Better: `svc_create_device_link` raising it itself (reported as a database change).
-//   5. Rate limit: 10 per hour per business (RATE_LIMITS["device-link-create"]), counted once
+//   4. Rate limit: 10 per hour per business (RATE_LIMITS["device-link-create"]), counted once
 //      per screen opening, not per 55 s refresh (§9.8). §9.8 has the refresh reuse the same
 //      Idempotency-Key with `refresh: true`, which the harness would answer with a replay or
 //      `idempotency_conflict`, and a client-set `refresh: true` would let the client skip the
@@ -41,11 +34,17 @@
 //      ceil(600 / 55) + 2 = 13 covers the 55 s cadence with room for a retry; a fixed window
 //      can straddle a boundary, so the worst case is 26 nonces per opening. The number is
 //      provisional, recorded with the DEVICE_LINK_SESSION_S open question.
-//   6. withIdempotency → `svc_create_device_link`.
+//   5. withIdempotency → `svc_create_device_link` (0021 §20A, fn_integ #7). SQL re-checks the
+//      caller, answers `not_found` for a missing or closed branch or business, and applies the
+//      Free plan device limit (§9.8 `plan_limit`; D27 `plan.free_staff_devices`, seed 1): a
+//      `free` business without `plan_exception` whose live staff devices already reach the
+//      setting → 422 `plan_limit_devices` (the catalogue code, not aliased, ADR-017), before a
+//      link is shown. `svc_claim_device_link` re-checks at claim for races between two links.
+//      The Edge copy of that rule (a table read before the rate limit) is gone.
 // No kill switch applies.
 
 import { z } from "zod";
-import { RATE_LIMITS, SETTINGS } from "@stuco/core/constants/index.ts";
+import { RATE_LIMITS } from "@stuco/core/constants/index.ts";
 import { requireUser } from "../_shared/auth.ts";
 import type { RequestContext } from "../_shared/context.ts";
 import { sha256Hex } from "../_shared/crypto.ts";
@@ -91,7 +90,7 @@ export const DeviceLinkCreateRes = z.object({
 });
 export type DeviceLinkCreateRes = z.output<typeof DeviceLinkCreateRes>;
 
-/** `svc_create_device_link` result (0017:603). */
+/** `svc_create_device_link` result (0021 §20A). */
 const SvcLinkResult = z.object({ nonce: z.string().regex(/^[0-9a-f]{32,128}$/), expires_at: z.string() });
 
 const BranchRows = z.array(z.object({ business_id: z.uuid(), deleted_at: z.string().nullable().optional() }));
@@ -144,42 +143,6 @@ async function ownedBranchBusiness(ctx: RequestContext, userId: string, branchId
   return branch.business_id;
 }
 
-const PlanRows = z.array(z.object({ plan: z.string(), plan_exception: z.boolean().nullable().optional() }));
-const DeviceRows = z.array(z.object({ id: z.uuid(), revoked_at: z.string().nullable().optional() }));
-const SettingRows = z.array(z.object({ value: z.unknown() }));
-
-function asInteger(value: unknown): number | null {
-  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value.trim()) : NaN;
-  return Number.isInteger(n) ? n : null;
-}
-
-/** 422 `plan_limit_devices` when a Free business already has its allowance of devices (step 4). */
-async function assertDeviceAllowance(ctx: RequestContext, businessId: string): Promise<void> {
-  const svc = serviceClient(ctx);
-  const plans = await selectRows(
-    svc.from("businesses").select("plan, plan_exception").eq("id", businessId).limit(1),
-    PlanRows,
-    "businesses",
-  );
-  const business = plans[0];
-  if (business === undefined) throw new ApiError("not_allowed");
-  if (business.plan !== "free" || business.plan_exception === true) return;
-
-  const key = "plan.free_staff_devices";
-  const [settings, devices] = await Promise.all([
-    selectRows(svc.from("settings").select("value").eq("key", key).limit(1), SettingRows, "settings"),
-    selectRows(
-      svc.from("staff_devices").select("id, revoked_at").eq("business_id", businessId).is("revoked_at", null),
-      DeviceRows,
-      "staff_devices",
-    ),
-  ]);
-  // Like `private.setting_num(key, default)`: a missing or malformed row uses the seed value.
-  const allowance = asInteger(settings[0]?.value) ?? SETTINGS[key].seed;
-  const live = devices.filter((d) => (d.revoked_at ?? null) === null).length;
-  if (live >= allowance) throw new ApiError("plan_limit_devices");
-}
-
 /** Counts one refresh of the opening `refreshOf`; 429 past REFRESH_LIMIT. */
 async function hitRefreshLimit(ctx: RequestContext, userId: string, refreshOf: string): Promise<void> {
   // Hashed, so the raw Idempotency-Key never reaches `private.rate_limits`.
@@ -225,7 +188,6 @@ export const handler: Handler = async (ctx) => {
   ctx.log.entityId = body.branch_id;
 
   const businessId = await ownedBranchBusiness(ctx, user.id, body.branch_id);
-  await assertDeviceAllowance(ctx, businessId);
   const nowMs = Date.now();
   const inherited = await refreshWindow(ctx, user.id, body.branch_id, body.refresh_of, nowMs);
   if (inherited === null) await enforceRateLimit(ctx, "device-link-create", businessId);

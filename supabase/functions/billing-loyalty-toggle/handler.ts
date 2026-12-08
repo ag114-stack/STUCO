@@ -9,7 +9,7 @@
 //      (owner or billing admin, 0012) decides what is visible: a stranger sees nothing and
 //      falls through to SQL's `not_allowed`. A Pro subscription (a Stripe subscription id, or
 //      plan `pro`) → `feature_disabled`.
-//   3. `svc_set_loyalty_state(p_business, p_enabled, p_actor)` (0021 §12) decides the rest:
+//   3. `svc_set_loyalty_state(p_business, p_enabled, p_actor, p_request)` (0021 §12) decides the rest:
 //      ownership (`not_allowed`), `not_found`, `plan_required` (switching on needs a paid plan;
 //      Free → "Punch cards come with Founding Partner or Loyalty"). Off freezes cards (Reward
 //      ready cards honoured for 30 days); on restores cards frozen under 12 months ago. Audit
@@ -26,8 +26,11 @@
 //      Stripe held before this call as well as from SQL (Stage F review billing-spec-09): on a
 //      retry after a Stripe failure SQL answers `changed: false`, but the schedule still had
 //      the old Loyalty state, so the stored response still reports this request's price change.
-//      Known gap (reported as a DB change): `cards_affected` on such a retry is 0, because
-//      svc_set_loyalty_state does not return the original result on a replay.
+//      `cards_affected` on such a retry is the original toggle's: since 0021 fn_integ #13
+//      svc_set_loyalty_state answers a replay with the latest toggle's `cards_affected` and
+//      `replayed: true`, never 0. A replay is recognised by `p_request` (a hash of this
+//      request's Idempotency-Key, stored on the audit row) and the actor, so a NEW request for
+//      the state Loyalty is already in answers `cards_affected: 0` (Stage F review correctness-2).
 // No rate limit is specified (core RATE_LIMITS note).
 
 import { z } from "zod";
@@ -75,11 +78,12 @@ const SubscriptionRow = z.object({
 });
 type SubscriptionRow = z.output<typeof SubscriptionRow>;
 
-/** `svc_set_loyalty_state` result (private.set_loyalty_state, 0021). */
+/** `svc_set_loyalty_state` result (private.set_loyalty_state, 0021; `replayed` since fn_integ #13). */
 const LoyaltyState = z.object({
   loyalty_enabled: z.boolean(),
   changed: z.boolean(),
   cards_affected: z.number().int(),
+  replayed: z.boolean(),
 });
 
 export const handler: Handler = async (ctx) => {
@@ -102,11 +106,15 @@ export const handler: Handler = async (ctx) => {
       throw new ApiError("feature_disabled"); // decision B: Pro branch not built
     }
 
+    // Opaque hash of this request's Idempotency-Key: SQL stores it on the audit row, so only a
+    // retry of this same request is answered as a replay (Stage F review correctness-2).
+    const requestKey = (await sha256Hex(requireIdempotencyKey(ctx))).slice(0, 40);
     const state = LoyaltyState.safeParse(
       await rpc(serviceClient(ctx), "svc_set_loyalty_state", {
         p_business: body.business_id,
         p_enabled: body.enabled,
         p_actor: user.id,
+        p_request: requestKey,
       }),
     );
     if (!state.success) throw new ApiError("internal_error", { cause: "svc_set_loyalty_state shape" });
@@ -114,7 +122,6 @@ export const handler: Handler = async (ctx) => {
     const fpYear1 = sub !== null && sub.plan === "founding_partner";
     let stripeBefore: RenewalState | null = null;
     if (fpYear1 && sub.stripe_schedule_id !== null) {
-      const requestKey = (await sha256Hex(requireIdempotencyKey(ctx))).slice(0, 40);
       ({ before: stripeBefore } = await updateRenewalSchedule(
         sub.stripe_schedule_id,
         await planPrices(),

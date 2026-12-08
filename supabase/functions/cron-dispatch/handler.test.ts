@@ -14,9 +14,8 @@ import {
   TEST_CRON_SECRET,
 } from "../_shared/testing/mod.ts";
 import { addMonthsUtc } from "./common.ts";
-import { safeStoragePath, STORAGE_ORPHAN_ACTION } from "./deletion.ts";
-import { handler, options, REFUSED_JOBS } from "./handler.ts";
-import { GUARANTEE_CHECKED_ACTION } from "./guarantee.ts";
+import { handler, heartbeatStatus, options, REFUSED_JOBS } from "./handler.ts";
+import { safeStoragePath } from "./storage.ts";
 import { AUDIT_ACTION, LOOKUP_KEYS, mapStripeStatus } from "./reconcile.ts";
 import { created, interceptSupabase, type InterceptedCall, type Interceptor } from "./test_helpers.ts";
 
@@ -31,8 +30,17 @@ const B1 = "b1b1b1b1-0000-4000-8000-0000000000b1";
 const B2 = "b2b2b2b2-0000-4000-8000-0000000000b2";
 const B3 = "b3b3b3b3-0000-4000-8000-0000000000b3";
 
+/** Harnesses whose test registers its own svc_job_heartbeat handler. */
+const customHeartbeat = new WeakSet<TestHarness>();
+
 function run(t: TestHarness, body: unknown, headers: Record<string, string> = CRON_HEADERS) {
+  if (!customHeartbeat.has(t)) t.db.onRpc("svc_job_heartbeat", null);
   return t.invoke(options, handler, { body, headers, client: null, idempotencyKey: null });
+}
+
+/** One ledger object as svc_prepare_account_deletion / svc_pending_storage_deletions return it. */
+function object(id: number, path: string, bucket = "case-attachments") {
+  return { id, bucket, path };
 }
 
 /** A sequence of side effects across RPCs, storage, PostHog and Auth, for order assertions. */
@@ -57,6 +65,7 @@ function deletionSetup(t: TestHarness, s: DeletionSetup = {}) {
     return (
       s.prepare?.(user) ?? {
         storage_paths: [`reports/${user}/photo.jpg`],
+        storage_objects: [object(user === U1 ? 1 : 2, `reports/${user}/photo.jpg`)],
         kind: "student",
         analytics_id: A1,
         analytics_ids: [A1],
@@ -71,6 +80,10 @@ function deletionSetup(t: TestHarness, s: DeletionSetup = {}) {
       attempts: 0,
     })),
   );
+  t.db.onRpc("svc_confirm_storage_deletion", (args) => {
+    seq.push(`storage_confirm:${String(args["p_id"])}:${String(args["p_ok"])}`);
+    return true;
+  });
   t.db.onRpc("svc_confirm_analytics_deletion", (args) => {
     seq.push(`confirm:${String(args["p_analytics_id"])}:${String(args["p_ok"])}`);
     return true;
@@ -149,7 +162,6 @@ Deno.test("cron-dispatch: P1b and LATER jobs are refused with 403 feature_disabl
     { job: "billing_phase_sync" },
     { job: "partner_statements", period: "2027-09" },
     { job: "acting_owner_reminders" },
-    { job: "retention_storage" },
   ];
   assertEquals(REFUSED_JOBS.size, bodies.length);
   for (const body of bodies) {
@@ -171,6 +183,153 @@ Deno.test("cron-dispatch: runs during maintenance and needs no Idempotency-Key",
   assertEquals(res.logLine?.["user_type"], "service");
 });
 
+// ---------- Heartbeats ----------
+
+Deno.test("cron-dispatch: every job that ran writes its dispatch heartbeat with counts only", async () => {
+  using t = createTestHarness();
+  customHeartbeat.add(t);
+  t.db.onRpc("svc_job_heartbeat", null);
+  using _d = deletionSetup(t, { pending: [] }).intercept;
+  const res = await run(t, { job: "account_delete_finalise", user_ids: [U1] });
+  assertEquals(res.status, 200);
+  const beat = t.db.rpcCalls("svc_job_heartbeat");
+  assertEquals(
+    beat.map((c) => [c.role, c.args]),
+    [
+      [
+        "service",
+        {
+          p_job: "account_delete_finalise",
+          p_status: "ok",
+          p_details: { processed: 1, failed: 0, skipped: 0 },
+        },
+      ],
+    ],
+  );
+  // Refused and invalid jobs did not run: no heartbeat.
+  await run(t, { job: "acting_owner_reminders" });
+  await run(t, { job: "nope" });
+  assertEquals(t.db.rpcCalls("svc_job_heartbeat").length, 1);
+});
+
+Deno.test(
+  "cron-dispatch: heartbeat status, a thrown job, and a heartbeat that cannot be written",
+  async () => {
+    assertEquals(heartbeatStatus({ processed: 3, failed: 0, skipped: 1 }), "ok");
+    assertEquals(heartbeatStatus({ processed: 3, failed: 1, skipped: 0 }), "partial");
+    assertEquals(heartbeatStatus({ processed: 0, failed: 2, skipped: 5 }), "error");
+    {
+      // The job throws (the analytics ledger read is fine, the guarantee RPC is not): `error`.
+      using t = createTestHarness();
+      customHeartbeat.add(t);
+      t.db.onRpc("svc_job_heartbeat", null);
+      t.db.onRpc("svc_guarantee_targets", () => {
+        throw sqlError("internal_error");
+      });
+      const res = await run(t, { job: "guarantee_extend", city_id: CITY });
+      assertEquals(res.status, 500);
+      assertEquals(t.db.rpcCalls("svc_job_heartbeat")[0]?.args, {
+        p_job: "guarantee_extend",
+        p_status: "error",
+        p_details: {},
+      });
+    }
+    {
+      // A heartbeat failure never changes the job's answer.
+      using t = createTestHarness();
+      customHeartbeat.add(t);
+      t.db.onRpc("svc_job_heartbeat", () => {
+        throw sqlError("internal_error");
+      });
+      t.db.onRpc("svc_guarantee_targets", []);
+      const res = await run(t, { job: "guarantee_extend", city_id: CITY });
+      assertEquals(res.data, { job: "guarantee_extend", processed: 0, failed: 0, skipped: 0 });
+    }
+  },
+);
+
+// ---------- retention_storage ----------
+
+function retentionSetup(
+  t: TestHarness,
+  pending: Record<string, unknown>[],
+  storage?: (c: InterceptedCall) => Response,
+) {
+  t.db.onRpc("svc_queue_retention_storage", 2);
+  t.db.onRpc("svc_pending_storage_deletions", pending);
+  t.db.onRpc("svc_confirm_storage_deletion", true);
+  return interceptSupabase((call) => {
+    if (call.method === "DELETE" && call.path.startsWith("/storage/v1/object/")) {
+      return storage?.(call) ?? jsonResponse(200, []);
+    }
+    return null;
+  });
+}
+
+Deno.test(
+  "retention_storage: queues expired report photos, then removes and confirms every pending object",
+  async () => {
+    using t = createTestHarness();
+    customHeartbeat.add(t);
+    t.db.onRpc("svc_job_heartbeat", null);
+    using intercept = retentionSetup(t, [
+      { ...object(7, "cases/c1/p.jpg"), reason: "retention", attempts: 0 },
+      { ...object(8, "cases/c2/p.jpg"), reason: "retention", attempts: 0 },
+      { ...object(9, `ids/${U1}/x.jpg`, "id-photos"), reason: "account_deletion", attempts: 2 },
+    ]);
+    const res = await run(t, { job: "retention_storage" });
+    assertEquals(res.status, 200);
+    assertEquals(res.data, { job: "retention_storage", processed: 3, failed: 0, skipped: 0 });
+    assertEquals(t.db.rpcCalls("svc_queue_retention_storage")[0]?.args, { p_limit: 500 });
+    assertEquals(t.db.rpcCalls("svc_pending_storage_deletions")[0]?.args, { p_limit: 200 });
+    assertEquals(
+      intercept.calls.map((c) => [c.path, (c.body as { prefixes: string[] }).prefixes]),
+      [
+        ["/storage/v1/object/case-attachments", ["cases/c1/p.jpg", "cases/c2/p.jpg"]],
+        ["/storage/v1/object/id-photos", [`ids/${U1}/x.jpg`]],
+      ],
+    );
+    assertEquals(
+      t.db.rpcCalls("svc_confirm_storage_deletion").map((c) => c.args["p_id"]),
+      [7, 8, 9],
+    );
+    // The heartbeat carries the queued count too; the response does not.
+    assertEquals(t.db.rpcCalls("svc_job_heartbeat")[0]?.args["p_details"], {
+      processed: 3,
+      failed: 0,
+      skipped: 0,
+      queued: 2,
+    });
+    for (const c of t.db.calls.filter((c) => c.kind === "rpc")) assertEquals(c.role, "service");
+    t.logs.assertNotContains("cases/", "ids/");
+  },
+);
+
+Deno.test("retention_storage: a Storage failure is recorded and left pending (partial)", async () => {
+  using t = createTestHarness();
+  customHeartbeat.add(t);
+  t.db.onRpc("svc_job_heartbeat", null);
+  using _i = retentionSetup(
+    t,
+    [
+      { ...object(7, "cases/c1/p.jpg"), reason: "retention", attempts: 0 },
+      { ...object(9, "ids/u/x.jpg", "id-photos"), reason: "account_deletion", attempts: 0 },
+    ],
+    (call) =>
+      call.path.endsWith("/id-photos") ? jsonResponse(500, { message: "boom" }) : jsonResponse(200, []),
+  );
+  const res = await run(t, { job: "retention_storage" });
+  assertEquals(res.data, { job: "retention_storage", processed: 1, failed: 1, skipped: 0 });
+  assertEquals(
+    t.db.rpcCalls("svc_confirm_storage_deletion").map((c) => c.args),
+    [
+      { p_id: 7, p_ok: true, p_error_code: null },
+      { p_id: 9, p_ok: false, p_error_code: "provider_error" },
+    ],
+  );
+  assertEquals(t.db.rpcCalls("svc_job_heartbeat")[0]?.args["p_status"], "partial");
+});
+
 // ---------- account_delete_finalise / business_user_delete ----------
 
 Deno.test("deletion: prepare → storage → PostHog → confirm → auth delete, in that order", async () => {
@@ -183,10 +342,10 @@ Deno.test("deletion: prepare → storage → PostHog → confirm → auth delete
   assertEquals(seq.steps, [
     `prepare:${U1}`,
     "storage:case-attachments",
-    "storage:id-photos",
+    "storage_confirm:1:true",
     `prepare:${U2}`,
     "storage:case-attachments",
-    "storage:id-photos",
+    "storage_confirm:2:true",
     "posthog",
     `confirm:${A1}:true`,
     `confirm:${A2}:true`,
@@ -230,7 +389,13 @@ Deno.test("deletion: an unexpected prepare error fails that user only", async ()
   const { intercept } = deletionSetup(t, {
     prepare: (user) => {
       if (user === U1) throw sqlError("internal_error");
-      return { storage_paths: [], kind: "student", analytics_id: null, analytics_ids: [] };
+      return {
+        storage_paths: [],
+        storage_objects: [],
+        kind: "student",
+        analytics_id: null,
+        analytics_ids: [],
+      };
     },
     pending: [],
   });
@@ -243,124 +408,101 @@ Deno.test("deletion: an unexpected prepare error fails that user only", async ()
   assertEquals(intercept.calls.filter((c) => c.path.startsWith("/storage/")).length, 0);
 });
 
-Deno.test("deletion: a storage failure keeps that auth user; a missing bucket is not a failure", async () => {
-  using t = createTestHarness();
-  const { intercept } = deletionSetup(t, {
-    pending: [],
-    storage: (call) => {
-      const prefixes = (call.body as { prefixes: string[] }).prefixes;
-      if (call.path.endsWith("/id-photos")) {
-        return jsonResponse(400, {
-          statusCode: "404",
-          error: "Bucket not found",
-          message: "Bucket not found",
-        });
-      }
-      return prefixes.some((p) => p.includes(U1))
-        ? jsonResponse(500, { message: "boom" })
-        : jsonResponse(200, []);
-    },
-  });
-  using _i = intercept;
-  const res = await run(t, { job: "account_delete_finalise", user_ids: [U1, U2] });
-  assertEquals(res.data, { job: "account_delete_finalise", processed: 1, failed: 1, skipped: 0 });
-  assertEquals(intercept.callsTo("DELETE", `/auth/v1/admin/users/${U1}`).length, 0);
-  assertEquals(intercept.callsTo("DELETE", `/auth/v1/admin/users/${U2}`).length, 1);
-});
+Deno.test(
+  "deletion: a storage failure stays pending in the ledger and no longer holds back the auth user",
+  async () => {
+    using t = createTestHarness();
+    const { intercept } = deletionSetup(t, {
+      pending: [],
+      prepare: (user) => ({
+        storage_paths: [],
+        storage_objects: [
+          object(user === U1 ? 11 : 21, `reports/${user}/a.jpg`),
+          object(user === U1 ? 12 : 22, `ids/${user}/b.jpg`, "id-photos"),
+        ],
+        kind: "student",
+        analytics_ids: [],
+      }),
+      storage: (call) => {
+        const prefixes = (call.body as { prefixes: string[] }).prefixes;
+        if (call.path.endsWith("/id-photos")) {
+          // A missing bucket means nothing to delete: confirmed.
+          return jsonResponse(400, {
+            statusCode: "404",
+            error: "Bucket not found",
+            message: "Bucket not found",
+          });
+        }
+        return prefixes.some((p) => p.includes(U1))
+          ? jsonResponse(500, { message: "boom" })
+          : jsonResponse(200, []);
+      },
+    });
+    using _i = intercept;
+    const res = await run(t, { job: "account_delete_finalise", user_ids: [U1, U2] });
+    // Both users are deleted (fn_integ #20: the ledger keeps the retry); U1's photo failed.
+    assertEquals(res.data, { job: "account_delete_finalise", processed: 2, failed: 1, skipped: 0 });
+    assertEquals(intercept.callsTo("DELETE", `/auth/v1/admin/users/${U1}`).length, 1);
+    assertEquals(intercept.callsTo("DELETE", `/auth/v1/admin/users/${U2}`).length, 1);
+    const confirms = t.db.rpcCalls("svc_confirm_storage_deletion").map((c) => c.args);
+    assertEquals(
+      confirms.sort((x, y) => Number(x["p_id"]) - Number(y["p_id"])),
+      [
+        { p_id: 11, p_ok: false, p_error_code: "provider_error" },
+        { p_id: 12, p_ok: true, p_error_code: null },
+        { p_id: 21, p_ok: true, p_error_code: null },
+        { p_id: 22, p_ok: true, p_error_code: null },
+      ],
+    );
+    // No audit row any more: the ledger is the record (no path, bucket or user id written).
+    assertEquals(intercept.callsTo("POST", "/rest/v1/audit_log").length, 0);
+    t.logs.assertNotContains("reports/", "ids/");
+  },
+);
 
-Deno.test("deletion: unsafe storage paths are never sent", async () => {
-  using t = createTestHarness();
-  const { intercept } = deletionSetup(t, {
-    pending: [],
-    prepare: () => ({ storage_paths: ["../other-user/secret.jpg"], kind: "student", analytics_ids: [] }),
-  });
-  using _i = intercept;
-  const res = await run(t, { job: "account_delete_finalise", user_ids: [U1] });
-  assertEquals(res.data, { job: "account_delete_finalise", processed: 0, failed: 1, skipped: 0 });
-  assertEquals(intercept.calls.filter((c) => c.path.startsWith("/storage/")).length, 0);
-  assertEquals(
-    orphanRows(intercept).map((r) => r["after"]),
-    [{ storage_orphaned: 1 }],
-  );
-  assert(safeStoragePath("reports/u/1.jpg"));
-  for (const bad of ["", "/abs", "a//b", "a/./b", "a/../b", "a\\b", "a\u0000b", "x".repeat(1025)]) {
-    assert(!safeStoragePath(bad), bad);
-  }
-});
-
-function orphanRows(i: Interceptor): Array<Record<string, unknown>> {
-  return i
-    .callsTo("POST", "/rest/v1/audit_log")
-    .flatMap((c) => (Array.isArray(c.body) ? c.body : [c.body]) as Array<Record<string, unknown>>)
-    .filter((r) => r["action"] === STORAGE_ORPHAN_ACTION);
-}
-
-Deno.test("deletion: safe paths are still removed when another path is refused", async () => {
+Deno.test("deletion: unsafe storage paths are never sent and are recorded as unsafe_path", async () => {
   using t = createTestHarness();
   const { intercept } = deletionSetup(t, {
     pending: [],
     prepare: (user) => ({
-      storage_paths: [`reports/${user}/a.jpg`, "../other-user/secret.jpg", `reports/${user}/b.jpg`],
+      storage_paths: [],
+      storage_objects: [
+        object(1, `reports/${user}/a.jpg`),
+        object(2, "../other-user/secret.jpg"),
+        object(3, `reports/${user}/b.jpg`),
+      ],
       kind: "student",
       analytics_ids: [],
     }),
   });
   using _i = intercept;
   const res = await run(t, { job: "account_delete_finalise", user_ids: [U1] });
-  // The user is failed for this run (one path was left behind), but every safe path was sent.
-  assertEquals(res.data, { job: "account_delete_finalise", processed: 0, failed: 1, skipped: 0 });
+  assertEquals(res.data, { job: "account_delete_finalise", processed: 1, failed: 1, skipped: 0 });
   const sent = intercept.calls
-    .filter((c) => c.path === "/storage/v1/object/case-attachments")
+    .filter((c) => c.path.startsWith("/storage/"))
     .map((c) => (c.body as { prefixes: string[] }).prefixes);
   assertEquals(sent, [[`reports/${U1}/a.jpg`, `reports/${U1}/b.jpg`]]);
-  const [row] = orphanRows(intercept);
-  assertExists(row);
-  assertEquals(row["after"], { storage_orphaned: 1 });
-  assertEquals(row["entity_id"], null);
-  assertEquals(row["actor_type"], "system");
-  // Count only: no path, user id or bucket in the audit row or the log.
-  assert(!JSON.stringify(row).includes(U1));
-  assert(!JSON.stringify(row).includes("reports/"));
-  t.logs.assertNotContains("reports/");
+  assertEquals(t.db.rpcCalls("svc_confirm_storage_deletion").find((c) => c.args["p_id"] === 2)?.args, {
+    p_id: 2,
+    p_ok: false,
+    p_error_code: "unsafe_path",
+  });
+  assert(safeStoragePath("reports/u/1.jpg"));
+  for (const bad of ["", "/abs", "a//b", "a/./b", "a/../b", "a\\b", "a\u0000b", "x".repeat(1025)]) {
+    assert(!safeStoragePath(bad), bad);
+  }
 });
 
-Deno.test(
-  "deletion: KNOWN GAP — a second run cannot retry a failed storage removal (paths already cleared)",
-  async () => {
-    // Run 1: Storage fails. svc_prepare_account_deletion has already cleared the paths in SQL,
-    // so the auth user is kept but the paths exist nowhere any more; the run records the count.
-    {
-      using t = createTestHarness();
-      const { intercept } = deletionSetup(t, {
-        pending: [],
-        storage: () => jsonResponse(500, { message: "boom" }),
-      });
-      using _i = intercept;
-      const res = await run(t, { job: "account_delete_finalise", user_ids: [U1] });
-      assertEquals(res.data, { job: "account_delete_finalise", processed: 0, failed: 1, skipped: 0 });
-      assertEquals(intercept.callsTo("DELETE", `/auth/v1/admin/users/${U1}`).length, 0);
-      assertEquals(
-        orphanRows(intercept).map((r) => r["after"]),
-        [{ storage_orphaned: 1 }],
-      );
-    }
-    // Run 2: SQL now returns no paths, so nothing is removed and the auth user is deleted. The
-    // file from run 1 is left in Storage for good until the DB ledger change lands.
-    {
-      using t = createTestHarness();
-      const { intercept } = deletionSetup(t, {
-        pending: [],
-        prepare: () => ({ storage_paths: [], kind: "student", analytics_ids: [] }),
-      });
-      using _i = intercept;
-      const res = await run(t, { job: "account_delete_finalise", user_ids: [U1] });
-      assertEquals(res.data, { job: "account_delete_finalise", processed: 1, failed: 0, skipped: 0 });
-      assertEquals(intercept.calls.filter((c) => c.path.startsWith("/storage/")).length, 0);
-      assertEquals(intercept.callsTo("DELETE", `/auth/v1/admin/users/${U1}`).length, 1);
-      assertEquals(orphanRows(intercept), []);
-    }
-  },
-);
+Deno.test("deletion: an object whose confirmation fails is counted as failed", async () => {
+  using t = createTestHarness();
+  const { intercept } = deletionSetup(t, { pending: [] });
+  using _i = intercept;
+  t.db.onRpc("svc_confirm_storage_deletion", () => {
+    throw sqlError("internal_error");
+  });
+  const res = await run(t, { job: "account_delete_finalise", user_ids: [U1] });
+  assertEquals(res.data, { job: "account_delete_finalise", processed: 1, failed: 1, skipped: 0 });
+});
 
 Deno.test(
   "deletion: a PostHog failure is recorded in the ledger and never blocks the auth deletion",
@@ -429,7 +571,7 @@ Deno.test("deletion: business_user_delete runs the same re-checked pipeline, ids
   using t = createTestHarness();
   const { intercept } = deletionSetup(t, {
     pending: [],
-    prepare: () => ({ storage_paths: [], kind: "business_user", analytics_ids: [A1] }),
+    prepare: () => ({ storage_paths: [], storage_objects: [], kind: "business_user", analytics_ids: [A1] }),
   });
   using _i = intercept;
   const res = await run(t, { job: "business_user_delete", user_ids: [U1, U1.toUpperCase()] });
@@ -466,41 +608,7 @@ function schedule(id: string, startIso: string, status = "not_started") {
   };
 }
 
-interface CitySetup {
-  status?: string;
-  deadline?: string | null;
-  appliedAt?: string | null;
-  /** `after.met` of each guarantee.checked row, oldest first; empty means no audit row. */
-  checks?: Array<{ at: string; met: unknown }>;
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-const isoDaysAgo = (days: number) => new Date(Date.now() - days * DAY_MS).toISOString();
-
-function citySetup(t: TestHarness, c: CitySetup = {}) {
-  t.db.setTable("cities", [
-    {
-      id: CITY,
-      status: c.status ?? "live",
-      guarantee_deadline: c.deadline === undefined ? isoDaysAgo(2) : c.deadline,
-      guarantee_applied_at: c.appliedAt === undefined ? isoDaysAgo(1) : c.appliedAt,
-    },
-  ]);
-  t.db.setTable(
-    "audit_log",
-    (c.checks ?? [{ at: isoDaysAgo(1), met: false }]).map((check, index) => ({
-      id: index + 1,
-      action: GUARANTEE_CHECKED_ACTION,
-      entity: "public.cities",
-      entity_id: CITY,
-      at: check.at,
-      after: { target: 2000, verified: 1500, met: check.met },
-    })),
-  );
-}
-
-function guaranteeSetup(t: TestHarness, targets: Record<string, unknown>[], city: CitySetup = {}) {
-  citySetup(t, city);
+function guaranteeSetup(t: TestHarness, targets: Record<string, unknown>[]) {
   t.db.onRpc("svc_guarantee_targets", targets);
   t.db.onRpc("svc_mark_guarantee_extended", null);
 }
@@ -637,59 +745,20 @@ Deno.test("guarantee: a failed database mark is counted as failed", async () => 
   assertEquals(res.data, { job: "guarantee_extend", processed: 0, failed: 1, skipped: 0 });
 });
 
-const NOT_DUE_CITIES: Array<[string, CitySetup]> = [
-  ["the city met its target", { checks: [{ at: isoDaysAgo(1), met: true }] }],
-  [
-    "the latest check met the target (an older one missed)",
-    {
-      checks: [
-        { at: isoDaysAgo(30), met: false },
-        { at: isoDaysAgo(1), met: true },
-      ],
-    },
-  ],
-  ["no guarantee.checked audit row exists", { checks: [] }],
-  ["a malformed met value", { checks: [{ at: isoDaysAgo(1), met: "false" }] }],
-  ["the Guarantee Date has not passed", { deadline: new Date(Date.now() + DAY_MS).toISOString() }],
-  ["the city has no Guarantee Date", { deadline: null }],
-  ["the guarantee was never applied", { appliedAt: null }],
-  ["the city is not live", { status: "paused" }],
-];
-
-for (const [label, city] of NOT_DUE_CITIES) {
-  Deno.test(`guarantee: nothing is extended when ${label}`, async () => {
-    using t = createTestHarness();
-    guaranteeSetup(t, [target(B1, { stripe_subscription_id: "sub_1" })], city);
-    const res = await run(t, { job: "guarantee_extend", city_id: CITY });
-    assertEquals(res.data, { job: "guarantee_extend", processed: 0, failed: 0, skipped: 1 });
-    assertEquals(t.db.rpcCalls("svc_guarantee_targets").length, 0);
-    assertEquals(t.db.rpcCalls("svc_mark_guarantee_extended").length, 0);
-    assertEquals(t.net.callsTo("stripe").length, 0);
-  });
-}
-
-Deno.test("guarantee: an unknown city is skipped; cities and audit_log are read as service", async () => {
+Deno.test("guarantee: SQL decides whether the city is due; an empty target list does nothing", async () => {
+  // fn_integ #21: svc_guarantee_targets returns no rows before the Guarantee Date, or when the
+  // city met its target; the Edge no longer reads cities or audit_log itself.
   using t = createTestHarness();
-  guaranteeSetup(t, [target(B1)]);
-  const other = "c2c2c2c2-0000-4000-8000-0000000000c2";
-  const res = await run(t, { job: "guarantee_extend", city_id: other });
-  assertEquals(res.data, { job: "guarantee_extend", processed: 0, failed: 0, skipped: 1 });
-  assertEquals(t.db.rpcCalls("svc_guarantee_targets").length, 0);
-  const selects = t.db.calls.filter((c) => c.kind === "select");
-  assert(selects.length > 0);
-  for (const c of selects) assertEquals(c.role, "service");
-});
-
-Deno.test("guarantee: the latest missed check qualifies even after an older met check", async () => {
-  using t = createTestHarness();
-  guaranteeSetup(t, [target(B1)], {
-    checks: [
-      { at: isoDaysAgo(30), met: true },
-      { at: isoDaysAgo(1), met: false },
-    ],
-  });
+  guaranteeSetup(t, []);
   const res = await run(t, { job: "guarantee_extend", city_id: CITY });
-  assertEquals(res.data, { job: "guarantee_extend", processed: 1, failed: 0, skipped: 0 });
+  assertEquals(res.data, { job: "guarantee_extend", processed: 0, failed: 0, skipped: 0 });
+  assertEquals(t.db.rpcCalls("svc_guarantee_targets")[0]?.args, { p_city: CITY });
+  assertEquals(t.db.rpcCalls("svc_mark_guarantee_extended").length, 0);
+  assertEquals(t.net.callsTo("stripe").length, 0);
+  assertEquals(
+    t.db.calls.filter((c) => c.kind === "select"),
+    [],
+  );
 });
 
 Deno.test("addMonthsUtc: calendar months with day clamping", () => {

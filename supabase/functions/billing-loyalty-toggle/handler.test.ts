@@ -54,6 +54,7 @@ function setup(
     loyalty_enabled: args["p_enabled"],
     changed: true,
     cards_affected: 12,
+    replayed: false,
   }));
   t.net.on(
     "GET",
@@ -123,7 +124,13 @@ Deno.test(
       },
     });
     const call = t.db.rpcCalls("svc_set_loyalty_state")[0]!;
-    assertEquals(call.args, { p_business: BIZ, p_enabled: false, p_actor: owner.id });
+    // The replay marker is a hash of this request's Idempotency-Key, never the key itself.
+    assertEquals(call.args, {
+      p_business: BIZ,
+      p_enabled: false,
+      p_actor: owner.id,
+      p_request: (await sha256Hex(key)).slice(0, 40),
+    });
     assertEquals(call.role, "service");
     // The subscription was read with the caller's own client (RLS decides visibility).
     const read = t.db.calls.find((c) => c.kind === "select" && c.name === "subscriptions")!;
@@ -164,7 +171,12 @@ Deno.test("billing-loyalty-toggle: switching on adds the Loyalty item back", asy
 Deno.test("billing-loyalty-toggle: no change → no Stripe write and no price change", async () => {
   const { t, owner } = setup();
   using _ = t;
-  t.db.onRpc("svc_set_loyalty_state", { loyalty_enabled: true, changed: false, cards_affected: 0 });
+  t.db.onRpc("svc_set_loyalty_state", {
+    loyalty_enabled: true,
+    changed: false,
+    cards_affected: 0,
+    replayed: false,
+  });
   const res = await t.invoke(options, handler, { body: { business_id: BIZ, enabled: true }, user: owner });
   assertEquals(res.data, { loyalty_enabled: true, cards_affected: 0, price_change: null });
   assertEquals(scheduleWrites(t).length, 0);
@@ -200,8 +212,14 @@ Deno.test("billing-loyalty-toggle: a retry after a Stripe failure completes the 
     });
     assertEquals([first.status, first.error?.code], [503, "dependency_unavailable"]);
     down = false;
-    // SQL already switched it off: the retry sees changed:false but still rebuilds Stripe.
-    t.db.onRpc("svc_set_loyalty_state", { loyalty_enabled: false, changed: false, cards_affected: 0 });
+    // SQL already switched it off: the retry is SQL's replay (changed:false, the original
+    // cards_affected, fn_integ #13) but still rebuilds Stripe.
+    t.db.onRpc("svc_set_loyalty_state", {
+      loyalty_enabled: false,
+      changed: false,
+      cards_affected: 12,
+      replayed: true,
+    });
     const second = await t.invoke(options, handler, {
       body: { business_id: BIZ, enabled: false },
       user: owner,
@@ -210,11 +228,10 @@ Deno.test("billing-loyalty-toggle: a retry after a Stripe failure completes the 
     assertEquals(second.status, 200);
     assertEquals(second.meta?.replayed, undefined);
     // The stored response still reports this request's renewal price change (judged from what
-    // Stripe held), not SQL's `changed: false`. cards_affected is 0 on this retry: SQL does not
-    // return the original result on a replay (known gap, reported as a DB change).
+    // Stripe held), not SQL's `changed: false`, and the original toggle's cards_affected.
     assertEquals(second.data, {
       loyalty_enabled: false,
-      cards_affected: 0,
+      cards_affected: 12,
       price_change: {
         from: { amount_minor: 13930, currency: "GBP" },
         to: { amount_minor: 9030, currency: "GBP" },
@@ -282,7 +299,12 @@ Deno.test(
 Deno.test("billing-loyalty-toggle: Free plan switching off is a no-op with no Stripe call", async () => {
   const { t, owner } = setup([]);
   using _ = t;
-  t.db.onRpc("svc_set_loyalty_state", { loyalty_enabled: false, changed: false, cards_affected: 0 });
+  t.db.onRpc("svc_set_loyalty_state", {
+    loyalty_enabled: false,
+    changed: false,
+    cards_affected: 0,
+    replayed: false,
+  });
   const res = await t.invoke(options, handler, { body: { business_id: BIZ, enabled: false }, user: owner });
   assertEquals(res.data, { loyalty_enabled: false, cards_affected: 0, price_change: null });
   assertEquals(t.net.callsTo("api.stripe.com").length, 0);

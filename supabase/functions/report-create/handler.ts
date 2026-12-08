@@ -26,17 +26,15 @@
 //      purge, so a reporter must never be able to point it at someone else's object.
 //      (backend-supabase.md documents `{case_id}/…`, which cannot exist before the case does;
 //      reported as an open question. The signed upload itself is media-sign, Stage G.)
-//   6. When `business_id` is sent, it must name an existing business → 404 `not_found`.
-//      create_report does not check it, and with no offer or branch to compare against the
-//      unknown id would reach the `cases` insert and fail as a foreign-key violation (500).
-//      Interim guard until create_report checks it itself (reported as a DB change).
-//   7. `public.create_report(p_reporter, …)` through the SERVICE client: it is granted to
+//   6. `public.create_report(p_reporter, …)` through the SERVICE client: it is granted to
 //      service_role only (0014:1514), and the reporter is the verified user id, never a value
 //      from the body. SQL decides everything else: active profile (`account_inactive`), own
-//      redemption (`not_found`), the business (`business_required`, `mismatched_business`),
+//      redemption (`not_found`), the business (`business_required`; since 0021 fn_integ #19 a
+//      `business_id` that names no business is `not_found` rather than a foreign-key 500, so
+//      the Edge no longer reads `businesses` first; `mismatched_business`),
 //      priority (`store_refused` → high) and attaching to an open case for the same offer and
 //      branch within 24 h. It queues `case.business_new` and broadcasts to the admin queue.
-//   8. The RPC result is validated with ReportCreateRes before it is returned.
+//   7. The RPC result is validated with ReportCreateRes before it is returned.
 //
 // The comment, photo path and context are user content: they are never logged (the log line
 // carries the case id only).
@@ -46,8 +44,7 @@ import { ReportCreateReq, ReportCreateRes } from "@stuco/core/schemas/business.t
 import { z } from "zod";
 import { requireUser } from "../_shared/auth.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
-import { ApiError, apiErrorFromPostgrest } from "../_shared/errors.ts";
-import type { RequestContext } from "../_shared/context.ts";
+import { ApiError } from "../_shared/errors.ts";
 import type { Handler, ServeOptions } from "../_shared/http.ts";
 import { withIdempotency } from "../_shared/idempotency.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
@@ -88,18 +85,6 @@ export function isOwnPhotoPath(path: string, userId: string): boolean {
   return match !== null && match[1] === userId.toLowerCase();
 }
 
-/** True when `public.businesses` has a row with this id (read with the service client). */
-async function businessExists(ctx: RequestContext, businessId: string): Promise<boolean> {
-  const { data, error } = await serviceClient(ctx)
-    .from("businesses")
-    .select("id")
-    .eq("id", businessId)
-    .limit(1);
-  if (error) throw apiErrorFromPostgrest(error);
-  if (!Array.isArray(data)) throw new ApiError("internal_error", { cause: "businesses shape" });
-  return data.length === 1;
-}
-
 /** Drops keys whose value is undefined (an unknown `last_error_code`), so SQL never sees them. */
 function compact(context: Record<string, string | undefined>): Record<string, string> {
   return Object.fromEntries(
@@ -118,9 +103,6 @@ export const handler: Handler = async (ctx) => {
         details: { fields: { photo_path: "Upload the photo again." } },
       });
     }
-    if (body.business_id !== undefined && !(await businessExists(ctx, body.business_id))) {
-      throw new ApiError("not_found");
-    }
     const comment = body.comment === undefined || body.comment === "" ? null : body.comment;
 
     const raw = await rpc(serviceClient(ctx), "create_report", {
@@ -134,7 +116,7 @@ export const handler: Handler = async (ctx) => {
       p_photo_path: body.photo_path ?? null,
       p_context: compact(body.context),
     });
-    const parsed = ReportCreateRes.safeParse(raw); // create_report result (0014:1256)
+    const parsed = ReportCreateRes.safeParse(raw); // create_report result (0021 §20A)
     if (!parsed.success) throw new ApiError("internal_error", { cause: "create_report shape" });
     ctx.log.entityId = parsed.data.case_id;
     return ok(parsed.data, { status: 201 });

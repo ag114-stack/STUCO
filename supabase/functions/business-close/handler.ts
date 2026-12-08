@@ -22,12 +22,18 @@
 //      `confirmation_mismatch` (display names are public on brand pages, so nothing leaks).
 //   5. `svc_close_business(p_actor, p_business)` (0021 §15) runs the one transaction: ownership
 //      (`not_allowed`), offers / events / templates ended, staff devices revoked, punch cards
-//      expired (no grace), `deleted_at` set, the 30% discount zeroed for good (D30).
+//      expired (no grace), `deleted_at` set, the 30% discount zeroed for good (D30). Since 0021
+//      fn_integ #10 it also queues the essential `business.closed` email to every owner and
+//      manager (sent by `notify`) and broadcasts `business_closed` on `biz:{id}`, in the same
+//      transaction (Appendix A5 side effects).
 //      An already closed business is a replay, not `already_closed` (Stage F synthesis: keep
 //      the SQL replay, CLAUDE.md rule 2).
 //   6. Clean-up outside the transaction:
-//      - the revoked staff devices' anonymous auth users are deleted (Auth admin API; a user
-//        already gone counts as done; deleting one also removes its staff_devices row);
+//      - every revoked staff device is signed out at once with `svc_sign_out_all(auth user)`
+//        (0021 §20A, fn_integ #17: every session and refresh token deleted in SQL, so the
+//        device is out even while the Auth API is down), then its anonymous auth user is
+//        deleted (Auth admin API; a user already gone counts as done; deleting one also
+//        removes its staff_devices row);
 //      - every live Stripe subscription and FP renewal schedule is cancelled with no refund and
 //        no proration, keys `close-sub:{id}` / `close-sched:{id}` (§A5 "Then cancels the Stripe
 //        subscription or schedule"). One already ended at Stripe is skipped.
@@ -39,9 +45,7 @@
 // the counts are 0 on a replay. `billing_cancelled` is true only when this call actually
 // cancelled at least one Stripe subscription or schedule (one Stripe reports as already ended
 // does not count).
-// Not done yet (reported): A5's side effects "email to owners and managers" and the `biz:{id}`
-// broadcast need svc_close_business to enqueue and broadcast them (a DB change: SQL only
-// broadcasts `device:*` revoked events today); revalidate-web is deferred to Stage G.
+// Not done here: revalidate-web is deferred to Stage G.
 // No rate limit is specified (core RATE_LIMITS note).
 
 import { z } from "zod";
@@ -149,6 +153,20 @@ async function leftovers(
   };
 }
 
+/** `svc_sign_out_all` result (0021 §20A). */
+const SignOutAllResult = z.object({
+  sessions_revoked: z.number().int().min(0),
+  refresh_tokens_revoked: z.number().int().min(0),
+});
+
+/** Ends every session of a staff device's auth user in SQL (no Auth API dependency). */
+async function signOutDevice(ctx: RequestContext, userId: string): Promise<void> {
+  const parsed = SignOutAllResult.safeParse(
+    await rpc(serviceClient(ctx), "svc_sign_out_all", { p_user: userId }),
+  );
+  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_sign_out_all shape" });
+}
+
 async function deleteDeviceUser(ctx: RequestContext, userId: string): Promise<void> {
   const { error } = await serviceClient(ctx).auth.admin.deleteUser(userId);
   if (error === null) return;
@@ -230,7 +248,10 @@ export const handler: Handler = async (ctx) => {
     const count = (done: boolean) => {
       if (done) cancelled += 1;
     };
-    for (const id of work.devices) await deleteDeviceUser(ctx, id).catch((e: unknown) => failures.push(e));
+    for (const id of work.devices) {
+      await signOutDevice(ctx, id).catch((e: unknown) => failures.push(e));
+      await deleteDeviceUser(ctx, id).catch((e: unknown) => failures.push(e));
+    }
     for (const id of work.subscriptions) {
       await cancelSubscription(id).then(count, (e: unknown) => failures.push(e));
     }

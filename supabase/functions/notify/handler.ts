@@ -48,7 +48,8 @@
 //
 // Payload privacy: `verify.code` carries the code and the university address. Its payload is
 // blanked (`p_blank_payload`) as soon as the message is final, and SQL also blanks it on every
-// final state. `team.invite` is blanked the same way, in case a future payload carries a token.
+// final state. `team.invite` carries the raw invite token (0021 fn_integ #1) and is blanked the
+// same way, by this worker and by SQL.
 // Nothing from a payload or a provider response is ever logged.
 
 import { z } from "zod";

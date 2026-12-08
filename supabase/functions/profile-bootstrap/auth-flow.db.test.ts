@@ -1,7 +1,8 @@
 // Integration test for the auth group against the REAL local Supabase stack (Auth, PostgREST,
 // the 0017–0021 RPCs): profile-bootstrap → device-register → verify-uni-start →
-// verify-uni-confirm (wrong code) → account-delete (fresh OTP re-authentication, global
-// sign-out; a same-key retry is 401) → account-delete-cancel. Also: a confirmed email with a
+// verify-uni-confirm (wrong code) → account-delete (fresh OTP re-authentication, every session
+// revoked by svc_sign_out_all; a same-key retry is 401) → signing in again cancels the deletion in the auth hook,
+// so account-delete-cancel finds nothing pending. Also: a confirmed email with a
 // password-only session is refused by profile-bootstrap (Stage F review auth-security-1).
 //
 // Skipped unless STUCO_DB_TESTS=1 is set AND the test has env/net permissions, so the default
@@ -195,11 +196,17 @@ Deno.test({
       assertEquals(delRetry.status, 401);
       assertEquals(delRetry.error?.code, "unauthenticated");
 
-      // account-delete-cancel after signing in again: back to active.
+      // Signing in again is itself the cancellation (Appendix A §A4: "handled inside the auth
+      // hook", 0021 fn_integ #16): the profile is active again, so account-delete-cancel finds
+      // nothing pending.
       const back = await otpSession();
-      const cancel = await call(accountDeleteCancel, { jwt: back });
-      assertEquals(cancel.status, 200, JSON.stringify(cancel.error));
-      assertEquals(cancel.data, { status: "active" });
+      const { data: restored, error: restoredError } = await admin
+        .from("profiles")
+        .select("status, deletion_requested_at")
+        .eq("id", userId)
+        .single();
+      assertEquals(restoredError, null);
+      assertEquals(restored, { status: "active", deletion_requested_at: null });
       const none = await call(accountDeleteCancel, { jwt: back });
       assertEquals(none.error?.code, "not_found");
     } finally {

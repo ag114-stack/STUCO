@@ -18,6 +18,7 @@ import { createHandler } from "../_shared/http.ts";
 import { buildRequest, captureLogs, fakeContext, TEST_CRON_SECRET } from "../_shared/testing/mod.ts";
 import { GuaranteeTargets } from "./guarantee.ts";
 import { PendingAnalytics } from "./deletion.ts";
+import { PendingStorage } from "./storage.ts";
 import { handler, options } from "./handler.ts";
 
 const NAMES = ["STUCO_DB_TESTS", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_ANON_KEY"] as const;
@@ -99,6 +100,31 @@ Deno.test({
       );
       assert(error instanceof ApiError);
       assertEquals(error.code, "not_found");
+
+      // fn_integ #20/#21: the Storage ledger, retention queue and heartbeat writer.
+      PendingStorage.parse(await rpc(service, "svc_pending_storage_deletions", { p_limit: 1 }));
+      assertEquals(
+        await rpc(service, "svc_confirm_storage_deletion", {
+          p_id: 9_000_000_000,
+          p_ok: true,
+          p_error_code: null,
+        }),
+        false,
+      );
+      assertEquals(
+        await rpc(service, "svc_job_heartbeat", {
+          p_job: "db_test",
+          p_status: "ok",
+          p_details: { processed: 1, user_id: "never-stored" },
+        }),
+        null,
+      );
+      const badJob = await rpc(service, "svc_job_heartbeat", { p_job: "Bad Job", p_status: "ok" }).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      assert(badJob instanceof ApiError);
+      assertEquals(badJob.code, "validation_failed");
     }),
 });
 
@@ -119,10 +145,13 @@ Deno.test({
       const business = await dispatch({ job: "business_user_delete", user_ids: [ids[0]] });
       assertEquals((business.data as { skipped: number }).skipped, 1);
 
-      // An unknown city never qualifies: skipped, and the cities/audit_log selects are validated
-      // against the real schema.
+      // An unknown city never qualifies: svc_guarantee_targets returns nothing (fn_integ #21).
       const guarantee = await dispatch({ job: "guarantee_extend", city_id: crypto.randomUUID() });
-      assertEquals(guarantee.data, { job: "guarantee_extend", processed: 0, failed: 0, skipped: 1 });
+      assertEquals(guarantee.data, { job: "guarantee_extend", processed: 0, failed: 0, skipped: 0 });
+
+      // retention_storage runs end to end (queue, sweep); a fresh local database has nothing due.
+      const retention = await dispatch({ job: "retention_storage" });
+      assertEquals(retention.status, 200);
 
       // Validates the PostgREST selects (embedded businesses, branch filters) against the real
       // schema. Stripe is unreachable here, so only the database side is asserted.

@@ -84,50 +84,33 @@ Deno.test("invite-accept: body full_name wins; manager scope comes from team_mem
   assertEquals(t.db.rpcCalls("svc_accept_invite")[0]?.args["p_full_name"], "Sam M");
 });
 
-Deno.test("invite-accept: a SQL replay (kind missing) reads kind from the accept audit row", async () => {
+Deno.test("invite-accept: a SQL replay returns the kind from SQL (fn_integ #4)", async () => {
   using t = createTestHarness();
   const user = setup(t, { metadata: {} });
-  t.db.onRpc("svc_accept_invite", { replayed: true, business_id: BIZ });
-  t.db.setTable("audit_log", [
-    {
-      action: "invite.accept",
-      entity: "public.businesses",
-      entity_id: BIZ,
-      actor_id: user.id,
-      after: { kind: "owner_handover" },
-    },
-  ]);
+  t.db.onRpc("svc_accept_invite", { replayed: true, business_id: BIZ, kind: "owner_handover" });
   const res = await t.invoke(options, handler, { body: { token: TOKEN }, user });
   assertEquals(res.status, 200);
   assertEquals(res.data, { kind: "owner_handover", business_id: BIZ, role: "owner", branch_ids: [BRANCH_A] });
   assertEquals(t.db.rpcCalls("svc_accept_invite")[0]?.args["p_full_name"], null);
+  // Nothing is read from the audit log any more.
+  assertEquals(
+    t.db.calls.filter((c) => c.kind === "select" && c.name === "audit_log"),
+    [],
+  );
 });
 
-Deno.test("invite-accept: a SQL replay with no audit row falls back to the role, never null", async () => {
+Deno.test("invite-accept: an RPC result without kind is a contract break (500)", async () => {
   using t = createTestHarness();
   const user = setup(t);
   t.db.onRpc("svc_accept_invite", { replayed: true, business_id: BIZ });
-  t.db.setTable("audit_log", []);
-  const owner = await t.invoke(options, handler, { body: { token: TOKEN }, user });
-  assertEquals((owner.data as { kind: unknown }).kind, "claim_business");
-  t.db.setTable("team_members", [
-    {
-      business_id: BIZ,
-      user_id: user.id,
-      role: "manager",
-      all_branches: false,
-      removed_at: null,
-      team_member_branches: [{ branch_id: BRANCH_A }],
-    },
-  ]);
-  const manager = await t.invoke(options, handler, { body: { token: TOKEN }, user });
-  assertEquals((manager.data as { kind: unknown }).kind, "manager");
+  const res = await t.invoke(options, handler, { body: { token: TOKEN }, user });
+  assertEquals([res.status, res.error?.code], [500, "internal_error"]);
 });
 
 Deno.test("invite-accept: a SQL replay after the user was removed is 422 invite_used", async () => {
   using t = createTestHarness();
   const user = setup(t);
-  t.db.onRpc("svc_accept_invite", { replayed: true, business_id: BIZ });
+  t.db.onRpc("svc_accept_invite", { replayed: true, business_id: BIZ, kind: "claim_business" });
   t.db.setTable("team_members", []);
   const res = await t.invoke(options, handler, { body: { token: TOKEN }, user });
   assertEquals([res.status, res.error?.code], [422, "invite_used"]);

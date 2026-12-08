@@ -6,16 +6,16 @@
 // 6 months, once per subscription. Never a cash refund.
 //
 // State is re-read, never taken from the body:
-//   - The city must actually have missed its Guarantee (cityQualifies): `cities.status = live`,
-//     `guarantee_deadline <= now()`, `guarantee_applied_at` set, and the latest
-//     `guarantee.checked` audit row for the city (written by job_guarantee_check in the same
-//     transaction) has `after.met = false`. Otherwise the job does nothing (skipped: 1) and
-//     makes no Stripe call, so a manual or mistaken dispatch, or a leaked secret, can never
-//     extend a city that met its target or has not reached its Guarantee Date. (DB follow-up
-//     reported: svc_guarantee_targets should enforce the same check in SQL.)
-//   - svc_guarantee_targets(city) returns only eligible businesses (§10.7 Good Standing: FP plan,
-//     approved, not deleted, subscription `active` — not past_due, not on Free) that have not
-//     been extended yet (`guarantee_extended_at is null`).
+//   - svc_guarantee_targets(city) (0021, fn_integ #21) decides, in SQL, whether the city has
+//     really missed its Guarantee: rows come back only once its Guarantee Date has passed,
+//     `job_guarantee_check` has checked it (`guarantee_applied_at`) and the latest
+//     `guarantee.checked` audit row says the target was missed. Otherwise the set is empty and
+//     nothing is read from Stripe or written, so a manual or mistaken dispatch, or a leaked
+//     secret, can never extend a city early. (The Edge copy of that check, which read `cities`
+//     and `audit_log` itself, is gone.) It returns only eligible businesses (§10.7 Good
+//     Standing: FP plan, approved, not deleted, subscription `active` — not past_due, not on
+//     Free — created by the Guarantee Date) that have not been extended yet
+//     (`guarantee_extended_at is null`).
 //   - The new renewal start is computed from OUR stored date, not Stripe's: FP Year 1
 //     (`stripe_subscription_id` null) uses `year1_end_at`, otherwise `current_period_end`, plus
 //     6 calendar months. A retry after a partial failure therefore asks for the same date.
@@ -42,7 +42,6 @@
 import { z } from "zod";
 import type { RequestContext } from "../_shared/context.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
-import { ApiError, apiErrorFromPostgrest } from "../_shared/errors.ts";
 import { type Stripe, stripeCall, stripeRequestOptions } from "../_shared/stripe.ts";
 import { addMonthsUtc, emptyCounts, type JobCounts, parseRpc, UuidLike } from "./common.ts";
 
@@ -132,78 +131,9 @@ async function extendSubscription(target: Target, subscriptionId: string, to: Da
   return "extended";
 }
 
-/** Audit action written by `private.job_guarantee_check` (0015) for every checked city. */
-export const GUARANTEE_CHECKED_ACTION = "guarantee.checked";
-/** Audit rows read when looking for the latest check (normally exactly one per city). */
-const AUDIT_LOOKBACK = 20;
-
-const CityRow = z.object({
-  id: UuidLike,
-  status: z.string(),
-  guarantee_deadline: z.string().nullable(),
-  guarantee_applied_at: z.string().nullable(),
-});
-
-const CheckedRow = z.object({
-  action: z.string(),
-  entity: z.string(),
-  entity_id: z.string().nullable(),
-  at: z.string(),
-  after: z.unknown(),
-});
-
-/**
- * True only when the city has really missed its Student Guarantee (see the header). Re-read
- * with the service client; rows are filtered again here, so a filter the query did not apply
- * can never let a city through.
- */
-export async function cityQualifies(ctx: RequestContext, cityId: string, now = Date.now()): Promise<boolean> {
-  const service = serviceClient(ctx);
-  const city = await service
-    .from("cities")
-    .select("id, status, guarantee_deadline, guarantee_applied_at")
-    .eq("id", cityId)
-    .limit(1);
-  if (city.error) throw apiErrorFromPostgrest(city.error);
-  const cities = z.array(CityRow).safeParse(city.data);
-  if (!cities.success) throw new ApiError("internal_error", { cause: "cities shape" });
-  const row = cities.data.find((c) => c.id.toLowerCase() === cityId.toLowerCase());
-  if (row === undefined || row.status !== "live") return false;
-  const deadline = Date.parse(row.guarantee_deadline ?? "");
-  if (Number.isNaN(deadline) || deadline > now) return false;
-  if (row.guarantee_applied_at === null || Number.isNaN(Date.parse(row.guarantee_applied_at))) return false;
-
-  const audit = await service
-    .from("audit_log")
-    .select("action, entity, entity_id, at, after")
-    .eq("action", GUARANTEE_CHECKED_ACTION)
-    .eq("entity", "public.cities")
-    .eq("entity_id", cityId)
-    .order("at", { ascending: false })
-    .limit(AUDIT_LOOKBACK);
-  if (audit.error) throw apiErrorFromPostgrest(audit.error);
-  const checks = z.array(CheckedRow).safeParse(audit.data);
-  if (!checks.success) throw new ApiError("internal_error", { cause: "audit_log shape" });
-  const latest = checks.data
-    .filter(
-      (r) =>
-        r.action === GUARANTEE_CHECKED_ACTION &&
-        r.entity === "public.cities" &&
-        r.entity_id?.toLowerCase() === cityId.toLowerCase() &&
-        !Number.isNaN(Date.parse(r.at)),
-    )
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
-  const met = (latest?.after as { met?: unknown } | null | undefined)?.met;
-  return met === false;
-}
-
 /** Runs `guarantee_extend` for one city. */
 export async function runGuaranteeJob(ctx: RequestContext, cityId: string): Promise<JobCounts> {
   const counts = emptyCounts();
-  if (!(await cityQualifies(ctx, cityId))) {
-    counts.skipped += 1; // Not due: nothing is read from Stripe or written anywhere.
-    return counts;
-  }
   const service = serviceClient(ctx);
   const targets = parseRpc(
     GuaranteeTargets,

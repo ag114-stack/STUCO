@@ -338,6 +338,8 @@ Deno.test("notify: a recipient with no profile or business row is looked up in A
 });
 
 Deno.test("notify: team.invite with no recipient goes to the payload address and is blanked", async () => {
+  // 0021 fn_integ #1: the payload carries the raw token, so the email links to the claim page.
+  const token = "0123456789abcdef".repeat(3);
   using t = createTestHarness();
   using _i = setup(t, {
     rows: [
@@ -351,6 +353,7 @@ Deno.test("notify: team.invite with no recipient goes to the payload address and
           kind: "claim_business",
           invite_id: CASE_ID,
           expires_at: "2027-09-01T10:00:00Z",
+          token,
         },
       },
     ],
@@ -358,11 +361,13 @@ Deno.test("notify: team.invite with no recipient goes to the payload address and
   await run(t);
   assertEquals(resendBodies(t)[0]?.to, [OWNER_EMAIL]);
   assertEquals(resendBodies(t)[0]?.subject, "Claim your business on STUCO");
+  assert(JSON.stringify(resendBodies(t)[0]).includes(`/business/claim/${token}`));
   assertEquals(t.db.rpcCalls("svc_check_message")[0]?.args["p_user"], null);
   const f = finishOf(t, 15);
   assertEquals(f["p_status"], "sent");
   assertEquals(f["p_blank_payload"], true);
   t.logs.assertNotContains(OWNER_EMAIL);
+  t.logs.assertNotContains(token);
 });
 
 Deno.test("notify: inbox-only types need no email address and call no provider", async () => {

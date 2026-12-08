@@ -29,36 +29,32 @@
 //      `deletion_requested_at`, and queues the `account.deletion` email. Final deletion is
 //      `cron-dispatch` `account_delete_finalise` after the grace period (D05). The PostHog
 //      person deletion happens there too, not here (decision E).
-//   6. Sign out all devices: Supabase Auth `logout?scope=global` with the caller's token
-//      revokes every session (and refresh token) of the user. GoTrue first loads the session
-//      named in that token and answers 403 `session_not_found` (or 401/404) WITHOUT revoking anything when that one
-//      session has already gone (auth-security-3), so such an answer is NOT taken as success:
-//      the global logout is repeated with `reauth_token`, a live session of the same user that
-//      step 3 has just verified. If that is refused too, or Auth is unreachable or 5xx, the
-//      result is 503 `dependency_unavailable`; nothing is stored, and a retry with the same key
-//      finds the profile already `pending_deletion` (the RPC answers `not_found`), confirms that
-//      from the profile row and signs out again. So the account can never be scheduled for
-//      deletion with devices still signed in. (A revocation keyed by user id rather than by one
-//      session, in SQL over `auth.sessions` / `auth.refresh_tokens`, would remove this
-//      dependency; it has been reported as a DB follow-up.)
+//   6. Sign out all devices: `svc_sign_out_all(p_user)` (0021 §20A, fn_integ #17, service role)
+//      deletes every Auth session and refresh token of the user in SQL, keyed by user id, so it
+//      no longer depends on one live session or on the Auth API being reachable (the old
+//      `logout?scope=global` with the caller's token, then the re-authentication token, is
+//      gone). No refresh succeeds afterwards, and `auth.getUser` refuses the access tokens of
+//      those sessions at once. If the RPC fails the error is a 5xx, nothing is stored, and a
+//      retry with the same key finds the profile already `pending_deletion` (the request RPC
+//      answers `not_found`), confirms that from the profile row and signs out again. So the
+//      account can never be scheduled for deletion with devices still signed in.
 //
 // Retrying after success (auth-spec-01). Step 6 revokes the very sessions a retry would
 // authenticate with, so a retry after a dropped 200 can NEVER reach the stored response: it is
 // refused at step 1 with 401 `unauthenticated` (not stored, by design of the idempotency
 // layer). For this endpoint a 401 after a sent request is the signal that the deletion was done
-// (or that the session ended some other way): the app signs in again and reads the profile
-// status, which shows `pending_deletion` and the grace period; or it sends the request again
-// with a NEW key and fresh re-authentication, which re-confirms from the profile row (step 5's
-// `not_found` path), signs out again and answers 200 `pending_deletion` without requesting a
-// second deletion. Either way no deletion is lost or doubled. The stored response still serves
-// the cases where the session survives (a 4xx business refusal such as `last_owner`).
+// (or that the session ended some other way). Signing in again (any method but a token
+// refresh) cancels the pending deletion inside the auth hook (Appendix A §A4, 0021 fn_integ
+// #16), so the app tells the student their deletion was cancelled by logging in, and a student
+// who still wants to leave asks again with a NEW key and fresh re-authentication, which
+// schedules a new deletion. No deletion is ever doubled. The stored response still serves the
+// cases where the session survives (a 4xx business refusal such as `last_owner`).
 // API Part 1 §4.9 / §1.6 must record this exception; reported for the docs owner.
 //
 // `reason` is free text (D50): it is validated and dropped. svc_request_account_deletion has no
 // parameter for it, and it is never logged or stored by this function.
 // Neither token is ever logged; the log line carries the user id.
 
-import { isAuthSessionMissingError } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireUser } from "../_shared/auth.ts";
 import type { RequestContext } from "../_shared/context.ts";
@@ -100,35 +96,18 @@ async function alreadyPending(ctx: RequestContext, userId: string): Promise<bool
   return (data as { status?: unknown } | null)?.status === "pending_deletion";
 }
 
-type LogoutResult = "signed_out" | "session_gone";
+/** `svc_sign_out_all` result (0021 §20A). */
+const SignOutAllResult = z.object({
+  sessions_revoked: z.number().int().min(0),
+  refresh_tokens_revoked: z.number().int().min(0),
+});
 
-/** One global logout with `jwt`. Throws 503 when Auth is unreachable or fails. */
-async function globalLogout(ctx: RequestContext, jwt: string): Promise<LogoutResult> {
-  let error: unknown;
-  try {
-    ({ error } = await serviceClient(ctx).auth.admin.signOut(jwt, "global"));
-  } catch (thrown) {
-    error = thrown;
-  }
-  if (error === null || error === undefined) return "signed_out";
-  // GoTrue refuses this token's own session without revoking the others. auth-js turns its
-  // 403 `session_not_found` into AuthSessionMissingError (status 400); 401/403/404 cover a
-  // rejected or unknown token.
-  if (isAuthSessionMissingError(error)) return "session_gone";
-  const status = (error as { status?: unknown }).status;
-  if (status === 401 || status === 403 || status === 404) return "session_gone";
-  throw new ApiError("dependency_unavailable", { cause: "auth logout" });
-}
-
-/**
- * Step 6: revokes every session of the user. Tries the caller's token, then the verified
- * re-authentication token; fails closed (503, not stored) when neither session is usable.
- */
-async function signOutEverywhere(ctx: RequestContext, tokens: readonly string[]): Promise<void> {
-  for (const jwt of new Set(tokens)) {
-    if ((await globalLogout(ctx, jwt)) === "signed_out") return;
-  }
-  throw new ApiError("dependency_unavailable", { cause: "auth logout: no live session to sign out with" });
+/** Step 6: revokes every session and refresh token of the user, in SQL. */
+async function signOutEverywhere(ctx: RequestContext, userId: string): Promise<void> {
+  const parsed = SignOutAllResult.safeParse(
+    await rpc(serviceClient(ctx), "svc_sign_out_all", { p_user: userId }),
+  );
+  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_sign_out_all shape" });
 }
 
 export const handler: Handler = async (ctx) => {
@@ -147,7 +126,7 @@ export const handler: Handler = async (ctx) => {
       const isNotFound = thrown instanceof ApiError && thrown.code === "not_found";
       if (!isNotFound || !(await alreadyPending(ctx, user.id))) throw thrown;
     }
-    await signOutEverywhere(ctx, [user.jwt, body.reauth_token]);
+    await signOutEverywhere(ctx, user.id);
     return ok(AccountDeleteRes.parse({ status: "pending_deletion" }));
   });
 };

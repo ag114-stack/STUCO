@@ -22,7 +22,10 @@
 //   5. The device's anonymous auth user is deleted with the Auth admin API so its refresh token
 //      stops working (ADR-007). Safety: it is deleted only when Auth confirms the user is
 //      anonymous; a non-anonymous user is left alone (`session_ended: false`). Already gone →
-//      `session_ended: true`. Auth unreachable or refusing → 503 `dependency_unavailable`,
+//      `session_ended: true`. Deleting the auth user cascades to `staff_devices`; since 0021
+//      (fn_integ #2) `private.device_link_tokens.used_by_device` is `ON DELETE SET NULL`, so a
+//      device linked less than an hour ago (its link token not yet purged) is deleted too
+//      instead of failing on the foreign key. Auth unreachable or refusing → 503 `dependency_unavailable`,
 //      which the idempotency layer does not store, so the app's retry runs steps 4–5 again;
 //      the revocation itself has already taken effect, because every RLS helper reads
 //      `staff_devices.revoked_at`.

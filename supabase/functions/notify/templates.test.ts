@@ -28,6 +28,7 @@ const LAUNCH_TYPES = [
   "billing.renewal_reminder",
   "billing.payment_failed",
   "billing.guarantee_extended",
+  "business.closed",
   "appeal.received",
   "appeal.decided",
   "privacy_complaint.acknowledged",
@@ -151,7 +152,7 @@ Deno.test("templates: invite links only for a well-formed token, and dates in UK
       wrong,
     );
   }
-  // Today's 0017 payload carries no token, so the email falls back to the app.
+  // A payload without a token (or blanked) falls back to the app.
   const noToken = renderMessage("team.invite", { kind: "manager" }, OPTS);
   assert(noToken.ok && noToken.content.text.includes("sign in with this email address"));
   // 23:30 UTC on 31 March 2028 is 1 April in London (BST).
