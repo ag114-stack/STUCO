@@ -119,8 +119,8 @@ export const ERROR_CATALOGUE = {
     message: null,
     presentation: "developer",
     group: "generic",
-    source: `${P1} §2.1, §1.6; 0020`,
-    note: "Same key, different body",
+    source: `${P1} §2.1, §1.6; 0020, 0021 §20B`,
+    note: "Same key, different body; or details.in_progress: the first request with this key is still running (retry with the same key)",
   },
   rate_limited: {
     http: 429,

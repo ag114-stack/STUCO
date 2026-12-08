@@ -74,7 +74,7 @@ export const ScanGraceReward = z.object({
 
 export const ScanRes = z.object({
   session_id: Uuid,
-  expires_at: IsoDateTime, // now + scan.session_minutes (2)
+  expires_at: IsoDateTime, // session row expiry from svc_open_scan_session (database clock, 2 min)
   token_type: z.enum(SCAN_TOKEN_TYPE_VALUES),
   student: StudentBadge, // first name, tier, university. No photo (D04)
   options: z.object({

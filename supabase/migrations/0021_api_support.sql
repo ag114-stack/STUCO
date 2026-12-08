@@ -118,12 +118,36 @@ create table if not exists private.branch_billing_charges (
   amount_minor  integer not null check (amount_minor >= 0),
   claimed_at    timestamptz not null default now(),
   settled_at    timestamptz,
-  outcome       text check (outcome in ('paid', 'failed')),
+  -- 'cancelled' (Stage F review money-07): the business closed between the quote and the
+  -- charge, so nothing was charged and no location is counted.
+  outcome       text check (outcome in ('paid', 'failed', 'cancelled')),
   constraint branch_billing_settled check ((settled_at is null) = (outcome is null))
 );
 create index if not exists branch_billing_charges_open_idx
   on private.branch_billing_charges (business_id) where settled_at is null;
 revoke all on private.branch_billing_charges from public, anon, authenticated;
+
+-- Stage F review (money-04): a refund decision is stored on the reservation, in the same
+-- transaction as svc_apply_founding_partner's refund_required answer, so a redelivered
+-- checkout.session.completed gets the same answer and is never applied after its payment was
+-- refunded (even if the suspension was lifted or a place was freed in between).
+alter table private.fp_reservations add column if not exists refunded_at timestamptz;
+alter table private.fp_reservations add column if not exists refund_reason text;
+alter table private.fp_reservations drop constraint if exists fp_reservations_refund_shape;
+alter table private.fp_reservations add constraint fp_reservations_refund_shape
+  check ((refunded_at is null) = (refund_reason is null)
+         and (refund_reason is null or refund_reason in
+              ('business_inactive', 'already_founding_partner', 'city_not_open', 'fp_sold_out'))
+         and (refunded_at is null or consumed_at is null));
+
+-- Stage F review (money-01): branch-create idempotency in SQL. client_ref is a SHA-256 hex of the
+-- caller and Idempotency-Key (never the raw key), unique per business, so a retry that runs the
+-- action again (after a lost store or a stale claim) returns the branch it already created
+-- instead of inserting another one and billing it again. As offers.client_ref for Quick Create.
+alter table public.branches add column if not exists client_ref text
+  check (client_ref is null or client_ref ~ '^[0-9a-f]{64}$');
+create unique index if not exists branches_business_client_ref_uq
+  on public.branches (business_id, client_ref) where client_ref is not null;
 
 -- Stage F integration (fn_integ #20, #21): Storage objects still to delete. Account deletion
 -- (svc_prepare_account_deletion) and retention_storage (svc_queue_retention_storage) clear the
@@ -203,12 +227,13 @@ drop trigger if exists stamp_marketing_opt_out on public.businesses;
 create trigger stamp_marketing_opt_out before update of marketing_opt_out on public.businesses
   for each row execute function private.tg_stamp_marketing_opt_out();
 
--- Branches: + billing_pending (Part 3 §10.4: set only by billing-sync through a service RPC).
+-- Branches: + billing_pending (Part 3 §10.4: set only by billing-sync through a service RPC),
+-- + client_ref (branch-create idempotency, never changes; Stage F review money-01).
 drop trigger if exists protect_columns on public.branches;
 create trigger protect_columns before update on public.branches for each row
   execute function private.tg_protect_columns(
     'business_id', 'radius_m', 'status', 'address_verified', 'city_id',
-    'moved_from_business_id', 'moved_at', 'deleted_at', 'billing_pending');
+    'moved_from_business_id', 'moved_at', 'deleted_at', 'billing_pending', 'client_ref');
 
 -- Offers (latest list: 0014): + client_ref (Quick Create idempotency key never changes).
 drop trigger if exists protect_columns on public.offers;
@@ -615,6 +640,47 @@ begin
     'options', private.scan_options(s.student_id, s.branch_id, s.offer_id),
     'expires_at', s.expires_at,
     'replayed', true);
+end $$;
+
+-- Re-created from 0013 (same signature, grants kept by CREATE OR REPLACE; Stage F review, CLAUDE.md
+-- rule 1): the result also carries the session row's own `expires_at`, so scan's first response
+-- gives the database's expiry rather than one the Edge Function worked out from its own clock.
+-- It is the value svc_scan_session_replay, private.use_scan_session and the purge job read, so a
+-- replay returns exactly what the first response did. Everything else is identical to 0013.
+create or replace function public.svc_open_scan_session(
+  p_scanner uuid, p_branch uuid, p_student uuid, p_token_type char(1), p_offer uuid default null)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_dev   public.staff_devices;
+  v_biz   uuid;
+  v_id    uuid;
+  v_exp   timestamptz;
+  p       public.profiles;
+  v_uni   text;
+begin
+  select * into v_dev from public.staff_devices where auth_user_id = p_scanner and revoked_at is null;
+  if found then
+    if v_dev.branch_id <> p_branch then perform private.fail('device_not_linked'); end if;
+  elsif not private.actor_can_manage_branch(p_scanner, p_branch, 'any') then
+    perform private.fail('not_allowed');
+  end if;
+
+  select * into p from public.profiles where id = p_student;
+  if not found or p.status <> 'active' then perform private.fail('account_inactive'); end if;
+  select b.business_id into v_biz from public.branches b where b.id = p_branch and b.status = 'active';
+  if v_biz is null then perform private.fail('not_at_branch'); end if;
+  select u.short_name into v_uni from public.universities u where u.id = p.university_id;
+
+  insert into private.scan_sessions (scanner_auth_id, staff_device_id, business_id, branch_id, student_id, token_type, offer_id, expires_at)
+  values (p_scanner, v_dev.id, v_biz, p_branch, p_student, p_token_type, p_offer,
+          now() + make_interval(mins => private.setting_num('scan.session_minutes', 2)::int))
+  returning id, expires_at into v_id, v_exp;
+
+  return jsonb_build_object(
+    'session_id', v_id,
+    'student', jsonb_build_object('first_name', p.first_name, 'tier', p.tier, 'university', v_uni),  -- no photo (D04)
+    'options', private.scan_options(p_student, p_branch, p_offer),
+    'expires_at', v_exp);
 end $$;
 
 -- One round trip for the scan step (P1:825): secret, owner and both statuses (OQ-GAP-22).
@@ -1643,6 +1709,10 @@ end $$;
 -- 'failed' (the only outcome that allows a second charge) is only ever recorded on purpose
 -- (Stage F review correctness-1, security-billing-01/02). 'failed' and 'unknown' keep the branch
 -- flagged and carry no count. A second call for a settled claim changes no count.
+--   'cancelled' (Stage F review money-07) the business closed between the quote and the charge,
+--             so nothing was charged: the claim settles 'cancelled', no location is counted and
+--             the branch is no longer flagged. Requires p_pending = false and no count; a branch
+--             already deleted with its business is accepted (only the claim is settled).
 create or replace function public.svc_set_branch_billing(p_branch uuid, p_pending boolean, p_extra_locations int default null,
                                                          p_outcome text default null)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
@@ -1653,14 +1723,22 @@ declare
                                               then 'paid' else 'unknown' end);
 begin
   if p_extra_locations is not null and p_extra_locations < 0 then perform private.fail('validation_failed'); end if;
-  if v_outcome not in ('paid', 'failed', 'unknown')
-     or (v_outcome <> 'paid' and (not coalesce(p_pending, false) or p_extra_locations is not null)) then
+  if v_outcome not in ('paid', 'failed', 'unknown', 'cancelled')
+     or (v_outcome in ('failed', 'unknown') and (not coalesce(p_pending, false) or p_extra_locations is not null))
+     or (v_outcome = 'cancelled' and (coalesce(p_pending, true) or p_extra_locations is not null)) then
     perform private.fail('validation_failed');
+  end if;
+  perform set_config('stuco.actor_type', 'system', true);
+  if v_outcome = 'cancelled' then
+    update private.branch_billing_charges set settled_at = now(), outcome = 'cancelled'
+     where branch_id = p_branch and settled_at is null;
+    update public.branches set billing_pending = false where id = p_branch returning * into br;
+    if not found then perform private.fail('not_found'); end if;
+    return jsonb_build_object('branch_id', p_branch, 'billing_pending', false);
   end if;
   update public.branches set billing_pending = coalesce(p_pending, false)
    where id = p_branch and deleted_at is null returning * into br;
   if not found then perform private.fail('not_found'); end if;
-  perform set_config('stuco.actor_type', 'system', true);
 
   update private.branch_billing_charges
      set settled_at = now(), outcome = v_outcome
@@ -2111,6 +2189,12 @@ end $$;
 --                              reservation was open (the reservation is NOT consumed and no
 --                              renewal schedule is created);
 --   city_not_open            → the city's published launch_at was withdrawn after reservation.
+-- Stage F review amendments: the refund decision is stored on the reservation (refunded_at,
+-- refund_reason; money-04) and the reservation stops holding a place, so a later call for it
+-- (a redelivered event) answers the same refund_required result and never applies. The First-N
+-- re-check for an expired reservation ignores the business's own other reservations, and
+-- applying ends every other open reservation of the business (money-05), so a business never
+-- competes with itself for the last place nor keeps a second place blocked.
 -- Lock order: reservation → business → city (svc_reserve_fp_place locks only the city).
 drop function if exists public.svc_apply_founding_partner(uuid, text, text, timestamptz, timestamptz);
 create or replace function public.svc_apply_founding_partner(
@@ -2122,9 +2206,10 @@ declare
   b       public.businesses;
   s       public.subscriptions;
   v_pct   int := private.setting_num('plan.fp_lifetime_discount_pct', 30)::int;
-  v_price int;
-  v_start timestamptz;
-  v_end   timestamptz;
+  v_price  int;
+  v_start  timestamptz;
+  v_end    timestamptz;
+  v_reason text;
 begin
   select * into r from private.fp_reservations where id = p_reservation for update;
   if not found then perform private.fail('not_found'); end if;
@@ -2132,6 +2217,12 @@ begin
     perform private.fail('checkout_session_mismatch');
   end if;
   select * into b from public.businesses where id = r.business_id for update;
+  if r.refunded_at is not null then
+    -- money-04: the refund was decided before; the answer never changes.
+    return jsonb_build_object('replayed', true, 'applied', false, 'refund_required', true,
+                              'reason', r.refund_reason, 'business_id', r.business_id,
+                              'locations', r.locations, 'stripe_customer_id', b.stripe_customer_id);
+  end if;
   if r.consumed_at is not null then
     -- 0021 (fn_integ #12): a replay for a business closed since then is refused (applied false,
     -- no refund: the place was honoured), so stripe-webhook never creates a renewal schedule.
@@ -2155,35 +2246,34 @@ begin
 
   -- 0021 review: closed, suspended or rejected while the reservation was open → refund, never apply.
   if b.id is null or b.deleted_at is not null or b.status in ('rejected', 'suspended') then
-    return jsonb_build_object('replayed', false, 'applied', false, 'refund_required', true,
-                              'reason', 'business_inactive', 'business_id', r.business_id,
-                              'locations', r.locations, 'stripe_customer_id', b.stripe_customer_id);
-  end if;
-
+    v_reason := 'business_inactive';
   -- Already Founding Partner from a different reservation: never a second live subscription
   -- (subscriptions_one_live) and never a double charge.
-  if b.founding_partner then
-    return jsonb_build_object('replayed', false, 'applied', false, 'refund_required', true,
-                              'reason', 'already_founding_partner', 'business_id', r.business_id,
-                              'locations', r.locations, 'stripe_customer_id', b.stripe_customer_id);
+  elsif b.founding_partner then
+    v_reason := 'already_founding_partner';
+  else
+    select * into c from public.cities where id = r.city_id for update;   -- serialises with svc_reserve_fp_place
+    if c.launch_at is null then           -- 0021 review: refunded, never a retrying error
+      v_reason := 'city_not_open';
+    -- An expired reservation's seat was released to the place count: re-check First-N. The
+    -- business's own other reservations do not count against it (money-05).
+    elsif r.expires_at < now() and (
+         c.founding_partner_places
+         - (select count(*) from public.businesses x
+            where x.home_city_id = c.id and x.founding_partner and x.deleted_at is null)
+         - (select count(*) from private.fp_reservations x
+            where x.city_id = c.id and x.consumed_at is null and x.expires_at > now()
+              and x.business_id <> r.business_id)) <= 0 then
+      v_reason := 'fp_sold_out';
+    end if;
   end if;
 
-  select * into c from public.cities where id = r.city_id for update;   -- serialises with svc_reserve_fp_place
-  if c.launch_at is null then           -- 0021 review: refunded, never a retrying error
+  if v_reason is not null then
+    update private.fp_reservations
+       set refunded_at = now(), refund_reason = v_reason, expires_at = least(expires_at, now())
+     where id = r.id;
     return jsonb_build_object('replayed', false, 'applied', false, 'refund_required', true,
-                              'reason', 'city_not_open', 'business_id', r.business_id,
-                              'locations', r.locations, 'stripe_customer_id', b.stripe_customer_id);
-  end if;
-
-  -- An expired reservation's seat was released to the place count: re-check First-N.
-  if r.expires_at < now() and (
-       c.founding_partner_places
-       - (select count(*) from public.businesses x
-          where x.home_city_id = c.id and x.founding_partner and x.deleted_at is null)
-       - (select count(*) from private.fp_reservations x
-          where x.city_id = c.id and x.consumed_at is null and x.expires_at > now() and x.id <> r.id)) <= 0 then
-    return jsonb_build_object('replayed', false, 'applied', false, 'refund_required', true,
-                              'reason', 'fp_sold_out', 'business_id', r.business_id,
+                              'reason', v_reason, 'business_id', r.business_id,
                               'locations', r.locations, 'stripe_customer_id', b.stripe_customer_id);
   end if;
   v_start := c.launch_at;
@@ -2203,6 +2293,9 @@ begin
   returning * into s;
 
   update private.fp_reservations set consumed_at = now() where id = r.id;
+  -- money-05: any other open reservation of this business stops holding a place.
+  update private.fp_reservations set expires_at = now()
+   where business_id = r.business_id and consumed_at is null and id <> r.id and expires_at > now();
   perform private.unfreeze_cards(r.business_id);
   insert into public.audit_log (actor_type, action, entity, entity_id, after)
   values ('system', 'billing.fp_activated', 'public.businesses', r.business_id::text,
@@ -2378,9 +2471,11 @@ end $$;
 
 -- charge.refunded (Part 3 §10.2). Stripe's amount_refunded is cumulative, so the larger value
 -- wins and a replay changes nothing. Partner budget subtracts refunds (below).
--- 0021 review: a charge with no recorded invoice (the refund_required paths of
--- svc_apply_founding_partner, or a Year 1 payment-mode Checkout with no invoice) is a no-op
--- {recorded: false, reason: 'no_invoice'}, never an error Stripe would retry for days.
+-- 0021 review: a charge with no recorded invoice is a no-op {recorded: false, reason:
+-- 'no_invoice'}, never an error Stripe would retry for days. Founding Partner Checkouts have
+-- an invoice (stripe-checkout turns on invoice_creation), including the refund_required ones,
+-- so a refund handled before invoice.paid stored the invoice is recorded by stripe-webhook's
+-- invoice.paid handler instead (Stage F review money-03; Stripe's amount is cumulative).
 create or replace function public.svc_record_refund(
   p_stripe_invoice text, p_amount_refunded_minor int, p_refunded_at timestamptz default null)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
@@ -3113,22 +3208,49 @@ end $$;
 -- closed business is not_found (before the owner check, which a closed business's former owner
 -- would still pass); the branch city comes from its location (fn_integ #5). Admin callers
 -- (ADM-69) are Stage G.
-create or replace function public.svc_add_branch(p_actor uuid, p_business uuid, p_branch jsonb)
+-- Stage F review amendments (signature changed, so drop + create):
+--   - p_client_ref (money-01): a SHA-256 hex of the caller and Idempotency-Key. A branch of this
+--     business with the same client_ref is returned as it is (replayed: true, its own slug)
+--     instead of inserting another, so a retry can never create, and bill, a second branch.
+--   - google_place_id is dropped from p_branch (security-branch-create-client-place-id, as
+--     business-signup): a client place id must never make the branch address_verified, nor
+--     squat another business's place, nor answer duplicate_place with that business's id. Every
+--     owner-added branch gets the BP-07 admin address check until places-proxy resolves ids.
+drop function if exists public.svc_add_branch(uuid, uuid, jsonb);
+create or replace function public.svc_add_branch(p_actor uuid, p_business uuid, p_branch jsonb,
+                                                 p_client_ref text default null)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare b public.businesses; v_n int; v_id uuid;
+declare b public.businesses; v_n int; v_id uuid; v_existing public.branches;
 begin
+  if p_client_ref is not null and p_client_ref !~ '^[0-9a-f]{64}$' then
+    perform private.fail('validation_failed');
+  end if;
   select * into b from public.businesses where id = p_business for update;
   if not found or b.deleted_at is not null then perform private.fail('not_found'); end if;
   if not private.actor_is_owner(p_actor, p_business) then perform private.fail('not_allowed'); end if;
+  if p_client_ref is not null then
+    select * into v_existing from public.branches x
+     where x.business_id = p_business and x.client_ref = p_client_ref;
+    if found then
+      return jsonb_build_object('branch_id', v_existing.id, 'slug', v_existing.slug,
+                                'billing_update_required', b.plan in ('founding_partner', 'pro'),
+                                'replayed', true);
+    end if;
+  end if;
   select count(*) into v_n from public.branches
   where business_id = p_business and deleted_at is null and status in ('pending', 'active');
   if b.plan = 'free' and not b.plan_exception and v_n >= private.setting_num('plan.free_locations', 1) then
     perform private.fail('plan_limit_locations');
   end if;
-  v_id := private.insert_branch(p_business, private.branch_with_server_city(p_branch));
+  v_id := private.insert_branch(p_business, private.branch_with_server_city(p_branch) - 'google_place_id');
+  if p_client_ref is not null then
+    update public.branches set client_ref = p_client_ref where id = v_id;
+  end if;
   insert into public.audit_log (actor_id, actor_type, action, entity, entity_id, after)
   values (p_actor, 'business_user', 'branch.add', 'public.branches', v_id::text, jsonb_build_object('business_id', p_business));
-  return jsonb_build_object('branch_id', v_id, 'billing_update_required', b.plan in ('founding_partner', 'pro'));
+  return jsonb_build_object('branch_id', v_id, 'slug', (select x.slug from public.branches x where x.id = v_id),
+                            'billing_update_required', b.plan in ('founding_partner', 'pro'),
+                            'replayed', false);
 end $$;
 
 -- Latest definition: 0017 §3. fn_integ #1: the team.invite payload carries the raw token, so the
@@ -3561,6 +3683,153 @@ begin
 end $$;
 
 -- ============================================================
+-- 20B. Edge idempotency claims (Stage F review: consistency-idem-inflight-duplicates, money-01;
+--      API Part 1 §1.6 "In-flight duplicate"; CLAUDE.md rule 2)
+-- withIdempotency claims a key BEFORE the action runs, so a same-key request that arrives while
+-- the first is still in flight never runs the action a second time (most wrapped actions have no
+-- SQL-level key of their own: svc_add_branch, svc_create_invite, svc_business_signup, ...).
+-- A claim is a pending row (status_code and response null). svc_idempotency_put (0020,
+-- re-created here with the same signature and grants) completes it; svc_idempotency_release
+-- deletes it after a result that must not be stored (5xx, 401, 429, ...). A claim older than
+-- 5 minutes is stale (a worker that crashed or hit its wall-clock limit) and may be taken over,
+-- so a crash never blocks a key for the whole 48 h window. svc_idempotency_get (0020) is
+-- unchanged: a pending row reads as user_matches = true with status_code null.
+-- ============================================================
+alter table private.idempotency_keys alter column status_code drop not null;
+alter table private.idempotency_keys alter column response drop not null;
+alter table private.idempotency_keys drop constraint if exists idempotency_keys_pending_shape;
+alter table private.idempotency_keys add constraint idempotency_keys_pending_shape
+  check ((status_code is null) = (response is null) and (status_code is not null or request_hash is not null));
+
+-- Claims (p_key, p_endpoint) for p_user. {claimed: true} when this call inserted the pending row;
+-- otherwise {claimed: false, user_matches, pending, status_code, response, request_hash} for the
+-- live row. Another user's row returns user_matches = false and nothing else of theirs.
+create or replace function public.svc_idempotency_claim(
+  p_key text, p_endpoint text, p_user uuid, p_request_hash text)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare k private.idempotency_keys; v_n int;
+begin
+  if p_key is null or pg_catalog.length(p_key) not between 16 and 128 then
+    perform private.fail('idempotency_key_required');
+  end if;
+  if p_endpoint is null or p_request_hash is null or p_request_hash !~ '^[0-9a-f]{64}$' then
+    perform private.fail('validation_failed');
+  end if;
+
+  -- Expired results (48 h, as 0020) and stale claims (5 minutes) give the key back.
+  delete from private.idempotency_keys ik
+   where ik.key = p_key and ik.endpoint = p_endpoint
+     and (ik.created_at < pg_catalog.now() - interval '48 hours'
+          or (ik.status_code is null and ik.created_at < pg_catalog.now() - interval '5 minutes'));
+
+  insert into private.idempotency_keys (key, endpoint, user_id, request_hash, status_code, response)
+  values (p_key, p_endpoint, p_user, p_request_hash, null, null)
+  on conflict (key, endpoint) do nothing;
+  get diagnostics v_n = row_count;
+  if v_n = 1 then return pg_catalog.jsonb_build_object('claimed', true); end if;
+
+  select * into k from private.idempotency_keys ik where ik.key = p_key and ik.endpoint = p_endpoint;
+  if not found then
+    -- Released between the insert and the read: the caller tries again.
+    return pg_catalog.jsonb_build_object('claimed', false, 'user_matches', true, 'pending', true,
+      'status_code', null, 'response', null, 'request_hash', p_request_hash);
+  end if;
+  if k.user_id is distinct from p_user then
+    return pg_catalog.jsonb_build_object('claimed', false, 'user_matches', false, 'pending', false,
+      'status_code', null, 'response', null, 'request_hash', null);
+  end if;
+  return pg_catalog.jsonb_build_object('claimed', false, 'user_matches', true,
+    'pending', k.status_code is null, 'status_code', k.status_code, 'response', k.response,
+    'request_hash', k.request_hash);
+end $$;
+
+-- Stores the final response for a key (0020 contract: true when stored, false when another
+-- final row exists; first writer wins). Completes this caller's own pending claim when one
+-- exists (same user and body hash); otherwise inserts as 0020 did.
+create or replace function public.svc_idempotency_put(
+  p_key text, p_endpoint text, p_user uuid, p_request_hash text, p_status_code int, p_response jsonb)
+returns boolean language plpgsql volatile security definer set search_path = '' as $$
+declare v_n int;
+begin
+  if p_key is null or pg_catalog.length(p_key) not between 16 and 128 then
+    perform private.fail('idempotency_key_required');
+  end if;
+  if p_status_code is null or p_response is null then perform private.fail('validation_failed'); end if;
+
+  delete from private.idempotency_keys ik
+  where ik.key = p_key and ik.endpoint = p_endpoint
+    and ik.created_at < pg_catalog.now() - interval '48 hours';
+
+  update private.idempotency_keys ik
+     set status_code = p_status_code::smallint, response = p_response
+   where ik.key = p_key and ik.endpoint = p_endpoint and ik.status_code is null
+     and ik.user_id is not distinct from p_user and ik.request_hash is not distinct from p_request_hash;
+  get diagnostics v_n = row_count;
+  if v_n = 1 then return true; end if;
+
+  insert into private.idempotency_keys (key, endpoint, user_id, request_hash, status_code, response)
+  values (p_key, p_endpoint, p_user, p_request_hash, p_status_code::smallint, p_response)
+  on conflict (key, endpoint) do nothing;
+  get diagnostics v_n = row_count;
+  return v_n = 1;
+end $$;
+
+-- Deletes this caller's own pending claim (same user and body hash) so a retry runs the action
+-- again. A final row is never deleted. True when a claim was removed.
+create or replace function public.svc_idempotency_release(
+  p_key text, p_endpoint text, p_user uuid, p_request_hash text)
+returns boolean language plpgsql volatile security definer set search_path = '' as $$
+declare v_n int;
+begin
+  if p_key is null or pg_catalog.length(p_key) not between 16 and 128 then
+    perform private.fail('idempotency_key_required');
+  end if;
+  delete from private.idempotency_keys ik
+   where ik.key = p_key and ik.endpoint = p_endpoint and ik.status_code is null
+     and ik.user_id is not distinct from p_user and ik.request_hash is not distinct from p_request_hash;
+  get diagnostics v_n = row_count;
+  return v_n = 1;
+end $$;
+
+-- ============================================================
+-- 20C. Keep refunded Founding Partner reservations for Stripe redeliveries (Stage F close-out;
+--      money-04 follow-up). A refund decision is stored on the reservation (refunded_at,
+--      refund_reason) so a redelivered checkout.session.completed replays it. 0015's 1-day purge
+--      of expired, unconsumed reservations would delete that decision, and a redelivery after
+--      a day would get not_found and retry. Same body as 0015 except that refunded reservations
+--      are kept for 30 days after the refund (Stripe redelivers for up to 3 days).
+-- ============================================================
+create or replace function private.job_purge_ephemeral()
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  -- OQ-IMP-03: hard-capped at 24 h here as well as by the settings CHECK (0002).
+  v_loc_h int := least(private.setting_num('retention.location_hours', 24)::int, 24);
+  v jsonb := '{}'::jsonb; n int;
+begin
+  delete from private.used_qr_tokens where used_at < now() - interval '5 minutes';
+  get diagnostics n = row_count; v := v || jsonb_build_object('qr_tokens', n);
+  delete from private.scan_sessions where expires_at < now() - interval '5 minutes';
+  get diagnostics n = row_count; v := v || jsonb_build_object('scan_sessions', n);
+  delete from private.device_link_tokens where expires_at < now() - interval '1 hour';
+  get diagnostics n = row_count; v := v || jsonb_build_object('link_tokens', n);
+  delete from private.verification_codes where expires_at < now() - interval '1 day';
+  delete from private.idempotency_keys where created_at < now() - interval '48 hours';
+  delete from private.rate_limits where window_start < now() - interval '1 day';
+  delete from private.view_dedupe where hour_bucket < now() - interval '2 hours';
+  delete from private.fp_reservations
+   where consumed_at is null and refunded_at is null and expires_at < now() - interval '1 day';
+  delete from private.fp_reservations
+   where consumed_at is null and refunded_at is not null and refunded_at < now() - interval '30 days';
+  -- D06/D50: sign-up device hash kept for the 30-day window + 1 day.
+  delete from private.installation_signups
+   where created_at < now() - make_interval(days => private.setting_num('device.install_hash_retention_days', 31)::int);
+  -- D50: raw swipe coordinates kept for 24 h at most.
+  delete from private.location_samples where created_at < now() - make_interval(hours => v_loc_h);
+  get diagnostics n = row_count; v := v || jsonb_build_object('location_samples', n);
+  return v;
+end $$;
+
+-- ============================================================
 -- 21. Grants
 -- create or replace keeps existing ACLs, but every function created or re-created here is
 -- granted explicitly so the result never depends on earlier loops (0013, 0016, 0017, 0020 do
@@ -3585,7 +3854,9 @@ declare
     -- §20A (Stage F integration amendments)
     'svc_business_signup', 'svc_add_branch', 'svc_create_invite', 'svc_accept_invite', 'svc_create_device_link',
     'create_report', 'svc_sign_out_all', 'svc_flag_dispute', 'svc_set_business_vat', 'svc_job_heartbeat',
-    'svc_queue_retention_storage', 'svc_pending_storage_deletions', 'svc_confirm_storage_deletion'];
+    'svc_queue_retention_storage', 'svc_pending_storage_deletions', 'svc_confirm_storage_deletion',
+    -- §20B (Stage F review amendments)
+    'svc_idempotency_claim', 'svc_idempotency_put', 'svc_idempotency_release'];
 begin
   for f in
     select p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid = p.pronamespace

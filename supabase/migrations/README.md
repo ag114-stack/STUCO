@@ -860,6 +860,10 @@ deployed, so the "Database changes still needed" list from the Stage F Edge Func
   `svc_queue_retention_storage(limit) → int`, `svc_pending_storage_deletions(limit)`,
   `svc_confirm_storage_deletion(id, ok, error_code) → boolean` (#21). All service_role only.
 - Stage F review amendments (2026-12-08, in place):
+  - `private.job_purge_ephemeral` is re-created (§20C) with the 0015 body, except that a
+    refunded, unconsumed Founding Partner reservation is kept for 30 days after `refunded_at`
+    instead of being purged a day after it expires. The stored refund decision then still
+    answers a late Stripe redelivery of `checkout.session.completed` (money-04 follow-up).
   - `svc_set_branch_billing` gained `p_outcome text default null` (`paid` / `failed` / `unknown`;
     correctness-1, security-billing-01/02). `failed`, the only outcome that lets a later quote
     charge the branch again, is recorded only when passed explicitly; with no outcome,
@@ -880,6 +884,43 @@ deployed, so the "Database changes still needed" list from the Stage F Edge Func
     rows whose `last_error_code` is `unsafe_path` (parked for operator review, still pending in
     the ledger), so objects that keep failing never crowd newer ones out of a batch
     (correctness-5). `storage_deletions_pending_idx` is now on `(attempts, requested_at, id)`.
+  - `svc_open_scan_session` re-created from `0013` in §5 (same signature and grants, which
+    `CREATE OR REPLACE` keeps; behaviour otherwise identical): the result also carries
+    `expires_at`, the new `private.scan_sessions` row's own expiry (`now()` +
+    `scan.session_minutes`). scan's first response now gives the database's expiry instead of one
+    the Edge Function worked out from its own clock (CLAUDE.md rule 1), so it is exactly the
+    value `svc_scan_session_replay` returns on a replay, and scan no longer refuses a replay on
+    the Edge clock (SQL answers `session_expired`).
+  - §20B (new; consistency-idem-inflight-duplicates, money-01): `private.idempotency_keys.status_code`
+    and `response` are nullable (a pending claim), with CHECK `idempotency_keys_pending_shape` (both
+    null or both set; a claim carries its body hash). `svc_idempotency_claim(key, endpoint, user, hash)`
+    inserts the pending row or returns the live one (`{claimed: true}`, or `claimed: false` with
+    `user_matches`, `pending`, `status_code`, `response`, `request_hash`; another user's row returns
+    nothing of theirs); expired rows (48 h) and claims older than 5 minutes (a crashed worker) are
+    removed first. `svc_idempotency_put` (re-created from `0020`, same signature and contract) completes
+    the caller's own claim (same user and hash), else inserts as before; it refuses a null status or
+    body. `svc_idempotency_release` deletes the caller's own pending claim, never a final row. All three
+    are `service_role` only (§21). withIdempotency claims before the action, so an in-flight same-key
+    duplicate never runs the action (most wrapped RPCs have no SQL-level key).
+  - `branches.client_ref` (64 lower-case hex) + unique `(business_id, client_ref)`, protected by the
+    branches `protect_columns` trigger (money-01). `svc_add_branch` gained `p_client_ref text default
+    null` (drop + create): a branch of the business with the same client_ref is returned (`replayed:
+    true`, its own `slug`) instead of inserting another; the result now carries `slug` and `replayed`.
+    It also drops `google_place_id` from `p_branch` (security-branch-create-client-place-id), so a
+    branch added through it is never `address_verified` and `duplicate_place` never names another
+    business; branch-create refuses a taken place itself with no business id.
+  - `private.fp_reservations.refunded_at`, `refund_reason` (CHECK: both or neither; one of the four
+    refund reasons; never on a consumed reservation). `svc_apply_founding_partner` stores the
+    refund_required decision in the same transaction and ends the reservation's hold
+    (`expires_at = least(expires_at, now())`); a later call answers the same refund (`replayed: true`)
+    and never applies (money-04). The First-N re-check for an expired reservation leaves out the
+    business's own reservations, and applying ends the business's other open reservations (money-05).
+  - `private.branch_billing_charges.outcome` allows `cancelled`; `svc_set_branch_billing` accepts
+    `p_outcome = 'cancelled'` (requires `p_pending = false` and no count): the claim settles with no
+    location counted and the branch is unflagged, even if it was deleted with its business.
+    billing-sync records it when the business closed between the quote and the charge (money-07).
+  - `svc_record_refund` comment only: Founding Partner Checkouts have an invoice (invoice creation is
+    on), so a refund handled before invoice.paid stored it is recorded by invoice.paid (money-03).
 - No new error codes. Deferred to `open-questions.md` §6: #6 (`svc_business_signup_check`), #8
   (WhatsApp claim channel), #18 (redemption replay RPC), ADM-69 (admin branch-create). Rejected ID
   photos (P2) are not queued by `svc_queue_retention_storage` (`verif_image_required` would need relaxing).
@@ -918,7 +959,7 @@ database only.
 | `12_stage_c_privacy.test.sql` | Stage C privacy: redacted complaint audit (D50/D58), guest waitlist consent (F29), protected profile timestamps (D38a/D59), complaints in the SAR export (INF-46) |
 | `13_auth_hook.test.sql` | Stage D: access-token hook location and privileges, `stuco` claim for student, business user, staff device, admin and partner; existing claims kept |
 | `14_edge_harness.test.sql` | Stage E (`0020`): helper privileges and `search_path`, idempotency get/put round trip, foreign-user key, 48 h window, key length 16–128, `svc_health` shape with the dummy Vault secrets and maintenance mode, per-student redemption replay (no cross-student leak), per-student stamp replay |
-| `15_api_support.test.sql` | Stage F (`0021`, 386 tests, including the integration amendments: invite token and blanking, device link FK and limit, invite replay kind, business-signup city, website, phone and role title, add-branch refusals, reveal re-show checks, branch billing claims and outcomes, Loyalty replay (same request only), Storage sweep order, closure email and broadcast, closed-business FP refusals, disputes and VAT, auth-hook cancellation, sign out all, report and partner existence checks, Storage deletion ledger, retention queue, heartbeat writer, Guarantee Date): existence, privileges and `search_path` of every new or re-created public and private function (SECURITY DEFINER where required), scan session replay, svc_reserve_fp_place checks, schedule sync, refund without an invoice, business-user deletion and its cleanup job, billing_reconcile dispatch, notify finish and stale-claim reclaim, scanner check before token use, device secret status (real eviction path), location samples and linking, replay fixes (`idempotency_conflict`, undo of stamps and redemptions and reward authorisation first, `reveal_code` lock order), Quick Create (slot and branch-quantity validation, removed member cannot replay), business submit (failing drafts skipped), consent (direct PATCH refused, stamps, consent rows), appeals for every subject and the upheld outcome, standing recompute, three-way Stripe claim and crash recovery, Founding Partner refund cases, business submit and checklist, branch billing, consent stamps and protected analytics ids, Loyalty wrapper, appeals (window, one per subject, decide), privacy complaints (`ack_due_at`, subject CHECK, day-21 alert), Stripe event reclaim, Founding Partner Year 1, schedule-matched sync, refunds and partner budget, guarantee targets, account deletion ledger, university code queueing and payload blanking, notify reclaim and suppressions, partner codes, auth email sync, guarantee lock, kill switches, cron, daylight-saving date maths |
+| `15_api_support.test.sql` | Stage F (`0021`, 421 tests, including the integration amendments and the Stage F review amendments (§20B idempotency claims, scan session `expires_at`, `branches.client_ref`, stored Founding Partner refund decisions, cancelled branch billing claims, refunded reservations kept by the ephemeral purge): invite token and blanking, device link FK and limit, invite replay kind, business-signup city, website, phone and role title, add-branch refusals, reveal re-show checks, branch billing claims and outcomes, Loyalty replay (same request only), Storage sweep order, closure email and broadcast, closed-business FP refusals, disputes and VAT, auth-hook cancellation, sign out all, report and partner existence checks, Storage deletion ledger, retention queue, heartbeat writer, Guarantee Date): existence, privileges and `search_path` of every new or re-created public and private function (SECURITY DEFINER where required), scan session replay, svc_reserve_fp_place checks, schedule sync, refund without an invoice, business-user deletion and its cleanup job, billing_reconcile dispatch, notify finish and stale-claim reclaim, scanner check before token use, device secret status (real eviction path), location samples and linking, replay fixes (`idempotency_conflict`, undo of stamps and redemptions and reward authorisation first, `reveal_code` lock order), Quick Create (slot and branch-quantity validation, removed member cannot replay), business submit (failing drafts skipped), consent (direct PATCH refused, stamps, consent rows), appeals for every subject and the upheld outcome, standing recompute, three-way Stripe claim and crash recovery, Founding Partner refund cases, business submit and checklist, branch billing, consent stamps and protected analytics ids, Loyalty wrapper, appeals (window, one per subject, decide), privacy complaints (`ack_due_at`, subject CHECK, day-21 alert), Stripe event reclaim, Founding Partner Year 1, schedule-matched sync, refunds and partner budget, guarantee targets, account deletion ledger, university code queueing and payload blanking, notify reclaim and suppressions, partner codes, auth email sync, guarantee lock, kill switches, cron, daylight-saving date maths |
 
 `00000_setup.sql` **commits**, unlike the others, so the helpers exist for every later file.
 Every other file runs inside `begin; … rollback`. `tests.new_user(null)` creates the staff
@@ -961,8 +1002,9 @@ Written: see §8, 0021, for every object. The contents were specified in
 [docs/api/edge-functions-part-3.md §14](../../docs/api/edge-functions-part-3.md), which is the single source
 of truth. Outcome for the two Part 3 §14.1 RPCs that already existed: `0021` does not touch
 `submit_punch_card_template` or `admin_mark_payout_paid`; the `0017` versions stand. `0021` creates no new
-`public` table (only `private.analytics_deletions`) and does not redefine the `0020` idempotency helpers or
-health RPC.
+`public` table (only `private.analytics_deletions`). It re-creates the `0020` `svc_idempotency_put` (same
+signature) and adds `svc_idempotency_claim` / `svc_idempotency_release` (§20B, Stage F review); `svc_idempotency_get`
+and the health RPC are unchanged.
 
 ### Carry into `0021` or later (import audit and Stage C)
 

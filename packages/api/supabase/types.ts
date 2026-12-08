@@ -145,14 +145,14 @@ isOneToOne: false
                   ]
                 },"branches": {
                   Row: {
-                    "address_line1": string,"address_line2": string | null,"address_verified": boolean,"banner_url": string | null,"billing_pending": boolean,"business_id": string,"city_id": string | null,"country_code": string,"created_at": string,"deleted_at": string | null,"google_place_id": string | null,"holiday_closures": (string)[],"id": string,"instagram": string | null,"location": unknown,"moved_at": string | null,"moved_from_business_id": string | null,"name": string,"opening_hours": NonNullable<Json>,"phone": string | null,"postcode": string,"radius_m": number,"short_description": string | null,"slug": string,"status": Database["public"]['Enums']["branch_status"],"timezone": string,"town": string,"updated_at": string,"version": number
+                    "address_line1": string,"address_line2": string | null,"address_verified": boolean,"banner_url": string | null,"billing_pending": boolean,"business_id": string,"city_id": string | null,"client_ref": string | null,"country_code": string,"created_at": string,"deleted_at": string | null,"google_place_id": string | null,"holiday_closures": (string)[],"id": string,"instagram": string | null,"location": unknown,"moved_at": string | null,"moved_from_business_id": string | null,"name": string,"opening_hours": NonNullable<Json>,"phone": string | null,"postcode": string,"radius_m": number,"short_description": string | null,"slug": string,"status": Database["public"]['Enums']["branch_status"],"timezone": string,"town": string,"updated_at": string,"version": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "address_line1": string,"address_line2"?: string | null,"address_verified"?: boolean,"banner_url"?: string | null,"billing_pending"?: boolean,"business_id": string,"city_id"?: string | null,"country_code"?: string,"created_at"?: string,"deleted_at"?: string | null,"google_place_id"?: string | null,"holiday_closures"?: (string)[],"id"?: string,"instagram"?: string | null,"location": unknown,"moved_at"?: string | null,"moved_from_business_id"?: string | null,"name": string,"opening_hours"?: NonNullable<Json>,"phone"?: string | null,"postcode": string,"radius_m"?: number,"short_description"?: string | null,"slug": string,"status"?: Database["public"]['Enums']["branch_status"],"timezone"?: string,"town": string,"updated_at"?: string,"version"?: number
+                    "address_line1": string,"address_line2"?: string | null,"address_verified"?: boolean,"banner_url"?: string | null,"billing_pending"?: boolean,"business_id": string,"city_id"?: string | null,"client_ref"?: string | null,"country_code"?: string,"created_at"?: string,"deleted_at"?: string | null,"google_place_id"?: string | null,"holiday_closures"?: (string)[],"id"?: string,"instagram"?: string | null,"location": unknown,"moved_at"?: string | null,"moved_from_business_id"?: string | null,"name": string,"opening_hours"?: NonNullable<Json>,"phone"?: string | null,"postcode": string,"radius_m"?: number,"short_description"?: string | null,"slug": string,"status"?: Database["public"]['Enums']["branch_status"],"timezone"?: string,"town": string,"updated_at"?: string,"version"?: number
                   }
                   Update: {
-                    "address_line1"?: string,"address_line2"?: string | null,"address_verified"?: boolean,"banner_url"?: string | null,"billing_pending"?: boolean,"business_id"?: string,"city_id"?: string | null,"country_code"?: string,"created_at"?: string,"deleted_at"?: string | null,"google_place_id"?: string | null,"holiday_closures"?: (string)[],"id"?: string,"instagram"?: string | null,"location"?: unknown,"moved_at"?: string | null,"moved_from_business_id"?: string | null,"name"?: string,"opening_hours"?: NonNullable<Json>,"phone"?: string | null,"postcode"?: string,"radius_m"?: number,"short_description"?: string | null,"slug"?: string,"status"?: Database["public"]['Enums']["branch_status"],"timezone"?: string,"town"?: string,"updated_at"?: string,"version"?: number
+                    "address_line1"?: string,"address_line2"?: string | null,"address_verified"?: boolean,"banner_url"?: string | null,"billing_pending"?: boolean,"business_id"?: string,"city_id"?: string | null,"client_ref"?: string | null,"country_code"?: string,"created_at"?: string,"deleted_at"?: string | null,"google_place_id"?: string | null,"holiday_closures"?: (string)[],"id"?: string,"instagram"?: string | null,"location"?: unknown,"moved_at"?: string | null,"moved_from_business_id"?: string | null,"name"?: string,"opening_hours"?: NonNullable<Json>,"phone"?: string | null,"postcode"?: string,"radius_m"?: number,"short_description"?: string | null,"slug"?: string,"status"?: Database["public"]['Enums']["branch_status"],"timezone"?: string,"town"?: string,"updated_at"?: string,"version"?: number
                   }
                   Relationships: [
                     {
@@ -2353,7 +2353,7 @@ isOneToOne: false
 { Args: { "p_email": string,"p_full_name": string,"p_token": string,"p_user": string }; Returns: Json
                            },
 "svc_add_branch":
-{ Args: { "p_actor": string,"p_branch": Json,"p_business": string }; Returns: Json
+{ Args: { "p_actor": string,"p_branch": Json,"p_business": string,"p_client_ref"?: string }; Returns: Json
                            },
 "svc_add_email_suppression":
 { Args: { "p_email": string,"p_reason": string }; Returns: boolean
@@ -2476,11 +2476,17 @@ isOneToOne: false
 "svc_hit_rate_limit":
 { Args: { "p_key": string,"p_max": number,"p_window_s": number }; Returns: boolean
                            },
+"svc_idempotency_claim":
+{ Args: { "p_endpoint": string,"p_key": string,"p_request_hash": string,"p_user": string }; Returns: Json
+                           },
 "svc_idempotency_get":
 { Args: { "p_endpoint": string,"p_key": string,"p_user": string }; Returns: Json
                            },
 "svc_idempotency_put":
 { Args: { "p_endpoint": string,"p_key": string,"p_request_hash": string,"p_response": Json,"p_status_code": number,"p_user": string }; Returns: boolean
+                           },
+"svc_idempotency_release":
+{ Args: { "p_endpoint": string,"p_key": string,"p_request_hash": string,"p_user": string }; Returns: boolean
                            },
 "svc_job_heartbeat":
 { Args: { "p_details"?: Json,"p_job": string,"p_status": string }; Returns: undefined

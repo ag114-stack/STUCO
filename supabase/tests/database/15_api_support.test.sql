@@ -5,7 +5,7 @@
 -- sync, guarantee lock, kill switches, cron, daylight-saving date maths, scan session replay,
 -- Founding Partner reservation checks and renewal schedule sync.
 begin;
-select plan(386);
+select plan(421);
 select tests.make_world();
 
 -- ============================================================
@@ -26,15 +26,17 @@ insert into svc_fns values ('svc_assert_scanner'), ('svc_scan_session_replay'), 
   -- §20A (Stage F integration amendments)
   ('svc_business_signup'), ('svc_add_branch'), ('svc_create_invite'), ('svc_accept_invite'), ('svc_create_device_link'),
   ('create_report'), ('svc_sign_out_all'), ('svc_flag_dispute'), ('svc_set_business_vat'), ('svc_job_heartbeat'),
-  ('svc_queue_retention_storage'), ('svc_pending_storage_deletions'), ('svc_confirm_storage_deletion');
+  ('svc_queue_retention_storage'), ('svc_pending_storage_deletions'), ('svc_confirm_storage_deletion'),
+  -- §20B (Stage F review amendments)
+  ('svc_idempotency_claim'), ('svc_idempotency_put'), ('svc_idempotency_release');
 grant select on svc_fns to public;
 
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname = 'public' and p.proname in (select name from svc_fns)), 53,
+           where n.nspname = 'public' and p.proname in (select name from svc_fns)), 56,
           'Every new or re-created service function exists exactly once (old overloads dropped)');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname in (select name from svc_fns)
-             and p.prosecdef and p.proconfig @> array['search_path=""']), 53,
+             and p.prosecdef and p.proconfig @> array['search_path=""']), 56,
           'Service functions are SECURITY DEFINER with search_path = ''''');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname in (select name from svc_fns)
@@ -43,7 +45,7 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
           'anon and authenticated cannot execute the service functions');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public' and p.proname in (select name from svc_fns)
-             and has_function_privilege('service_role', p.oid, 'execute')), 53,
+             and has_function_privilege('service_role', p.oid, 'execute')), 56,
           'service_role can execute the service functions');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'public'
@@ -142,11 +144,31 @@ select throws_ok(format('select public.svc_assert_scanner(%L, %L, %L)', tests.id
                         tests.id('branch_a')), 'P0001', 'device_not_linked', 'A revoked staff device claiming its old id is refused');
 update public.staff_devices set revoked_at = null where id = tests.id('staff_device');
 
+-- svc_open_scan_session (re-created in 0021 §5): the result carries the row's own expires_at,
+-- so scan's first response uses the database clock (CLAUDE.md rule 1). Grants are unchanged.
+select is((select string_agg(r || ':' || has_function_privilege(r, 'public.svc_open_scan_session(uuid,uuid,uuid,character,uuid)', 'execute')::text, ',' order by r)
+           from unnest(array['anon', 'authenticated', 'service_role']) r),
+          'anon:false,authenticated:false,service_role:true', 'svc_open_scan_session keeps its service_role-only grant');
+create temp table scan_open (r jsonb) on commit drop;
+insert into scan_open select public.svc_open_scan_session(tests.id('owner'), tests.id('branch_a'), tests.id('student'), 'I');
+select tests.put('scan_s1', (select (r ->> 'session_id')::uuid from scan_open));
+select is((select array_agg(k order by k) from scan_open, jsonb_object_keys(r) k),
+          array['expires_at', 'options', 'session_id', 'student'], 'Opening a scan session returns session_id, student, options and expires_at');
+select is((select (o.r ->> 'expires_at')::timestamptz from scan_open o), (select s.expires_at from private.scan_sessions s where s.id = tests.id('scan_s1')),
+          'The expires_at returned is the session row''s own expiry');
+select is((select (r ->> 'expires_at')::timestamptz from scan_open), now() + interval '2 minutes',
+          'The session expires scan.session_minutes (2) after it opens, on the database clock');
+update public.settings set value = '5'::jsonb where key = 'scan.session_minutes';
+select is((public.svc_open_scan_session(tests.id('owner'), tests.id('branch_a'), tests.id('student'), 'I') ->> 'expires_at')::timestamptz,
+          now() + interval '5 minutes', 'expires_at follows the scan.session_minutes setting');
+update public.settings set value = '2'::jsonb where key = 'scan.session_minutes';
+delete from private.scan_sessions where scanner_auth_id = tests.id('owner') and id <> tests.id('scan_s1');
+
 -- scan Idempotency-Key replay: the stored session is rebuilt, never reopened.
-select tests.put('scan_s1', (public.svc_open_scan_session(tests.id('owner'), tests.id('branch_a'), tests.id('student'), 'I')
-                             ->> 'session_id')::uuid);
 create temp table scan_rep (r jsonb) on commit drop;
 insert into scan_rep select public.svc_scan_session_replay(tests.id('scan_s1'), tests.id('owner'));
+select is((select r ->> 'expires_at' from scan_rep), (select r ->> 'expires_at' from scan_open),
+          'A scan replay returns exactly the expires_at the session opened with');
 select is((select (r ->> 'session_id') || ':' || (r ->> 'replayed') || ':' || (r -> 'student' ->> 'first_name' is not null)::text
                   || ':' || jsonb_typeof(r -> 'options') from scan_rep),
           tests.id('scan_s1')::text || ':true:true:object',
@@ -503,7 +525,20 @@ select is((select extra_locations::int from public.subscriptions where business_
           'Both concurrent charges are counted (no under-count)');
 select is(has_table_privilege('authenticated', 'private.branch_billing_charges', 'select'), false,
           'The branch charge ledger is not readable by clients');
-delete from public.branches where business_id = tests.id('biz') and slug in ('branch-c', 'branch-d');
+-- money-07: a business closed between the quote and the charge settles the claim as cancelled.
+insert into public.branches (business_id, name, slug, address_line1, town, postcode, city_id, location, status)
+values (tests.id('biz'), 'Branch E', 'branch-e', '5 Test St', 'Bath', 'BA1 5EE', tests.id('city'),
+        'SRID=4326;POINT(-2.3550 51.3830)', 'pending');
+insert into q values ('e', public.svc_branch_billing_quote((select id from public.branches where slug = 'branch-e' and business_id = tests.id('biz'))));
+select throws_ok(format('select public.svc_set_branch_billing(%L, true, null, %L)',
+                        (select id from public.branches where slug = 'branch-e' and business_id = tests.id('biz')), 'cancelled'),
+                 'P0001', 'validation_failed', 'A cancelled charge cannot keep the branch flagged');
+select public.svc_set_branch_billing((select id from public.branches where slug = 'branch-e' and business_id = tests.id('biz')),
+                                     false, null, 'cancelled');
+select is((select c.outcome || ':' || b.billing_pending::text || ':' || (select extra_locations from public.subscriptions where business_id = tests.id('biz'))
+           from private.branch_billing_charges c join public.branches b on b.id = c.branch_id where b.slug = 'branch-e' and b.business_id = tests.id('biz')),
+          'cancelled:false:3', 'A cancelled claim is settled, unflags the branch and counts no location');
+delete from public.branches where business_id = tests.id('biz') and slug in ('branch-c', 'branch-d', 'branch-e');
 update public.subscriptions set extra_locations = 1 where business_id = tests.id('biz');
 select tests.as_user(tests.id('owner'));
 select throws_ok(format($$update public.branches set billing_pending = true where id = %L$$, tests.id('branch_b')),
@@ -808,9 +843,40 @@ update public.cities
  where id = tests.id('city');
 select is(public.svc_apply_founding_partner(tests.id('res3'), 'cs_test_3', 9900) ->> 'reason', 'fp_sold_out',
           'A reservation that expired before payment never exceeds First-N');
+-- money-04: the refund decision is stored, so a redelivery after a place was freed still refunds.
 update public.cities set founding_partner_places = founding_partner_places + 1 where id = tests.id('city');
-select is(public.svc_apply_founding_partner(tests.id('res3'), 'cs_test_3', 9900) ->> 'applied', 'true',
+select is((select (x ->> 'refund_required') || ':' || (x ->> 'replayed') || ':' || (x ->> 'reason')
+           from public.svc_apply_founding_partner(tests.id('res3'), 'cs_test_3', 9900) x), 'true:true:fp_sold_out',
+          'A redelivered refunded session is refunded again, never applied after a place was freed');
+select is((select refund_reason || ':' || (expires_at <= now())::text || ':' || (consumed_at is null)::text
+           from private.fp_reservations where id = tests.id('res3')), 'fp_sold_out:true:true',
+          'The refund decision is stored and the refunded reservation holds no place');
+with r as (insert into private.fp_reservations (business_id, city_id, locations, stripe_session_id, expires_at)
+           values (tests.id('biz3'), tests.id('city'), 1, 'cs_test_3b', now() - interval '1 hour') returning id)
+select tests.put('res3b', id) from r;
+select is(public.svc_apply_founding_partner(tests.id('res3b'), 'cs_test_3b', 9900) ->> 'applied', 'true',
           'An expired reservation is honoured while a place is still free');
+-- money-05: the business's own newer reservation never counts against its older paid one, and
+-- applying ends it.
+with b as (insert into public.businesses (display_name, slug, status, plan, home_city_id)
+           values ('Retry Shop', 'retry-shop', 'approved', 'free', tests.id('city')) returning id)
+select tests.put('biz6', id) from b;
+with r as (insert into private.fp_reservations (business_id, city_id, locations, stripe_session_id, expires_at)
+           values (tests.id('biz6'), tests.id('city'), 1, 'cs_test_6a', now() - interval '1 hour') returning id)
+select tests.put('res6a', id) from r;
+with r as (insert into private.fp_reservations (business_id, city_id, locations, stripe_session_id, expires_at)
+           values (tests.id('biz6'), tests.id('city'), 1, 'cs_test_6b', now() + interval '20 minutes') returning id)
+select tests.put('res6b', id) from r;
+update public.cities
+   set founding_partner_places =
+         (select count(*) from public.businesses where home_city_id = tests.id('city') and founding_partner and deleted_at is null)
+       + (select count(*) from private.fp_reservations
+          where city_id = tests.id('city') and consumed_at is null and expires_at > now())
+ where id = tests.id('city');
+select is(public.svc_apply_founding_partner(tests.id('res6a'), 'cs_test_6a', 9900) ->> 'applied', 'true',
+          'A paid expired reservation is not refused because of the same business''s newer reservation');
+select is((select (expires_at <= now())::text from private.fp_reservations where id = tests.id('res6b')), 'true',
+          'Applying ends the business''s other open reservation, so it blocks no place');
 select public.svc_set_fp_schedule(tests.id('biz3'), 'sub_sched_test3');
 
 -- Closed, or city launch date withdrawn, while the reservation was open: refunded, never applied.
@@ -828,6 +894,8 @@ select is((select (r.consumed_at is null)::text || ':' || (select count(*) from 
                   || ':' || (select founding_partner::text from public.businesses where id = r.business_id)
            from private.fp_reservations r where r.id = tests.id('res4')), 'true:0:false',
           'The reservation is not consumed and no subscription is created');
+select is((select refund_reason from private.fp_reservations where id = tests.id('res4')), 'business_inactive',
+          'The refund decision is stored on the reservation');
 with c as (insert into public.cities (slug, name, status) values ('nolaunch', 'No Launch', 'pre_launch') returning id)
 select tests.put('city_nl', id) from c;
 with b as (insert into public.businesses (display_name, slug, status, plan, home_city_id)
@@ -1261,6 +1329,34 @@ select throws_ok(format($$select public.svc_business_signup(%L, 'S', 's2@example
 -- #14 svc_add_branch: not_found for a missing or closed business, under the lock.
 select throws_ok(format('select public.svc_add_branch(%L, %L, %L)', tests.id('owner15'), gen_random_uuid(), '{}'),
                  'P0001', 'not_found', 'svc_add_branch on a missing business is not_found');
+-- Stage F review: a client place id is dropped (never address_verified, security-branch-create-
+-- client-place-id) and the same client_ref returns the branch already created (money-01).
+update public.businesses set plan_exception = true where id = tests.id('biz15');
+create temp table ab (k text primary key, v jsonb) on commit drop;
+grant select on ab to public;
+insert into ab values ('first', public.svc_add_branch(tests.id('owner15'), tests.id('biz15'),
+  '{"name":"Add B","slug":"add-b","address_line1":"8 Test St","town":"Bath","postcode":"BA1 8HH","lat":51.38,"lng":-2.36,"google_place_id":"ChIJ-client-place-15"}',
+  repeat('ab', 32)));
+select is((select address_verified::text || ':' || coalesce(google_place_id, 'none') from public.branches
+           where id = (select (v ->> 'branch_id')::uuid from ab where k = 'first')), 'false:none',
+          'A branch added through svc_add_branch is never address_verified and keeps no client place id');
+insert into ab values ('again', public.svc_add_branch(tests.id('owner15'), tests.id('biz15'),
+  '{"name":"Add B","slug":"add-b-2","address_line1":"8 Test St","town":"Bath","postcode":"BA1 8HH","lat":51.38,"lng":-2.36}',
+  repeat('ab', 32)));
+select is((select (v ->> 'branch_id') || ':' || (v ->> 'slug') || ':' || (v ->> 'replayed') from ab where k = 'again'),
+          (select v ->> 'branch_id' from ab where k = 'first') || ':add-b:true',
+          'The same client_ref returns the branch already created, with its own slug');
+select is((select count(*)::int from public.branches where business_id = tests.id('biz15') and name = 'Add B'), 1,
+          'A replayed client_ref never inserts a second branch');
+select throws_ok(format('select public.svc_add_branch(%L, %L, %L, %L)', tests.id('owner15'), tests.id('biz15'), '{}', 'not-a-hash'),
+                 'P0001', 'validation_failed', 'A malformed client_ref is refused');
+select tests.as_user(tests.id('owner15'));
+select throws_ok(format($$update public.branches set client_ref = %L where id = %L$$, repeat('cd', 32),
+                        (select v ->> 'branch_id' from ab where k = 'first')),
+                 '42501', null, 'Clients cannot change branches.client_ref');
+select tests.as_owner();
+delete from public.branches where business_id = tests.id('biz15') and name = 'Add B';
+update public.businesses set plan_exception = false where id = tests.id('biz15');
 
 -- #3 reveal_code re-show applies the location, account and tier rules and names the stored branch.
 select tests.make_student('rs15', true);
@@ -1438,6 +1534,62 @@ select public.svc_job_heartbeat('account_delete_finalise', 'partial', '{"process
 select is((select last_status || ':' || details::text from private.job_heartbeats where job = 'dispatch:account_delete_finalise'),
           'partial:{"failed": 1, "processed": 3}', 'The heartbeat keeps only numeric and boolean details');
 select throws_ok($$select public.svc_job_heartbeat('Bad Job!', 'ok')$$, 'P0001', 'validation_failed', 'A malformed job name is refused');
+
+-- ============================================================
+-- §20B Edge idempotency claims (Stage F review: consistency-idem-inflight-duplicates)
+-- ============================================================
+select is(public.svc_idempotency_claim('claim15-key-00000001', 'branch-create', tests.id('owner'), repeat('a', 64)),
+          '{"claimed": true}'::jsonb, 'The first claim of a key inserts a pending row');
+select is(public.svc_idempotency_claim('claim15-key-00000001', 'branch-create', tests.id('owner'), repeat('a', 64)),
+          jsonb_build_object('claimed', false, 'user_matches', true, 'pending', true, 'status_code', null,
+                             'response', null, 'request_hash', repeat('a', 64)),
+          'An in-flight duplicate sees the pending claim and never runs the action');
+select is(public.svc_idempotency_claim('claim15-key-00000001', 'branch-create', tests.id('owner2'), repeat('a', 64)),
+          jsonb_build_object('claimed', false, 'user_matches', false, 'pending', false, 'status_code', null,
+                             'response', null, 'request_hash', null),
+          'Another user''s claim returns nothing of theirs');
+select is(public.svc_idempotency_get('claim15-key-00000001', 'branch-create', tests.id('owner')) ->> 'status_code', null,
+          'svc_idempotency_get reads a pending claim as status_code null');
+select is(public.svc_idempotency_release('claim15-key-00000001', 'branch-create', tests.id('owner'), repeat('b', 64)), false,
+          'Only the claim''s own body hash can release it');
+select is(public.svc_idempotency_release('claim15-key-00000001', 'branch-create', tests.id('owner'), repeat('a', 64)), true,
+          'A claim is released after a result that must not be stored');
+select is(public.svc_idempotency_claim('claim15-key-00000001', 'branch-create', tests.id('owner'), repeat('a', 64)) ->> 'claimed', 'true',
+          'A released key can be claimed again');
+select is(public.svc_idempotency_put('claim15-key-00000001', 'branch-create', tests.id('owner'), repeat('a', 64), 201,
+                                     '{"data":{"branch_id":"b1"}}'), true, 'svc_idempotency_put completes the caller''s own claim');
+select is(public.svc_idempotency_claim('claim15-key-00000001', 'branch-create', tests.id('owner'), repeat('a', 64)) - 'claimed'
+            - 'user_matches' - 'request_hash',
+          '{"pending": false, "status_code": 201, "response": {"data": {"branch_id": "b1"}}}'::jsonb,
+          'A completed claim answers with the stored result');
+select is(public.svc_idempotency_release('claim15-key-00000001', 'branch-create', tests.id('owner'), repeat('a', 64)), false,
+          'A stored result is never released');
+select is(public.svc_idempotency_put('claim15-key-00000001', 'branch-create', tests.id('owner'), repeat('a', 64), 200, '{"data":{}}'),
+          false, 'A stored result is never overwritten');
+insert into private.idempotency_keys (key, endpoint, user_id, request_hash, status_code, response, created_at)
+values ('claim15-key-00000002', 'branch-create', tests.id('owner'), repeat('c', 64), null, null, now() - interval '6 minutes');
+select is(public.svc_idempotency_claim('claim15-key-00000002', 'branch-create', tests.id('owner'), repeat('d', 64)) ->> 'claimed', 'true',
+          'A claim older than 5 minutes (a crashed worker) is taken over');
+select throws_ok($$select public.svc_idempotency_put('claim15-key-00000003', 'branch-create', null, null, 200, null)$$,
+                 'P0001', 'validation_failed', 'A final result needs a status and a body');
+select throws_ok($$select public.svc_idempotency_claim('claim15-key-00000003', 'branch-create', null, 'nothex')$$,
+                 'P0001', 'validation_failed', 'A claim needs a body hash');
+
+-- 20C: a refunded reservation survives the ephemeral purge so a Stripe redelivery replays the refund.
+with r as (insert into private.fp_reservations (business_id, city_id, locations, stripe_session_id, expires_at, refunded_at, refund_reason)
+           values (tests.id('biz'), tests.id('city'), 1, 'cs_test_purge_keep', now() - interval '3 days', now() - interval '3 days', 'fp_sold_out') returning id)
+select tests.put('res_keep', id) from r;
+with r as (insert into private.fp_reservations (business_id, city_id, locations, stripe_session_id, expires_at, refunded_at, refund_reason)
+           values (tests.id('biz'), tests.id('city'), 1, 'cs_test_purge_old', now() - interval '40 days', now() - interval '40 days', 'fp_sold_out') returning id)
+select tests.put('res_old', id) from r;
+with r as (insert into private.fp_reservations (business_id, city_id, locations, stripe_session_id, expires_at)
+           values (tests.id('biz'), tests.id('city'), 1, 'cs_test_purge_expired', now() - interval '3 days') returning id)
+select tests.put('res_exp', id) from r;
+select lives_ok($$select private.job_purge_ephemeral()$$, 'The ephemeral purge runs');
+select is((select count(*)::int from private.fp_reservations where id = tests.id('res_keep')), 1,
+          'A reservation refunded 3 days ago is kept for Stripe redeliveries');
+select is((select count(*)::int from private.fp_reservations where id in (tests.id('res_old'), tests.id('res_exp'))), 0,
+          'Refunds older than 30 days and expired unrefunded reservations are purged');
 
 select * from finish();
 rollback;
