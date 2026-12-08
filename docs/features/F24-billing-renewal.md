@@ -35,3 +35,18 @@ The server works out every amount; the portal only shows it.
 **P2:** free trial, monthly billing, self-service upgrades and downgrades, promo codes, and Boost credit.
 
 **Track:** mid_term_location_changed (added/removed), loyalty_toggled, renewal_choice_made
+
+## Build status (Stage F, 2026-12-08)
+
+Partly built ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision B).
+
+* **`billing-loyalty-toggle`** works for Founding Partner Year 1 only:
+  * switching off freezes cards (Reward-ready cards are honoured for 30 days) and removes the Loyalty item from the renewal schedule;
+  * switching on restores them;
+  * the Pro path answers `feature_disabled` until P1b.
+* **Mid-term extra location in Year 1:** charged pro rata at once by the internal `billing-sync` module when `branch-create` adds a branch. A branch is never charged twice: an unclear Stripe result is left for the admin queue (`billing_pending`).
+* **Reconciliation:** the nightly `billing_reconcile` job compares Stripe with each business and reports differences to the admin queue, never auto-fixing them.
+* **Not built:**
+  * renewal and conversion: `billing_phase_sync`, refused in Bath Lite, and `billing-choose-free` / `billing-resume` (P1b);
+  * location removal (`branch-set-status`, Stage G);
+  * the Stripe customer portal (P1b).

@@ -6,9 +6,63 @@
 
 ## Status rule
 
-Every row is Not Started unless it is marked In Progress or Cancelled. Cancelled rows are kept so IDs don't change. A row moves to In Progress, and later Done, inside the PR that implements it.
+Every row is Not Started unless it is marked In Progress, Done or Cancelled. Cancelled rows are kept so IDs don't change. A row moves to In Progress, and later Done, inside the PR that implements it. **Done** is used only when every acceptance criterion is met by what is built and tested; a row whose backend is complete but whose app, portal or admin screen is not stays **In Progress**.
 
-In Progress (Stage E, 2026-12-07):
+Stage F (P1 Edge Functions and `0021_api_support.sql`, 2026-12-08; [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):
+
+**Done** (pure backend rows, fully built and tested):
+
+| ID | Requirement | What is built |
+| ----- | ----- | ----- |
+| BA-08 | Check the code is genuine | `scan`: MAC, ±1 window (D10), single-use nonce and `B.` backup key. The criterion text still says "less than 30 s" (OQ-GAP-25) |
+| BA-11 | Record the redemption | `scan-action` redeem through `redeem_offer`, idempotent per student |
+| INF-02 | QR code service | `@stuco/core/qr` (Stage E), `scan`, and the 60 s single-use staff link code (`device-link-create`, `device-link-claim`) |
+| INF-07 | Redemption records | Counted once (per-student key, `idempotency_conflict`), geofence result stored with the redemption |
+| INF-43 | Location check service | `svc_geofence_result` with the `redeem.location_max_age_s` check (`location_stale`) in `redeem-swipe` and `reveal-code` |
+| NTF-03 | Central notification service | `notify`, the only Resend and Expo Push caller (ESLint guardrail 2) |
+
+**In Progress** (backend built and tested; screens or other parts still to build):
+
+| ID | Requirement | What is built | Still to do |
+| ----- | ----- | ----- | ----- |
+| STU-01 | Short sign-up flow | `profile-bootstrap` | Student app sign-up screens |
+| STU-11 | Verify with a university email | `verify-uni-start`, `verify-uni-confirm` | App and web screens |
+| STU-22 | Delete account | `account-delete` (fresh re-authentication, sign out everywhere), `account-delete-cancel`, finalise job | Settings screens; explain cancellation by signing in (OQ-GAP-79) |
+| STU-47 | Digital ID (ID QR) | `device-register` and the QR library | ID screen |
+| STU-49 | In-store redemption | `redeem-swipe`, `scan` / `scan-action`, `reveal-code` | Student app redemption flow |
+| STU-51 | Confirmation screen | Code, server time and `geo_result` returned | The screen |
+| STU-82 | Max 2 devices per verified account | `svc_register_device` limit and `revoked` broadcast | Settings device list; `student-device-revoke` (Stage G) |
+| BA-02 | Staff join by QR code | `device-link-create`, `device-link-claim` | Business app screens |
+| BA-03 | Manage devices | `device-revoke` | App and portal screens |
+| BA-07 | Scan offer QR and ID QR | `scan` | Scanner screen, backup code box |
+| BA-09 | Show who it is | Badge with first name, tier, university (D04) | Business app screen |
+| BA-10 | Choose what to redeem (ID QR) | Scan options with block reasons | Business app screen |
+| BA-12 | Add stamps | `scan-action` stamp (linked branch only) | Business app screen |
+| BA-13 | Redeem a reward | `scan-action` `redeem_reward`, D31 grace, blocked on closure | Business app screen |
+| BA-31 | Several stamps per scan | +n up to the business maximum | Business app screen |
+| BP-05 | Sign-up wizard | `business-signup` (owner path), `business-submit`, `get_go_live_checklist` | Portal wizard; acting owner and join brand are LATER (OQ-SCOPE-16) |
+| BP-13 | Claim a profile STUCO created | `invite-send` (`claim_business`), `invite-accept` | Claim page; admin business create (Stage G) |
+| BP-14 | Go-live checklist | RPC `get_go_live_checklist` | Portal and app screens |
+| BP-21 | Manage branches | `branch-create` (owner) with billing | Edit and deactivate (`branch-set-status`, Stage G); portal screens |
+| BP-23 | Close the account | `business-close` (re-authentication, Stripe cancelled, email and broadcast) | Portal screen |
+| BP-100 | Loyalty switch | `billing-loyalty-toggle` for Founding Partner Year 1 | Pro path (P1b); portal screen |
+| BP-103 | Marketing opt-out | RPC `set_business_marketing_opt_out` | Portal toggle |
+| BP-104 | Appeal a decision | `appeal-submit` | Portal and app screens |
+| BP-106 | Mid-term location changes | Year 1 extra-location charge (`billing-sync`) | Removal (`branch-set-status`, Stage G); Pro proration (P1b) |
+| ADM-73 | Privacy complaints register | `svc_submit_privacy_complaint`, day-21 alert | Admin register screens |
+| ADM-74 | Appeals review | `appeal-decide` (aal2) | Admin screen |
+| INF-06 | Device checks | D06 count in SQL, D07 limit in `svc_register_device` | Installation hash in the apps |
+| INF-20 | Deletion and export | Deletion end to end, PostHog ledger, Storage ledger | Admin data export (Stage G, OQ-SCOPE-20) |
+| INF-27 | Keep in sync with Stripe | `stripe-webhook` (each event once), schedules, Year 1 additions, Loyalty off, `billing_reconcile` | Removals at renewal and `billing_phase_sync` (P1b / Stage G) |
+| INF-45 | Login identities and linking | `auth_email_sync` trigger, `amr` checks | Identity linking UI and Auth configuration (OQ-GAP-65) |
+| INF-46 | s. 164A complaints mechanism | `privacy-complaint-submit` | `/legal/privacy-complaint` page |
+| PTR-01 | Application | `partner-apply` (18+ gate, Turnstile) | Web form; admin approval (`admin-partner-decide`, Stage G) |
+| PTR-14 | Partner 18+ age gate | `age_confirmation_required` in SQL | Web form and the Ad disclosure in the kit |
+| PTR-15 | Partner appeals | `appeal-submit`, `appeal-decide` | Partner web and admin screens |
+
+INF-47 and INF-48 (the nightly SQL jobs from Stage C, tested in pgTAP `11_stage_c`) are cited in the Stage F commits, but Stage F did not change them, so their status is unchanged.
+
+In Progress (Stage E, 2026-12-07; INF-02 is Done since Stage F):
 
 | ID | Requirement | What is done | Still to do |
 | ----- | ----- | ----- | ----- |

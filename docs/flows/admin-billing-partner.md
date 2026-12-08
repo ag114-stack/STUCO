@@ -136,7 +136,7 @@ flowchart TD
 
 ## Flow 23: Founding Partner checkout (detailed)
 
-**What it's for:** selling the 50 Founding Partner places per city before launch, without ever overselling. 🟢 At launch this uses a Stripe Payment Link plus a webhook. The 30-minute place reservation is added when the full checkout is built.
+**What it's for:** selling the 50 Founding Partner places per city before launch, without ever overselling. 🟢 At launch this uses a Stripe Checkout Session with the 30-minute place reservation, plus a webhook (`stripe-checkout`, `stripe-webhook`; [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision C replaced the earlier Payment Link version).
 **Who:** the owner, or the acting owner (decision B4: the invoice goes to the business).
 **Starts from:** the city launch page (`/bath`), step 7 of the sign-up wizard, or the portal's billing page.
 
@@ -205,7 +205,7 @@ flowchart TD
 * **The acting owner pays and the real owner takes over later:** the payment and schedule stay with the business.
 * **Launch delayed by more than 60 days** past the date published at payment: the business is entitled to a full pre-launch refund (D28). It asks in the portal (BP-105), and the admin refund tool (ADM-75) checks eligibility on the server, refunds through Stripe and cancels the schedule. Smaller delays only shift Year 1 and the Guarantee Date.
 * **Student Guarantee missed** (D29): the student target uses the latest published HESA population, fixed and locked on the city launch page before Founding Partner sales open. It applies automatically, and only to active, paid-up Founding Partners in Good Standing on the Guarantee Date, by pushing the schedule start back 6 months. It's the sole remedy: never a cash refund.
-* ⏩ **Bath Lite note:** there's no reservation with a Payment Link, so the founder watches the place count by hand near 50. If the Payment Link webhook doesn't create the schedules at launch, a script creates them well before `launch_at + 12 months` (September 2028).
+* **Bath Lite note:** the reservation holds the place while the business pays, so the founder no longer watches the count by hand. A session paid after the places ran out is refunded by the webhook. Built in Stage F ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision C).
 
 **Links:** F13 · BP-56, 57, 60, 66, 69, 105, 106 · ADM-45, 75 · D28, D29, D30, D31 · API §10.1–10.2
 
@@ -454,7 +454,7 @@ flowchart TD
 | ----- | ----- | ----- | ----- |
 | 21 | Admin moderation | 🟢 IN | Restore button LATER (edit tool workaround) |
 | 22 | Move or merge a branch | ⏩ LATER (manual at launch) | Founding Partner place rule when both businesses had one: to decide |
-| 23 | Founding Partner checkout | 🟢 IN (Payment Link version) | Bath Lite has no reservation, so the founder watches places near 50. Year 1 is a one-off payment anchored to `launch_at`; schedule starts at `launch_at + 12 months`; >60-day delay refund (BP-105, ADM-75) |
+| 23 | Founding Partner checkout | 🟢 IN (Checkout Session with reservation, ADR-018) | The reservation stops the last places being sold twice. Year 1 is a one-off payment anchored to `launch_at`; schedule starts at `launch_at + 12 months`; >60-day delay refund (BP-105, ADM-75) |
 | 24 | Renewal and Loyalty toggle | ⏩ LATER (before Sept 2028) | DMCC Act renewal notices: solicitor check. 30-day "Reward ready" grace and closure expiry (D31, BA-13) |
 | 25 | Partner → earnings → payout | 🟢 IN (CSV statements) | Students' Union payment rules: verify. 18+ gate, appeals, decoupling and budget-expiry jobs are IN (PTR-14, PTR-15, INF-47, INF-48) |
 | 26 | Account deletion | 🟢 IN | Last-owner block (`last_owner`) now in migrations 0015–0017 |

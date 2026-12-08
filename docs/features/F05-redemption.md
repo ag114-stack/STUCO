@@ -54,3 +54,15 @@ When a student opens the app at a branch, the top of Discover shows **"You're at
 * Staff refuse the offer → **"Store wouldn't accept this"** (F08).
 
 **Track:** id_opened, redeem_tapped, swipe_completed (location_confirmed), offer_qr_scanned, code_revealed, url_clicked, redemption_failed (reason)
+
+## Build status (Stage F, 2026-12-08)
+
+The backend is built ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)); the student app screens are not.
+
+* **Digital ID:** `device-register` issues the per-device QR secret (D07 device limit enforced in SQL), and `@stuco/core/qr` builds the ID QR, Offer QR and backup code offline (ADR-016).
+* **Method A:** `redeem-swipe` (API Part 2 §7.1). It rejects a fix older than 60 s (`location_stale`), records the raw sample only in `private.location_samples`, and lets `redeem_offer` decide eligibility, the geofence (D12, D13) and first-N atomically. It returns the 4-digit code and server time, amber when the location is unconfirmed.
+* **Method B and ID scans:** `scan` and `scan-action` (F11).
+* **Method C:** `reveal-code` (§7.3). A code already revealed is shown again without counting, after the same account, tier, live and location checks.
+* **Kill switches:** `kill_swipe_redemption` and `kill_code_reveal` are seeded off. Switching one on stops that method with `feature_disabled`, so staff fall back to method B.
+* **Retries:** a retried swipe or reveal returns the original code. A key reused for another offer → `idempotency_conflict`.
+* **Not built yet (Stage G):** `affiliate-click` (online links, `kill_affiliate`) and `undo`.

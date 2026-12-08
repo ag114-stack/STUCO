@@ -108,6 +108,21 @@ curl -s -H 'x-cron-secret: local-dummy-cron-shared-secret-not-secret' http://127
 Unit tests (`pnpm test:functions`) never read this file: `_shared/testing/env.ts` supplies
 fixed dummy values (including the always-pass Turnstile secret), with no `--allow-env`.
 
+Real-database Deno tests (`*.db.test.ts`, `db.test.ts`; Stage F) are skipped unless
+`STUCO_DB_TESTS=1`. Run them against the **local** stack only, with the keys exported from
+`supabase status -o env` into the shell (never written to a file in the repo) and a test IP salt:
+
+```bash
+eval "$(pnpm exec supabase status -o env | sed 's/^/export /')"
+export STUCO_DB_TESTS=1 STUCO_ENV=local SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" \
+  SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" RATE_LIMIT_IP_SALT=local-integration-ip-salt-0123456789abcdef
+cd supabase/functions && deno test --allow-all
+```
+
+Without `STUCO_ENV` and `RATE_LIMIT_IP_SALT`, the `verify-uni-start` step of
+`profile-bootstrap/auth-flow.db.test.ts` answers 500 (fail closed). These tests commit rows, so run
+`supabase db reset` before `supabase test db` afterwards (OQ-SCOPE-22).
+
 Notes for local runs:
 
 - Functions import `@stuco/core` from source through `supabase/functions/deno.json`

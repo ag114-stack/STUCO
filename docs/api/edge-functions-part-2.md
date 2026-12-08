@@ -4,6 +4,7 @@
 > **Precedence:** this part was written before the Stage C decisions (D01–D62 + D38a) and before migrations 0017–0020.
 > Where it disagrees with [product-decisions.md](../decisions/product-decisions.md) or `supabase/migrations/`, those win;
 > known differences are logged in [open-questions.md](../decisions/open-questions.md).
+> **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** §8.4 (Loyalty wrapper), §9.5 (`team.invite`, invite token format). Deviations still open are in open-questions.md §6, "Stage F".
 
 **Sections 7–9: redemption, punch cards, business.** Part 1 (§0–6: conventions, error catalogue, shared schemas, auth, discovery, QR) is the previous reply.
 
@@ -28,7 +29,7 @@ These go into migration `0017` (listed in full in Part 3 §14). I've written the
 | G3 | `submit_offer` only handles offers. Punch card templates have no submit path | New RPC `submit_punch_card_template()` (same rules, no plan limit on Founding Partner) |
 | G4 | Quick Create would need 3–4 separate calls (insert, branches, submit), which can leave half-made drafts on bad signal | New RPC `quick_create_offer()` doing it in one transaction |
 | G5 | No server-side "run again / copy to branches" | New RPC `duplicate_offer()` |
-| G6 | Freezing and restoring cards when Loyalty is switched has no function | New `private.set_loyalty_state()` |
+| G6 | Freezing and restoring cards when Loyalty is switched has no function | New `private.set_loyalty_state()` (built in `0021`, called through the service wrapper `public.svc_set_loyalty_state`) |
 | G7 | Wizard resume and the go-live checklist have no single read | New RPC `get_go_live_checklist()` |
 | G8 | Stale GPS fixes aren't rejected anywhere | New error code `location_stale` (add to §2.5): *"Your location is out of date. Try again."* |
 
@@ -297,13 +298,13 @@ export const StampCorrectRes = z.object({ action_id: Uuid,
 | **Idempotency** | Required |
 | **Rate limit** | 30 per hour per user |
 
-### 8.4 Freeze and unfreeze on the Loyalty switch (`private.set_loyalty_state`, new G6)
+### 8.4 Freeze and unfreeze on the Loyalty switch (`svc_set_loyalty_state` → `private.set_loyalty_state`, G6)
 
-Called by the Loyalty toggle (Part 3 §10.4), by `stripe-webhook` when a subscription ends, and by admin plan changes. **Not called by clients directly.**
+Edge Functions call the service-role wrapper **`public.svc_set_loyalty_state(p_business, p_enabled, p_actor?, p_request?)`** (`0021`), which runs `private.set_loyalty_state`. Callers: `billing-loyalty-toggle` (Part 3 §10.4; Founding Partner Year 1 only in Bath Lite, ADR-018 decision B), `stripe-webhook` when a subscription ends, and later admin plan changes. **Not called by clients directly.** `p_request` is a hash of the toggle's Idempotency-Key, so only a retry of the same request replays the original `cards_affected`; it returns `{ loyalty_enabled, changed, cards_affected, replayed }`.
 
 | Switch | Effect |
 |---|---|
-| **Off** | All `active` and `reward_ready` cards of the business → `frozen`, with `status_before_freeze` and `frozen_at` saved. Templates stay but are hidden from students. Broadcast `card_frozen` to each holder. Scans return `loyalty_off` |
+| **Off** | All `active` and `reward_ready` cards of the business → `frozen`, with `status_before_freeze` and `frozen_at` saved; Reward-ready cards get `reward_grace_until` (30 days, D31) and staff can still redeem them until then (`scan-action` `redeem_reward`, BA-13). Templates stay but are hidden from students. Broadcast `card_frozen` to each holder. Stamping returns `loyalty_off` |
 | **On** | Cards frozen **less than 12 months** ago → restored to `status_before_freeze`. Older frozen cards were already expired by the `frozen_cards_expiry` job (D31) |
 
 Students see frozen cards greyed out: *"Paused by {business}. Your stamps are kept for 12 months."*
@@ -476,12 +477,12 @@ export const InviteSendRes = z.object({ invite_id: Uuid, expires_at: z.string().
 |---|---|
 | **Permission** | `manager`: owner only. `owner_handover`: acting owner only. `join_brand`: any signed-in business user. `claim_business`: admin (`super_admin`, `sales`) |
 | **Errors** | `forbidden`, `owner_not_confirmed`, `conflict` (pending invite for the same email exists), `validation_failed` |
-| **Side effects** | Invite row, essential email (`business.invite`, via `notify`). `join_brand` also notifies every owner of the target business (inbox + email) |
+| **Side effects** | Invite row, essential email (`team.invite`, via `notify`; the seeded and used type name, `0017`). The invite token travels in the message payload for the link and is blanked once the message is final (`0021`). `join_brand` also notifies every owner of the target business (inbox + email). Bath Lite builds the admin-only `claim_business` kind only (OQ-SCOPE-16) |
 | **Idempotency** | Required |
 | **Rate limit** | 20 per hour per business |
 
 #### `invite-accept` (Edge Function)
-`{ token: string(43) }` → `{ kind, business_id, role, branch_ids }`. Caller must be signed in, and the email must match the invite (except `claim_business` sent by WhatsApp link, which then asks for a phone check by admin, ADM-27). Errors: `invite_invalid`, `invite_expired`, `forbidden` (email mismatch). Single use. Audit logged. Links: BP-13, 25, 98.
+`{ token }` (48 lower-case hex characters, from `private.random_token(24)`; was `string(43)`) → `{ kind, business_id, role, branch_ids }`. Caller must be signed in, and the email must match the invite (except `claim_business` sent by WhatsApp link, which then asks for a phone check by admin, ADM-27). Errors: `invite_invalid`, `invite_expired`, `forbidden` (email mismatch). Single use. Audit logged. Links: BP-13, 25, 98.
 
 #### `join-request-decide` (Edge Function, new)
 `{ invite_id, decision: "approve" | "decline", note? }`. Owner of the target business. Approve → creates the branch under the brand (`branch-create` logic), team member as manager of that branch, notifies the requester. If no decision in 7 days, it appears in the admin queue (ADM-70 tools). Errors: `forbidden`, `invite_expired`. Links: BP-97.

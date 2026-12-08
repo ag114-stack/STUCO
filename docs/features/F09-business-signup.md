@@ -26,3 +26,25 @@
 * **Marketing opt-out (BP-103):** in portal Settings, the owner can opt out of STUCO featuring the business in its own promotional campaigns and kits. It applies to **future campaigns only**; materials already printed are not recalled. The server records when it was set (`marketing_opt_out_at`). It doesn't affect the business's own marketing kit (F22).
 
 **Track:** marketing_opt_out_changed (on/off)
+
+## Build status (Stage F, 2026-12-08)
+
+The backend is built; the portal wizard is not.
+
+* **`business-signup`** (API Part 2 §9.3), owner path only (`i_am: owner`):
+  * Cloudflare Turnstile and IP limits;
+  * `mode: "check"` for duplicate places;
+  * the city is picked on the server from the branch location;
+  * website, phone and role title are validated in SQL;
+  * slugs are retried on the server.
+* **`business-submit`** submits the business for review. A failing draft offer is skipped, not blocking.
+* **Claim invites:** `invite-send` (`claim_business` kind, admin only) and `invite-accept`. The email links to `/business/claim/{token}`, and the invite token is blanked from the queue once sent.
+* **Branches:** `branch-create` (owner).
+* **Quick Create:** the RPC `quick_create_offer`. Submitting an offer is the RPC `submit_offer`.
+* **Marketing opt-out (BP-103):** the RPC `set_business_marketing_opt_out`.
+* **Not built:**
+  * acting owner and join brand (LATER, open-questions OQ-SCOPE-16);
+  * the chain hint (OQ-GAP-57);
+  * the WhatsApp claim exception (OQ-GAP-58);
+  * admin branch-create (OQ-GAP-60);
+  * `places-proxy` and `media-sign` (Stage G). Until `places-proxy` exists, every self-service branch is flagged for the admin address check.

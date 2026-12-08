@@ -38,11 +38,28 @@ Column "From" gives where the row came from: **FI** = flow index (User Flows §0
 | 20 | Issues inbox reply | F08 · BP-104 · ADM-74 | ✅ portal · ⏩ in the app | Deadline reminders (BP-45) are LATER: the founder chases unanswered cases by WhatsApp. Strikes automation is LATER: the founder applies it manually. **Appeals are IN at P1** (BP-104 Must, ADM-74 Should): 14 days to appeal an upheld case, strike or auto-pause, written reply within 10 working days. While the founder is the only admin, a different reviewer isn't possible | FI, B2, F20 |
 | 21 | Admin moderation (approve with edits, request changes, reject) | F12 | ✅ | Restore button is LATER: the admin copies old values back in with the edit tool | FI, B3, F21 |
 | 22 | Admin move or merge a branch | F37 · ADM-70 | ⛔ P1b (FI) / ⏩ LATER, manual at launch (B3) | The founder handles cases one by one using "add branch" and claim invites | FI, B3, F22 |
-| 23 | Founding Partner checkout | F13 · BP-105 · ADM-75 | ✅ (Payment Link version) | Year 1 is a **one-off payment** (`mode: 'payment'`, card saved off-session) anchored to `cities.launch_at`, plus a Subscription Schedule starting at `launch_at + 12 months` (D28). No reservation with a Payment Link, so the founder watches the place count by hand near 50. If the webhook doesn't create the schedules at launch, a script creates them before September 2028. The >60-day delayed-launch refund (BP-105, ADM-75) and the D29 Student Guarantee eligibility rules are IN | FI, B3, F23 |
+| 23 | Founding Partner checkout | F13 · BP-105 · ADM-75 | ✅ (Checkout Session with reservation; was "Payment Link version", changed by [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision C) | Year 1 is a **one-off payment** (`mode: 'payment'`, card saved off-session) anchored to `cities.launch_at`, plus a Subscription Schedule starting at `launch_at + 12 months` (D28). `stripe-checkout` reserves a place in `fp_reservations` under the city lock and opens a Stripe Checkout Session (API Part 3 §10.1), so two businesses can't buy the last place and the founder no longer watches the count by hand. `stripe-webhook` creates the renewal schedule and refunds a payment that arrives after the places ran out. The >60-day delayed-launch refund (BP-105, ADM-75) and the D29 Student Guarantee eligibility rules are IN; the admin refund tool (`admin-refund-delayed-launch`) is deferred to Stage G | FI, B3, F23 |
 | 24 | Renewal and Loyalty toggle | F24 · BP-100, BP-101, BP-106 | ⏩ | Must be live before the first renewals in September 2028. *Conflict:* PRQ v11 marks BP-100 (Loyalty switch) and BP-106 (mid-term location changes) P1, and the D31 freeze with a 30-day "Reward ready" grace (BA-13) and closure expiry apply from launch; BP-101 (renewal) is P1b. | FI, B3, F24 |
 | 25 | Partner apply → earnings → payout | F14 · PTR-14, 15 · INF-47, 48 | ✅ (manual / CSV statements) | Application with 18+ confirmation (PTR-14), codes, earning rules, partner appeals (PTR-15), the nightly referral decoupling (INF-47) and budget-queue expiry (INF-48) jobs, and the monthly CSV statement are built for launch. The partner dashboard is ⏩ P1b | FI, B3, F25 |
 | 26 | Account deletion | F21, F30 | ✅ | "Download your data" is admin-run on request at launch. The last-owner block (`last_owner`) is IN | FI, B3, F26 |
 | 27 | Waitlist and suggest a business | F29 · STU-36, 37 · ADM-29, 33 | ⏩ (web form at launch) | Both buttons open a simple web form, and the founder keeps a spreadsheet. The launch-alert email still needs an explicit unticked opt-in under PECR / Art. 6(1)(a), even in the web-form version. The web form isn't connected to the database, so the spreadsheet keeps the consent evidence for each row: whether the box was ticked, the timestamp, the consent wording version and any withdrawal; only ticked rows are emailed. The in-app flow logs every opt-in in `consent_records` (OQ-GAP-18, closed) | FI, B3, F27 |
+
+## Stage F build status (backend, 2026-12-08)
+
+Stage F built the P1 Edge Functions and migration `0021_api_support.sql` ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)). The apps and the web portal are not built yet, so every flow below still needs its screens. API Part 3 §16.1 marks each built endpoint; PRQ statuses are in [../prq/README.md](../prq/README.md).
+
+| Flows | Backend built in Stage F | Not built (where it is tracked) |
+| --- | --- | --- |
+| 1–3 | `profile-bootstrap`, `verify-uni-start`, `verify-uni-confirm`, `device-register` | — |
+| 6–8, 11 | `redeem-swipe` (A), `scan` and `scan-action` (B, ID scan, stamps, rewards incl. the D31 grace), `reveal-code` (C) | `undo`, `affiliate-click`, `stamp-correct` (Stage G, OQ-SCOPE-21) |
+| 12, 20 | `report-create`, `appeal-submit`, `appeal-decide` | Issues inbox reads (`get_business_cases`, Stage G) |
+| 13–15 | `business-signup` (owner path only, `i_am: owner`), `business-submit`, `invite-send` (`claim_business`, admin), `invite-accept`, `device-link-create`, `device-link-claim`, `device-revoke`, `branch-create` (owner) | Acting owner and join brand (LATER, OQ-SCOPE-16); admin branch-create (OQ-GAP-60); `places-proxy` (Stage G) |
+| 16 | RPC `quick_create_offer` | `media-sign`, `offer-live-edit` (Stage G) |
+| 23–24 | `stripe-checkout`, `stripe-webhook`, `billing-loyalty-toggle` (Founding Partner Year 1 only), `billing-sync` (Year 1 extra location), `business-close` | Pro Loyalty and renewal (P1b); `branch-set-status` and `admin-refund-delayed-launch` (Stage G) |
+| 25 | `partner-apply` | `partner-payout-details` (Stage G) |
+| 26 | `account-delete`, `account-delete-cancel`, `cron-dispatch` `account_delete_finalise` (PostHog deletion with a ledger) | Admin `data-export` (Stage G, OQ-SCOPE-20) |
+| 27 | — | `waitlist-join` (LATER, OQ-SCOPE-19) |
+| All | `notify` (the only Resend and Expo Push caller), `cron-dispatch` (`billing_reconcile`, `guarantee_extend`, `retention_storage`, deletions), `privacy-complaint-submit` | `resend-webhook`, `revalidate-web` (Stage G) |
 
 ## Stage C additions in scope for P1 (PRQ v11)
 
@@ -79,7 +96,7 @@ These came from the Stage C legal and product update (decisions D56–D62, D38a 
 
 ## Feature flags off at launch
 
-Seeded off in `supabase/migrations/0019_seed_reference.sql`: `events_tab`, `verify_reminders`, `partner_dashboard`, `owner_approval` (P1b); `id_photo_verification` (P2 UK, P3 India); `ntf_push_prompt`, `ntf_marketing`, `ntf_business`, `ntf_followed`, `ntf_events`, `ntf_weekly_email`, `ntf_sponsored`, `boost`, `brand_console` (P2). The analytics dictionary also proposes `onboarding_tips` and `app_rating_prompt` (P1b, not yet seeded) and three P1 kill switches. See [../architecture/analytics-events.md](../architecture/analytics-events.md) §7.
+Seeded off in `supabase/migrations/0019_seed_reference.sql`: `events_tab`, `verify_reminders`, `partner_dashboard`, `owner_approval` (P1b); `id_photo_verification` (P2 UK, P3 India); `ntf_push_prompt`, `ntf_marketing`, `ntf_business`, `ntf_followed`, `ntf_events`, `ntf_weekly_email`, `ntf_sponsored`, `boost`, `brand_console` (P2). The analytics dictionary also proposes `onboarding_tips` and `app_rating_prompt` (P1b, PostHog-only, not seeded). The three P1 kill switches `kill_swipe_redemption`, `kill_code_reveal` and `kill_affiliate` are seeded in `0021_api_support.sql` with `enabled = false`; `enabled = true` means killed ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision F). See [../architecture/analytics-events.md](../architecture/analytics-events.md) §7.
 
 ## P1b / P2 features (check before building)
 

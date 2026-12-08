@@ -195,14 +195,17 @@ stuco/
 │  │  ├─ redeem-swipe/  reveal-code/  affiliate-click/
 │  │  ├─ scan/  scan-action/  undo/  stamp-correct/
 │  │  ├─ device-link-create/  device-link-claim/  device-revoke/
-│  │  ├─ business-signup/  places-proxy/  invite-send/  invite-accept/  offer-submit/
+│  │  ├─ business-signup/  business-submit/  places-proxy/  invite-send/  invite-accept/  branch-create/
+│  │  │                         # offer submit is the RPC submit_offer, Quick Create the RPC quick_create_offer (ADR-018)
 │  │  ├─ admin-moderate/  admin-edit/  admin-restore/  admin-branch-move/
 │  │  ├─ media-sign/
-│  │  ├─ stripe-checkout/  stripe-portal/  stripe-webhook/  billing-sync/
+│  │  ├─ stripe-checkout/  stripe-portal/  stripe-webhook/  billing-loyalty-toggle/  business-close/
+│  │  │                         # billing-sync is the internal module _shared/billing-sync.ts
 │  │  ├─ report-create/  case-message/
 │  │  ├─ partner-apply/  partner-payout-export/  affiliate-import/
+│  │  ├─ appeal-submit/  appeal-decide/  privacy-complaint-submit/
 │  │  ├─ notify/  cron-dispatch/  revalidate-web/  health/
-│  │  └─ account-delete/  data-export/
+│  │  └─ account-delete/  account-delete-cancel/  data-export/
 │  ├─ seed/                     # universities, domains, campuses, categories, templates, settings, notification types
 │  └─ tests/                    # pgTAP tests for RLS and functions
 ├─ e2e/
