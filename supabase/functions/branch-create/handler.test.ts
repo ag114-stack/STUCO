@@ -2,7 +2,7 @@
 
 import { assertEquals } from "@std/assert";
 import { resetBillingPriceCache } from "../_shared/billing-sync.ts";
-import { createTestHarness, jsonResponse, sqlError } from "../_shared/testing/mod.ts";
+import { createTestHarness, deferred, jsonResponse, sqlError, until } from "../_shared/testing/mod.ts";
 import { handler, options, slugify } from "./handler.ts";
 
 const BIZ = "7b0c8c52-3a43-4b8e-9a51-1a2b3c4d5e6f";
@@ -26,8 +26,14 @@ function setup(plan: "free" | "founding_partner" = "free") {
   const owner = t.db.addUser({ claim: { roles: ["business_user"] } });
   // Read only by billing-sync's last check before charging, never by branch-create itself.
   t.db.setTable("businesses", [{ id: BIZ, deleted_at: null }]);
-  t.db.onRpc("svc_add_branch", { branch_id: BRANCH, billing_update_required: plan !== "free" });
+  t.db.onRpc("svc_add_branch", (args: Record<string, unknown>) => added(args, plan !== "free"));
   return { t, owner };
+}
+
+/** svc_add_branch's answer for a newly inserted branch (slug as sent). */
+function added(args: Record<string, unknown>, billing: boolean) {
+  const slug = (args["p_branch"] as { slug: string }).slug;
+  return { branch_id: BRANCH, slug, billing_update_required: billing, replayed: false };
 }
 
 Deno.test("slugify: ASCII, hyphenated, never empty", () => {
@@ -67,7 +73,90 @@ Deno.test("branch-create: owner adds a pending branch; the server sets slug and 
   );
   assertEquals(p["country_code"], "GB");
   assertEquals(p["opening_hours"], { mon: [["08:00", "17:00"]] });
+  // The client's place id is never sent (security-branch-create-client-place-id).
+  assertEquals("google_place_id" in p, false);
+  // The SQL idempotency reference is a hash of the caller and key, never the raw key.
+  assertEquals(typeof call.args["p_client_ref"], "string");
+  assertEquals((call.args["p_client_ref"] as string).length, 64);
   assertEquals(t.db.rpcCalls("svc_branch_billing_quote").length, 0);
+});
+
+Deno.test("branch-create: a place id a live branch already has is 409 with no business id", async () => {
+  const { t, owner } = setup();
+  using _ = t;
+  t.db.setTable("branches", [{ id: BRANCH, google_place_id: branch.google_place_id, deleted_at: null }]);
+  const res = await t.invoke(options, handler, { body: { business_id: BIZ, branch }, user: owner });
+  assertEquals([res.status, res.error?.code], [409, "duplicate_place"]);
+  assertEquals(res.error?.details, undefined);
+  assertEquals(JSON.stringify(res.body).includes(BIZ), false);
+  assertEquals(t.db.rpcCalls("svc_add_branch").length, 0);
+  const lookup = t.db.calls.find((c) => c.kind === "select" && c.name === "branches");
+  assertEquals(lookup?.role, "service");
+});
+
+Deno.test(
+  "branch-create: SQL's replay of the same client_ref returns that branch, never a second",
+  async () => {
+    const { t, owner } = setup("founding_partner");
+    using _ = t;
+    t.db.setTable("branches", []);
+    t.db.onRpc("svc_add_branch", () => ({
+      branch_id: BRANCH,
+      slug: "milsom-street-2",
+      billing_update_required: true,
+      replayed: true,
+    }));
+    t.db.onRpc("svc_branch_billing_quote", {
+      business_id: BIZ,
+      branch_id: BRANCH,
+      plan: "founding_partner",
+      action: "none",
+      reason: "already_paid",
+      amount_minor: 0,
+      currency: "GBP",
+      locations: 2,
+      paid_locations: 2,
+      extra_locations_required: 1,
+      stripe_customer_id: "cus_1",
+      stripe_subscription_id: null,
+      stripe_schedule_id: null,
+      subscription_id: null,
+      year1_start_at: null,
+      year1_end_at: null,
+    });
+    const res = await t.invoke(options, handler, { body: { business_id: BIZ, branch }, user: owner });
+    assertEquals(res.status, 201);
+    assertEquals(res.data, {
+      branch_id: BRANCH,
+      slug: "milsom-street-2",
+      status: "pending",
+      billing_pending: false,
+    });
+    assertEquals(t.db.rpcCalls("svc_add_branch").length, 1);
+    assertEquals(t.net.callsTo("api.stripe.com").length, 0);
+  },
+);
+
+Deno.test("branch-create: overlapping same-key requests add one branch and bill it once", async () => {
+  const { t, owner } = setup("founding_partner");
+  using _ = t;
+  const gate = deferred();
+  t.db.onRpc("svc_add_branch", async (args: Record<string, unknown>) => {
+    await gate.promise;
+    return added(args, false);
+  });
+  const key = crypto.randomUUID();
+  const request = { body: { business_id: BIZ, branch }, user: owner, idempotencyKey: key };
+  const first = t.invoke(options, handler, request);
+  await until(() => t.db.rpcCalls("svc_add_branch").length === 1);
+  const second = t.invoke(options, handler, request);
+  await until(() => t.db.rpcCalls("svc_idempotency_claim").length >= 3);
+  gate.resolve();
+  const [a, b] = await Promise.all([first, second]);
+  assertEquals([a.status, b.status], [201, 201]);
+  assertEquals(b.data, a.data);
+  assertEquals(b.meta?.replayed, true);
+  assertEquals(t.db.rpcCalls("svc_add_branch").length, 1);
 });
 
 Deno.test(
@@ -79,7 +168,7 @@ Deno.test(
       t.db.onRpc("svc_add_branch", (args: Record<string, unknown>) => {
         const slug = (args["p_branch"] as { slug: string }).slug;
         if (slug !== "milsom-street-3") throw sqlError("slug_taken");
-        return { branch_id: BRANCH, billing_update_required: false };
+        return added(args, false);
       });
       const res = await t.invoke(options, handler, { body: { business_id: BIZ, branch }, user: owner });
       assertEquals((res.data as { slug: string }).slug, "milsom-street-3");

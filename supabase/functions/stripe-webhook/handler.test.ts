@@ -597,9 +597,38 @@ function invoiceBody(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Invoice Payments for `in_1` (one PaymentIntent) and its charges, with `refunded` refunded. */
+function stubInvoiceRefunds(t: TestHarness, refunded: number): void {
+  t.net.on(
+    "GET",
+    (url) => url.href.startsWith(`${API}/invoice_payments`),
+    () =>
+      jsonResponse(200, {
+        object: "list",
+        url: "/v1/invoice_payments",
+        has_more: false,
+        data: [
+          { id: "inpay_1", invoice: "in_1", payment: { type: "payment_intent", payment_intent: "pi_1" } },
+        ],
+      }),
+  );
+  t.net.on(
+    "GET",
+    (url) => url.href.startsWith(`${API}/charges?`),
+    () =>
+      jsonResponse(200, {
+        object: "list",
+        url: "/v1/charges",
+        has_more: false,
+        data: [{ id: "ch_1", object: "charge", payment_intent: "pi_1", amount_refunded: refunded }],
+      }),
+  );
+}
+
 Deno.test("stripe-webhook: invoice.paid syncs the subscription first, then upserts the invoice", async () => {
   const { t } = setup();
   using _ = t;
+  stubInvoiceRefunds(t, 0);
   t.net.on("GET", `${API}/invoices/in_1`, () => jsonResponse(200, invoiceBody()));
   t.net.on("GET", `${API}/subscriptions/sub_1`, () => jsonResponse(200, subscriptionBody()));
   t.db.onRpc("svc_sync_subscription", { ok: true });
@@ -625,13 +654,40 @@ Deno.test("stripe-webhook: invoice.paid syncs the subscription first, then upser
     p_issued_at: new Date(1_820_000_100_000).toISOString(),
     p_paid_at: new Date(1_820_000_200_000).toISOString(),
   });
+  // Nothing refunded on the invoice's payments: no refund is recorded.
+  assertEquals(t.db.rpcCalls("svc_record_refund").length, 0);
 });
+
+Deno.test(
+  "stripe-webhook: invoice.paid records a refund that charge.refunded handled before the invoice existed",
+  async () => {
+    const { t } = setup();
+    using _ = t;
+    stubInvoiceRefunds(t, 9900);
+    t.net.on("GET", `${API}/invoices/in_1`, () =>
+      jsonResponse(200, invoiceBody({ parent: null, metadata: { business_id: BIZ }, amount_paid: 9900 })),
+    );
+    t.db.onRpc("svc_upsert_invoice", { ok: true });
+    t.db.onRpc("svc_record_refund", { recorded: true, fully_refunded: true, replayed: false });
+    assertEquals((await deliver(t, event("invoice.paid", { id: "in_1" }))).status, 200);
+    const names = t.db.rpcNames();
+    assert(names.indexOf("svc_upsert_invoice") < names.indexOf("svc_record_refund"), names.join(","));
+    assertEquals(t.db.rpcCalls("svc_record_refund")[0]?.args, {
+      p_stripe_invoice: "in_1",
+      p_amount_refunded_minor: 9900,
+    });
+    const list = t.net.callsTo(`${API}/invoice_payments`)[0]!;
+    assert(decodeURIComponent(list.url).includes("invoice=in_1"));
+    assert(decodeURIComponent(t.net.callsTo(`${API}/charges?`)[0]!.url).includes("payment_intent=pi_1"));
+  },
+);
 
 Deno.test(
   "stripe-webhook: one-off invoices (Year 1, location_change) are recorded without a subscription",
   async () => {
     const { t } = setup();
     using _ = t;
+    stubInvoiceRefunds(t, 0);
     t.net.on("GET", `${API}/invoices/in_1`, () =>
       jsonResponse(
         200,

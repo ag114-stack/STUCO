@@ -5,11 +5,13 @@ import { assert, assertEquals, assertExists } from "@std/assert";
 import { TURNSTILE_VERIFY_URL } from "../_shared/turnstile.ts";
 import {
   createTestHarness,
+  deferred,
   jsonResponse,
   sqlError,
   type TestHarness,
   type TestUser,
   turnstileResponse,
+  until,
 } from "../_shared/testing/mod.ts";
 import { CHECK_LIMITS, firstFreeSlug, handler, options, slugify, websiteHost } from "./handler.ts";
 
@@ -363,6 +365,35 @@ Deno.test("business-signup create: Idempotency-Key required; replay returns the 
   });
   assertEquals(conflict.error?.code, "idempotency_conflict");
 });
+
+Deno.test(
+  "business-signup create: overlapping same-key creates verify the CAPTCHA once and create one business",
+  async () => {
+    const { t, owner } = setup();
+    using _t = t;
+    const gate = deferred();
+    t.db.onRpc("svc_business_signup", async () => {
+      await gate.promise;
+      return { business_id: BIZ, branch_id: BRANCH, owner_confirmed: true, city_id: BATH };
+    });
+    const key = crypto.randomUUID();
+    const request = { body: createBody(), user: owner, idempotencyKey: key };
+    const first = t.invoke(options, handler, request);
+    await until(() => t.db.rpcCalls("svc_business_signup").length === 1);
+    const second = t.invoke(options, handler, request);
+    await until(() => t.db.rpcCalls("svc_idempotency_claim").length >= 3);
+    gate.resolve();
+    const [a, b] = await Promise.all([first, second]);
+    assertEquals(a.status, 201);
+    assertEquals(b.status, 201);
+    assertEquals(b.data, a.data);
+    assertEquals(t.db.rpcCalls("svc_business_signup").length, 1);
+    const verifies = t.net.callsTo("siteverify");
+    assertEquals(verifies.length, 1);
+    // The token is verified as single use: the Idempotency-Key is never forwarded.
+    assertEquals(new URLSearchParams(verifies[0]?.bodyText).get("idempotency_key"), null);
+  },
+);
 
 Deno.test("business-signup create: i_am manager is switched off in Bath Lite", async () => {
   const { t, owner } = setup();

@@ -1,13 +1,26 @@
 // `branch-create` (API Part 2 §9.6; Part 3 §10.4 billing-sync; Appendix A3 billing context;
 // Stage F decision C; D27, D31; BP-21, BP-87, BP-88, BP-106, BA-30, F35). POST. Owner.
 //
-//   1. requireUser (401). Body: BranchCreateReq (422). withIdempotency (required, §9.6).
-//   2. `svc_add_branch(p_actor, p_business, p_branch)` (0021 §20A, fn_integ #14) decides, under
+//   1. requireUser (401). Body: BranchCreateReq (422). withIdempotency (required, §9.6): the key
+//      is claimed before the action, so an overlapping same-key retry (the app timing out while
+//      billing-sync talks to Stripe) waits for this request and never creates a second branch.
+//   1a. A client `google_place_id` is used only to REFUSE (as business-signup, OQ-GAP-72 "client
+//      place ids are never trusted"): when a live branch already has it → 409 `duplicate_place`
+//      with no business id. It is never sent to SQL (svc_add_branch also drops it), so it
+//      cannot make the branch `address_verified`, squat another business's place, or reveal
+//      which business holds a place. Every owner-added branch gets the BP-07 admin address check
+//      until places-proxy resolves place ids on the server (Stage G).
+//   2. `svc_add_branch(p_actor, p_business, p_branch, p_client_ref)` (0021 §20A, fn_integ #14;
+//      Stage F review money-01) decides, under
 //      a `FOR UPDATE` lock on the business row (so a racing `business-close` is serialised):
 //      missing or closed business → `not_found` (checked first, so a closed business's former
 //      owner learns nothing more), then ownership (`not_allowed`), the Free plan limit of 1
-//      location (`plan_limit_locations`, D27), Google place dedupe (`duplicate_place`), map
-//      location (`location_required`), slug unique per business (`slug_taken`). The branch's
+//      location (`plan_limit_locations`, D27), map location (`location_required`), slug unique
+//      per business (`slug_taken`). `p_client_ref` = SHA-256 of `{user id}:{Idempotency-Key}`
+//      (never the raw key): a branch already created with it is returned (`replayed: true`,
+//      its own slug) instead of inserting another, so a retry that runs the action again (lost
+//      store, stale claim after a crash) cannot create or bill a second branch; billing-sync
+//      then finds the branch's claim (`already_paid` / `charge_in_progress`) and charges nothing. The branch's
 //      city and time zone come from its location on the server (`private.city_for_point`);
 //      the client never sends a city and the Edge no longer reads the business first. The
 //      branch starts `pending`.
@@ -32,10 +45,12 @@ import { LocalTime } from "@stuco/core/schemas/business.ts";
 import { Uuid } from "@stuco/core/schemas/shared.ts";
 import { requireUser } from "../_shared/auth.ts";
 import { syncBranchBilling } from "../_shared/billing-sync.ts";
+import type { RequestContext } from "../_shared/context.ts";
+import { sha256Hex } from "../_shared/crypto.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
-import { ApiError } from "../_shared/errors.ts";
+import { ApiError, apiErrorFromPostgrest } from "../_shared/errors.ts";
 import type { Handler, ServeOptions } from "../_shared/http.ts";
-import { withIdempotency } from "../_shared/idempotency.ts";
+import { requireIdempotencyKey, withIdempotency } from "../_shared/idempotency.ts";
 import { ok } from "../_shared/result.ts";
 import { parseBody } from "../_shared/validate.ts";
 
@@ -81,7 +96,28 @@ export const BranchCreateRes = z.object({
 });
 export type BranchCreateRes = z.output<typeof BranchCreateRes>;
 
-const AddBranchResult = z.object({ branch_id: Uuid, billing_update_required: z.boolean() });
+const AddBranchResult = z.object({
+  branch_id: Uuid,
+  slug: z.string(),
+  billing_update_required: z.boolean(),
+  replayed: z.boolean(),
+});
+
+const PlaceRows = z.array(z.object({ id: Uuid }));
+
+/** True when a live branch already has this Google place id (service client; header step 1a). */
+async function placeTaken(ctx: RequestContext, placeId: string): Promise<boolean> {
+  const { data, error } = await serviceClient(ctx)
+    .from("branches")
+    .select("id")
+    .eq("google_place_id", placeId)
+    .is("deleted_at", null)
+    .limit(1);
+  if (error) throw apiErrorFromPostgrest(error);
+  const rows = PlaceRows.safeParse(data);
+  if (!rows.success) throw new ApiError("internal_error", { cause: "branches shape" });
+  return rows.data.length > 0;
+}
 
 const AUTO_SLUG_ATTEMPTS = 5;
 
@@ -108,6 +144,10 @@ export const handler: Handler = async (ctx) => {
   return withIdempotency(ctx, { userId: user.id }, async () => {
     const body = await parseBody(ctx, BranchCreateReq);
     ctx.log.entityId = body.business_id;
+    const clientRef = await sha256Hex(`${user.id}:${requireIdempotencyKey(ctx)}`);
+
+    const { google_place_id: placeId, ...branch } = body.branch;
+    if (placeId !== undefined && (await placeTaken(ctx, placeId))) throw new ApiError("duplicate_place");
 
     const base = body.slug ?? slugify(body.branch.name);
     const candidates =
@@ -122,12 +162,13 @@ export const handler: Handler = async (ctx) => {
         const raw = await rpc(serviceClient(ctx), "svc_add_branch", {
           p_actor: user.id,
           p_business: body.business_id,
-          p_branch: { ...body.branch, slug: candidate },
+          p_branch: { ...branch, slug: candidate },
+          p_client_ref: clientRef,
         });
         const parsed = AddBranchResult.safeParse(raw);
         if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_add_branch shape" });
         added = parsed.data;
-        slug = candidate;
+        slug = parsed.data.slug;
         break;
       } catch (thrown) {
         if (isSlugTaken(thrown) && candidate !== candidates[candidates.length - 1]) continue;

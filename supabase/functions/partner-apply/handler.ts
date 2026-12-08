@@ -12,9 +12,9 @@
 //   2. withIdempotency (§1.6). A replay of a request that already ran returns the stored result
 //      here, before the rate limit, so a retry after a dropped connection never spends one of
 //      the 3 daily attempts (and never re-verifies the single-use CAPTCHA token).
-//      withIdempotency does not claim the key before the action runs, so parallel requests
-//      with one key are not serialised here; that is why the CAPTCHA token is never re-usable
-//      (step 6).
+//      withIdempotency claims the key before the action runs (0021 §20B), so parallel requests
+//      with one key are serialised; the CAPTCHA token is still verified as single use (step 6),
+//      so a stale claim taken over after a crash cannot pass it twice either.
 //   3. Rate limit `partner-apply`: 3 per day per IP (§1.10, §12.1), keyed by the salted IP hash
 //      (ipHash; never the raw address, CLAUDE.md rule 3) → 429 `rate_limited` (never stored as
 //      the idempotent result, so the same key can be retried later).

@@ -4,7 +4,14 @@
 
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import { buildBackupCode, buildToken, timeWindow } from "@stuco/core/qr/index.ts";
-import { createTestHarness, sqlError, type TestHarness, type TestUser } from "../_shared/testing/mod.ts";
+import {
+  createTestHarness,
+  deferred,
+  sqlError,
+  until,
+  type TestHarness,
+  type TestUser,
+} from "../_shared/testing/mod.ts";
 import { resetSettingCache } from "../_shared/settings.ts";
 import { handler, options } from "./handler.ts";
 
@@ -19,6 +26,9 @@ const OFFER = "7d1c6a64-3a59-4f0e-9a43-3c1b8a3f2e10";
 const SESSION = "e1e1e1e1-2f2f-4a3a-8b4b-5c5c5c5c5c5c";
 const MEMBER = "K7P4Q";
 const FIRST_NAME = "Samira";
+// The session row's own expiry, as Postgres serialises a timestamptz in jsonb. Deliberately not
+// now + 2 minutes, so a test fails if the handler works the expiry out from the Edge clock.
+const SQL_EXPIRES = "2031-01-01T09:02:00.123456+00:00";
 
 function secretOf(seed: number): Uint8Array {
   return Uint8Array.from({ length: 32 }, (_, i) => (i * 7 + seed) & 255);
@@ -63,7 +73,6 @@ function setUp(t: TestHarness): World {
   ]);
   const consumed = new Set<string>();
   t.db.setTable("businesses", [{ id: BUSINESS, stamps_per_scan_max: 3 }]);
-  t.db.setTable("settings", [{ key: "scan.session_minutes", value: 2 }]);
   t.db.onRpc("svc_assert_scanner", (args) => ({
     scanner_type: "staff_device",
     staff_device_id: STAFF_DEVICE,
@@ -87,12 +96,17 @@ function setUp(t: TestHarness): World {
           .map(([id, d]) => ({ device_id: id, user_id: d.user_id }))
       : [],
   );
-  t.db.onRpc("svc_open_scan_session", () => ({ session_id: SESSION, student: BADGE, options: OPTIONS }));
+  t.db.onRpc("svc_open_scan_session", () => ({
+    session_id: SESSION,
+    student: BADGE,
+    options: OPTIONS,
+    expires_at: SQL_EXPIRES,
+  }));
   t.db.onRpc("svc_scan_session_replay", () => ({
     session_id: SESSION,
     student: BADGE,
     options: OPTIONS,
-    expires_at: new Date(Date.now() + 60_000).toISOString(),
+    expires_at: SQL_EXPIRES,
     replayed: true,
   }));
   return { scanner, devices, consumed };
@@ -127,7 +141,6 @@ Deno.test("scan: an ID QR opens a session; the scanner is checked before the tok
   using t = harness();
   const { scanner } = setUp(t);
   const token = idToken();
-  const before = Date.now();
   const res = await t.invoke(options, handler, scanReq(scanner, qr(token)));
   assertEquals(res.status, 200);
   const data = res.data as Record<string, unknown>;
@@ -137,8 +150,9 @@ Deno.test("scan: an ID QR opens a session; the scanner is checked before the tok
   assertEquals(data["max_stamps_per_scan"], 3);
   assertEquals(data["student"], BADGE);
   assertEquals(data["options"], OPTIONS);
-  const expires = Date.parse(String(data["expires_at"]));
-  assert(expires >= before + 120_000 && expires <= Date.now() + 120_000);
+  // The expiry is SQL's, passed through unchanged; no setting is read to work one out.
+  assertEquals(data["expires_at"], SQL_EXPIRES);
+  assertEquals(t.db.calls.filter((c) => c.kind === "select" && c.name === "settings").length, 0);
 
   assertEquals(codeRpcs(t), [
     "svc_assert_scanner",
@@ -486,33 +500,71 @@ Deno.test("scan: same Idempotency-Key replays from the session without storing s
   assertEquals(t.db.rpcCalls("svc_assert_scanner").length, 2);
 });
 
-Deno.test("scan: a replay after the session has expired is session_expired", async () => {
+Deno.test("scan: a replay after the session has expired is session_expired (SQL decides)", async () => {
+  using t = harness();
+  const { scanner } = setUp(t);
+  const key = crypto.randomUUID();
+  const token = idToken();
+  // An expiry already past on the Edge clock: the Edge does not refuse on its own clock.
+  const past = new Date(Date.now() - 1000).toISOString();
+  t.db.onRpc("svc_open_scan_session", () => ({
+    session_id: SESSION,
+    student: BADGE,
+    options: OPTIONS,
+    expires_at: past,
+  }));
+  assertEquals((await t.invoke(options, handler, scanReq(scanner, qr(token), key))).status, 200);
+  t.db.onRpc("svc_scan_session_replay", () => {
+    throw sqlError("session_expired");
+  });
+  const res = await t.invoke(options, handler, scanReq(scanner, qr(token), key));
+  assertEquals(res.status, 422);
+  assertEquals(res.error?.code, "session_expired");
+  assertEquals(t.db.rpcCalls("svc_scan_session_replay").length, 1);
+  assertEquals(t.db.rpcCalls("svc_open_scan_session").length, 1);
+});
+
+Deno.test(
+  "scan: an overlapping same-key duplicate never runs (no qr_replayed shadowing the session)",
+  async () => {
+    using t = harness();
+    const { scanner } = setUp(t);
+    const key = crypto.randomUUID();
+    const token = idToken();
+    const gate = deferred();
+    t.db.onRpc("svc_open_scan_session", async () => {
+      await gate.promise;
+      return { session_id: SESSION, student: BADGE, options: OPTIONS, expires_at: SQL_EXPIRES };
+    });
+    const first = t.invoke(options, handler, scanReq(scanner, qr(token), key));
+    await until(() => t.db.rpcCalls("svc_open_scan_session").length === 1);
+    const second = t.invoke(options, handler, scanReq(scanner, qr(token), key));
+    await until(() => t.db.rpcCalls("svc_idempotency_claim").length >= 3);
+    gate.resolve();
+    const [a, b] = await Promise.all([first, second]);
+    // Before claims, the duplicate's svc_consume_qr_token returned false and its stored
+    // qr_replayed could shadow the session for 48 h.
+    assertEquals(t.db.rpcCalls("svc_consume_qr_token").length, 1);
+    assertEquals(a.status, 200);
+    assertEquals(b.status, 200);
+    assertEquals(b.meta?.replayed, true);
+    assertEquals((b.data as Record<string, unknown>)["session_id"], SESSION);
+    const later = await t.invoke(options, handler, scanReq(scanner, qr(token), key));
+    assertEquals(later.status, 200);
+    assertEquals((later.data as Record<string, unknown>)["session_id"], SESSION);
+  },
+);
+
+Deno.test("scan: a same-key replay is not counted against the scanner's rate limit", async () => {
   using t = harness();
   const { scanner } = setUp(t);
   const key = crypto.randomUUID();
   const token = idToken();
   assertEquals((await t.invoke(options, handler, scanReq(scanner, qr(token), key))).status, 200);
-  for (const [k, v] of t.db.idempotency) {
-    const response = v.response as { data: Record<string, unknown> };
-    t.db.idempotency.set(k, {
-      ...v,
-      response: { data: { ...response.data, expires_at: new Date(Date.now() - 1000).toISOString() } },
-    });
+  for (let i = 0; i < 3; i++) {
+    assertEquals((await t.invoke(options, handler, scanReq(scanner, qr(token), key))).meta?.replayed, true);
   }
-  const res = await t.invoke(options, handler, scanReq(scanner, qr(token), key));
-  assertEquals(res.status, 422);
-  assertEquals(res.error?.code, "session_expired");
-  assertEquals(t.db.rpcCalls("svc_scan_session_replay").length, 0);
-
-  // SQL also refuses a purged or expired session.
-  t.db.onRpc("svc_scan_session_replay", () => {
-    throw sqlError("session_expired");
-  });
-  const key2 = crypto.randomUUID();
-  const token2 = idToken();
-  await t.invoke(options, handler, scanReq(scanner, qr(token2), key2));
-  const res2 = await t.invoke(options, handler, scanReq(scanner, qr(token2), key2));
-  assertEquals(res2.error?.code, "session_expired");
+  assertEquals([...t.db.rateLimitHits.values()], [1]);
 });
 
 Deno.test("scan: a stored refusal is replayed for the same key", async () => {
@@ -577,25 +629,27 @@ Deno.test("scan: Idempotency-Key is optional (Part 1 §6.3); with none, nothing 
   assertEquals(t.db.rpcCalls("svc_open_scan_session").length, 1);
 });
 
-Deno.test("scan: a replay returns the original expires_at, not the session row's", async () => {
+Deno.test("scan: a first scan and its replay both return the session row's expires_at", async () => {
   using t = harness();
   const { scanner } = setUp(t);
-  // The row's own expiry is a few milliseconds later than the one the Edge reported (round trip).
-  t.db.onRpc("svc_scan_session_replay", () => ({
-    session_id: SESSION,
-    student: BADGE,
-    options: OPTIONS,
-    expires_at: new Date(Date.now() + 125_000).toISOString(),
-    replayed: true,
-  }));
   const key = crypto.randomUUID();
   const token = idToken();
   const first = await t.invoke(options, handler, scanReq(scanner, qr(token), key));
   assertEquals(first.status, 200);
+  assertEquals((first.data as Record<string, unknown>)["expires_at"], SQL_EXPIRES);
+  const stored = JSON.stringify([...t.db.idempotency.values()]);
+  assert(stored.includes(SQL_EXPIRES), "the stored record keeps SQL's expiry");
   const second = await t.invoke(options, handler, scanReq(scanner, qr(token), key));
   assertEquals(second.meta?.replayed, true);
-  assertEquals(
-    (second.data as Record<string, unknown>)["expires_at"],
-    (first.data as Record<string, unknown>)["expires_at"],
-  );
+  assertEquals((second.data as Record<string, unknown>)["expires_at"], SQL_EXPIRES);
+  assertEquals(t.db.rpcCalls("svc_open_scan_session").length, 1);
+});
+
+Deno.test("scan: an svc_open_scan_session result without expires_at is a 500", async () => {
+  using t = harness();
+  const { scanner } = setUp(t);
+  t.db.onRpc("svc_open_scan_session", () => ({ session_id: SESSION, student: BADGE, options: OPTIONS }));
+  const res = await t.invoke(options, handler, scanReq(scanner, qr(idToken())));
+  assertEquals(res.status, 500);
+  assertEquals(res.error?.code, "internal_error");
 });

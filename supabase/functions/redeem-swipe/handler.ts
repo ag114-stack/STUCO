@@ -7,11 +7,12 @@
 // Server steps, in order:
 //   1. requireUser (401 `unauthenticated`).
 //   2. Kill switch `kill_swipe_redemption` on (enabled = true) → 403 `feature_disabled`.
-//   3. Rate limit `redeem:user:{uid}`, 10 per minute (429 `rate_limited`).
-//   4. Idempotency (§1.6): a replay returns the stored confirmation with meta.replayed, so a
+//   3. Idempotency (§1.6): a replay returns the stored confirmation with meta.replayed, so a
 //      dropped connection never loses the code. The same key is passed to redeem_offer, whose
 //      own per-student key (0020/0021) is the second layer and refuses a reused key for another
 //      offer with 409 `idempotency_conflict`.
+//   4. Rate limit `redeem:user:{uid}`, 10 per minute (429 `rate_limited`), counted only after a
+//      replay miss, so a retry of a stored result is never refused with 429 (CLAUDE.md rule 2).
 //   5. Validate the body (422 `validation_failed`).
 //   6. `X-Stuco-Installation` → an active `student_devices` row of this user, else 403
 //      `device_revoked`.
@@ -56,9 +57,9 @@ export const options = {
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
   await requireNotKilled(ctx, "kill_swipe_redemption");
-  await enforceRateLimit(ctx, "redeem-swipe", user.id);
 
   return withIdempotency(ctx, { userId: user.id }, async () => {
+    await enforceRateLimit(ctx, "redeem-swipe", user.id);
     const key = requireIdempotencyKey(ctx);
     const body = await parseBody(ctx, RedeemSwipeReq);
     ctx.log.entityId = body.offer_id;

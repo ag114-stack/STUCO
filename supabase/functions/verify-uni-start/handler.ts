@@ -2,14 +2,14 @@
 //
 // Order:
 //   1. requireUser (401).
-//   2. Rate limits (§1.10): 5 per hour per user (`verify-uni-start.user`), then 20 per hour per
-//      IP (`verify-uni-start.ip`, keyed by the salted ipHash, never the address; OQ-GAP-44).
-//      Both are counted before the idempotency lookup, as every other Edge limit is.
-//      The IP is the `X-Forwarded-For` entry TRUSTED_PROXY_HOPS places from the right
+//   2. withIdempotency (§4.5 "Required").
+//   3. Rate limits (§1.10), counted inside the action, after a replay miss, as every Edge limit
+//      is (supabase/functions/README.md), so a retry of a stored result never costs quota:
+//      5 per hour per user (`verify-uni-start.user`), then 20 per hour per IP
+//      (`verify-uni-start.ip`, keyed by the salted ipHash, never the address; OQ-GAP-44). The IP is the `X-Forwarded-For` entry TRUSTED_PROXY_HOPS places from the right
 //      (`_shared/crypto.ts` clientIp()), so a forged prefix cannot change the bucket (Stage F
 //      review auth-security-2). Until the hop count is confirmed against the deployed gateway,
 //      the per-user limit and the 60 s `verification_pending` rule in SQL are the limits relied on.
-//   3. withIdempotency (§4.5 "Required").
 //   4. Body: VerifyUniStartReq (trimmed, lower-cased, ≤ 254 characters, an email).
 //   5. `svc_start_uni_verification` (0021_api_support.sql §17, service role) decides: the best
 //      domain match (`dept.bath.ac.uk` → `bath.ac.uk`), `staff_domain`, `email_in_use`,
@@ -41,10 +41,10 @@ export const options = {
 
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
-  await enforceRateLimit(ctx, "verify-uni-start.user", user.id);
-  await enforceRateLimit(ctx, "verify-uni-start.ip", await ipHash(ctx));
 
   return withIdempotency(ctx, { userId: user.id }, async () => {
+    await enforceRateLimit(ctx, "verify-uni-start.user", user.id);
+    await enforceRateLimit(ctx, "verify-uni-start.ip", await ipHash(ctx));
     const body = await parseBody(ctx, VerifyUniStartReq);
     const raw = await rpc(serviceClient(ctx), "svc_start_uni_verification", {
       p_user: user.id,

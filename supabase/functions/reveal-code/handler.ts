@@ -9,8 +9,8 @@
 // Server steps, in order:
 //   1. requireUser (401 `unauthenticated`).
 //   2. Kill switch `kill_code_reveal` on (enabled = true) → 403 `feature_disabled`.
-//   3. Rate limit 10 per minute per user (429 `rate_limited`).
-//   4. Idempotency (§1.6); the key is also reveal_code's / redeem_offer's per-student key.
+//   3. Idempotency (§1.6); the key is also reveal_code's / redeem_offer's per-student key.
+//   4. Rate limit 10 per minute per user (429 `rate_limited`), counted only after a replay miss.
 //   5. Validate the body (422 `validation_failed`).
 //   6. `X-Stuco-Installation` → an active device of this user, else 403 `device_revoked`.
 //   7. The offer's `check_method` and `reveal_only_at_branch` are read from the database (never
@@ -99,9 +99,9 @@ async function readOffer(ctx: RequestContext, offerId: string): Promise<OfferRow
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
   await requireNotKilled(ctx, "kill_code_reveal");
-  await enforceRateLimit(ctx, "reveal-code", user.id);
 
   return withIdempotency(ctx, { userId: user.id }, async () => {
+    await enforceRateLimit(ctx, "reveal-code", user.id);
     const key = requireIdempotencyKey(ctx);
     const body = await parseBody(ctx, RevealCodeReq);
     ctx.log.entityId = body.offer_id;

@@ -29,9 +29,10 @@
 //   5. Signed out: server-side Turnstile check of `captcha_token` for EVERY signed-out caller
 //      (the client type header is not trusted). The Idempotency-Key is deliberately NOT
 //      forwarded to Cloudflare: that would let the same token pass again under that key for
-//      its whole lifetime, and withIdempotency does not claim the key before the action runs,
-//      so a burst of parallel requests sharing one solved token and one key would each pass
-//      and each file a complaint. Each token is therefore verified once; a retry after a later
+//      its whole lifetime (a request that runs again after a stale claim was taken over, or
+//      after a 5xx, could file a second complaint with it). withIdempotency claims the key
+//      before the action runs, so parallel same-key requests are serialised (0021 §20B). Each
+//      token is therefore verified once; a retry after a later
 //      5xx needs a fresh widget token (completed requests replay in step 2 without
 //      re-verifying). Failure → 422 `validation_failed` on `captcha_token`; Cloudflare down →
 //      503 `dependency_unavailable` (fails closed).

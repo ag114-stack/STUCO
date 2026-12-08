@@ -25,8 +25,11 @@
 // Order for `create` (the server decides every limit, CLAUDE.md rule 1):
 //   1. requireUser (401); anonymous sessions (staff devices, wizard step 1) → 403 `forbidden`.
 //   2. Body validated (422) — the mode decides whether idempotency applies.
-//   3. 5 per hour per IP (RATE_LIMITS["business-signup"], subject = salted ipHash, never the IP).
-//   4. withIdempotency (Idempotency-Key required), then inside it:
+//   3. withIdempotency (Idempotency-Key required; the key is claimed before the action runs, so
+//      an overlapping same-key request waits for this one and never creates a second business),
+//      then inside it:
+//      0. 5 per hour per IP (RATE_LIMITS["business-signup"], subject = salted ipHash, never the
+//         IP), counted after a replay miss so a retry of a stored result never costs quota.
 //      a. `i_am: "manager"` (acting owner, F37 B) → 403 `feature_disabled`: the acting-owner path
 //         is LATER in Bath Lite (bath-lite-scope.md Flow 13; Stage F decisions "Out of scope"),
 //         and 0021 has no D62 support. It is a valid request switched off at launch, so
@@ -44,6 +47,10 @@
 //      d. Cloudflare Turnstile (`captcha_token`), always required: the wizard is the web portal
 //         (backend-supabase.md §business-signup), and the client header is not proof of a
 //         mobile app. Checked after the cheap refusals so a single-use token is not spent on them.
+//         The Idempotency-Key is NOT forwarded to siteverify (as in partner-apply and
+//         privacy-complaint-submit): forwarding would let one solved token pass again under
+//         that key for its whole lifetime. A completed request is replayed without re-verifying;
+//         only a retry after a 5xx needs a fresh widget token.
 //      e. City: SQL picks it from the branch location (`private.city_for_point`, within
 //         `business.city_match_radius_km`; null when none, so an admin sets it on review) and
 //         the time zone with it. The client never sends a city id, and the Edge no longer looks
@@ -68,7 +75,7 @@ import { ipHash } from "../_shared/crypto.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
 import { ApiError, apiErrorFromPostgrest } from "../_shared/errors.ts";
 import type { Handler, ServeOptions } from "../_shared/http.ts";
-import { requireIdempotencyKey, withIdempotency } from "../_shared/idempotency.ts";
+import { withIdempotency } from "../_shared/idempotency.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
 import { ok } from "../_shared/result.ts";
 import { verifyTurnstile } from "../_shared/turnstile.ts";
@@ -390,7 +397,7 @@ async function create(
     if (existing !== null) throw new ApiError("duplicate_place");
   }
 
-  await verifyTurnstile(ctx, body.captcha_token, { idempotencyKey: requireIdempotencyKey(ctx) });
+  await verifyTurnstile(ctx, body.captcha_token);
 
   const base = slugify(body.business.display_name);
   const taken = await takenSlugs(ctx, base);
@@ -447,8 +454,8 @@ export const handler: Handler = async (ctx) => {
   }
 
   if (user.isAnonymous) throw new ApiError("forbidden");
-  await enforceRateLimit(ctx, "business-signup", await ipHash(ctx));
-  return withIdempotency(ctx, { userId: user.id }, async () =>
-    ok(await create(ctx, user, body), { status: 201 }),
-  );
+  return withIdempotency(ctx, { userId: user.id }, async () => {
+    await enforceRateLimit(ctx, "business-signup", await ipHash(ctx));
+    return ok(await create(ctx, user, body), { status: 201 });
+  });
 };

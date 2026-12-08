@@ -5,16 +5,28 @@
 //      400 `idempotency_key_required`.
 //   2. The request body is normalised (JSON with object keys sorted recursively) and hashed
 //      with SHA-256.
-//   3. `public.svc_idempotency_get(p_key, p_endpoint, p_user)` (0020_edge_harness.sql) looks the
-//      key up for this function and caller:
-//        - same caller, same body hash → the stored status and body, with meta.replayed = true;
-//        - another caller's key, or a different body → 409 `idempotency_conflict`.
-//   4. Otherwise the action runs and its final result is stored with
-//      `public.svc_idempotency_put(…)`: successes and 4xx business errors only. 5xx errors and
-//      transport-level refusals (auth, rate limit, upgrade, maintenance, the idempotency errors
-//      themselves) are never stored, so a retry after them runs the action again.
-// The SQL layer has its own idempotency (redemptions.idempotency_key per student, stamps.action_id;
-// §1.6 "two layers on purpose"), which covers in-flight duplicates that both miss step 3.
+//   3. The key is CLAIMED before the action runs: `public.svc_idempotency_claim(p_key,
+//      p_endpoint, p_user, p_request_hash)` (0021 §20B) inserts a pending row for this function
+//      and caller, or returns the row that is already there:
+//        - same caller, same body hash, final row → the stored status and body, with
+//          meta.replayed = true;
+//        - another caller's key, or a different body → 409 `idempotency_conflict`;
+//        - same caller and body, still pending (an in-flight duplicate) → this request waits,
+//          re-claiming every IDEMPOTENCY_WAIT.stepMs, and answers with the first request's stored
+//          result once it lands (or runs the action itself if the first request released the
+//          key). After IDEMPOTENCY_WAIT.totalMs it is refused with 409 `idempotency_conflict`,
+//          `details.in_progress = true` and Retry-After, never stored: the client retries with
+//          the SAME key. The action never runs twice in parallel for one key, whatever the
+//          SQL underneath does (most wrapped actions have no SQL-level key of their own).
+//   4. The action's final result completes the claim with `public.svc_idempotency_put(…)`:
+//      successes and 4xx business errors only. After a 5xx or a transport-level refusal (auth,
+//      rate limit, upgrade, maintenance, the idempotency errors themselves) the claim is
+//      released with `public.svc_idempotency_release(…)`, so a retry runs the action again.
+//      A claim left by a crashed worker goes stale after 5 minutes (0021 §20B) and is taken
+//      over by the next request with the key.
+// The SQL layer keeps its own idempotency (redemptions.idempotency_key per student,
+// stamps.action_id, offers.client_ref, branches.client_ref; §1.6 "two layers on purpose") for
+// retries after a lost store or a stale claim.
 //
 // Replays use the current request's id and server time in `meta`; the stored body carries no
 // request id.
@@ -78,46 +90,48 @@ const StoredResponse = z.union([
   z.object({ error: StoredError }).strict(),
 ]);
 
-/** `svc_idempotency_get` result (0020): null, or this shape. */
-const LookupResult = z
-  .object({
+/** `svc_idempotency_claim` result (0021 §20B). */
+const ClaimResult = z.union([
+  z.object({ claimed: z.literal(true) }),
+  z.object({
+    claimed: z.literal(false),
     user_matches: z.boolean(),
+    pending: z.boolean(),
     status_code: z.number().int().nullable(),
     response: z.unknown().nullable(),
     request_hash: z.string().nullable(),
-  })
-  .nullable();
+  }),
+]);
 
-type Lookup = z.output<typeof LookupResult>;
+type Existing = Extract<z.output<typeof ClaimResult>, { claimed: false }>;
 
-async function lookup(ctx: RequestContext, key: string, userId: string | null): Promise<Lookup> {
-  const raw = await rpc(serviceClient(ctx), "svc_idempotency_get", {
+/** How long an in-flight duplicate waits for the first request (tests shorten it). */
+export const IDEMPOTENCY_WAIT = { totalMs: 8000, stepMs: 250 };
+/** Retry-After (seconds) on the in-progress refusal. */
+const IN_PROGRESS_RETRY_S = 2;
+
+async function claim(
+  ctx: RequestContext,
+  key: string,
+  userId: string | null,
+  hash: string,
+): Promise<z.output<typeof ClaimResult>> {
+  const raw = await rpc(serviceClient(ctx), "svc_idempotency_claim", {
     p_key: key,
     p_endpoint: ctx.functionName,
     p_user: userId,
+    p_request_hash: hash,
   });
-  const parsed = LookupResult.safeParse(raw);
-  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_idempotency_get shape" });
+  const parsed = ClaimResult.safeParse(raw);
+  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_idempotency_claim shape" });
   return parsed.data;
 }
 
-function isConflict(found: NonNullable<Lookup>, hash: string): boolean {
+function isConflict(found: Existing, hash: string): boolean {
   return !found.user_matches || found.request_hash !== hash;
 }
 
-/** True when the stored response is a well-formed success (`{ data }` with a 2xx status). */
-function winnerSucceeded(found: NonNullable<Lookup>): boolean {
-  const stored = StoredResponse.safeParse(found.response);
-  return (
-    stored.success &&
-    "data" in stored.data &&
-    found.status_code !== null &&
-    found.status_code >= 200 &&
-    found.status_code < 300
-  );
-}
-
-function replay(ctx: RequestContext, found: NonNullable<Lookup>): Ok {
+function replay(ctx: RequestContext, found: Existing): Ok {
   const stored = StoredResponse.safeParse(found.response);
   if (!stored.success || found.status_code === null) {
     throw new ApiError("internal_error", { cause: "stored idempotent response shape" });
@@ -134,6 +148,33 @@ function replay(ctx: RequestContext, found: NonNullable<Lookup>): Ok {
   const status: SuccessStatus =
     found.status_code === 201 || found.status_code === 202 ? found.status_code : 200;
   return { kind: "ok", status, data: stored.data.data, replayed: true, headers: {} };
+}
+
+/**
+ * Claims the key, waiting while a same-key, same-body request is in flight. Returns null when
+ * this request holds the claim (the action may run), or the replayed result.
+ */
+async function claimOrReplay(
+  ctx: RequestContext,
+  key: string,
+  userId: string | null,
+  hash: string,
+): Promise<Ok | null> {
+  const deadline = Date.now() + IDEMPOTENCY_WAIT.totalMs;
+  for (;;) {
+    const found = await claim(ctx, key, userId, hash);
+    if (found.claimed) return null;
+    if (isConflict(found, hash)) throw new ApiError("idempotency_conflict");
+    if (!found.pending) return replay(ctx, found);
+    if (Date.now() + IDEMPOTENCY_WAIT.stepMs > deadline) {
+      throw new ApiError("idempotency_conflict", {
+        message: "A request with this Idempotency-Key is still in progress. Retry with the same key.",
+        details: { in_progress: true },
+        retryAfter: IN_PROGRESS_RETRY_S,
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, IDEMPOTENCY_WAIT.stepMs));
+  }
 }
 
 async function store(
@@ -156,8 +197,22 @@ async function store(
     return stored === true;
   } catch {
     // The action has already happened: report its real result rather than a storage failure.
-    // The SQL layer's own idempotency still protects a retry (§1.6, two layers).
+    // The claim stays pending until it goes stale (5 minutes), and the SQL layer's own
+    // idempotency still protects a later retry (§1.6, two layers).
     return true;
+  }
+}
+
+async function release(ctx: RequestContext, key: string, userId: string | null, hash: string): Promise<void> {
+  try {
+    await rpc(serviceClient(ctx), "svc_idempotency_release", {
+      p_key: key,
+      p_endpoint: ctx.functionName,
+      p_user: userId,
+      p_request_hash: hash,
+    });
+  } catch {
+    // The claim goes stale after 5 minutes (0021 §20B); the original error is what matters.
   }
 }
 
@@ -179,11 +234,8 @@ export async function withIdempotency<T>(
   const key = requireIdempotencyKey(ctx);
   const hash = await requestHash(await readJson(ctx));
 
-  const found = await lookup(ctx, key, options.userId);
-  if (found !== null) {
-    if (isConflict(found, hash)) throw new ApiError("idempotency_conflict");
-    return replay(ctx, found);
-  }
+  const replayed = await claimOrReplay(ctx, key, options.userId, hash);
+  if (replayed !== null) return replayed;
 
   let result: Ok<T>;
   try {
@@ -194,22 +246,14 @@ export async function withIdempotency<T>(
       const { status, body } = errorBody(error, ctx.requestId, ctx.audience);
       const { request_id: _omit, ...stored } = body.error;
       await store(ctx, key, options.userId, hash, status, { error: stored });
+    } else {
+      await release(ctx, key, options.userId, hash);
     }
     throw error;
   }
 
-  const first = await store(ctx, key, options.userId, hash, result.status, { data: result.data ?? null });
-  if (!first) {
-    // A parallel request with the same key stored first. Another caller or body is a conflict.
-    // Same caller and body: both ran through the SQL layer's idempotency, so only one action
-    // happened, but this request's own result is the SQL replay of it (a later `server_time`,
-    // reveal-code's `counted: false`, the RPC's `replayed: true`). Answer with the stored
-    // original instead, exactly as a sequential retry would get it (§1.6: a duplicate key
-    // returns the original result). A stored refusal is not used: this request's action
-    // succeeded, and hiding a real success behind the other request's error would be worse.
-    const winner = await lookup(ctx, key, options.userId);
-    if (winner !== null && isConflict(winner, hash)) throw new ApiError("idempotency_conflict");
-    if (winner !== null && winnerSucceeded(winner)) return replay(ctx, winner);
-  }
+  // This request holds the claim, so its own result is the original (a false return means the
+  // claim went stale and was taken over; this result is still the true answer for this request).
+  await store(ctx, key, options.userId, hash, result.status, { data: result.data ?? null });
   return result;
 }

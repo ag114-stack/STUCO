@@ -5,8 +5,9 @@
 //
 // Order:
 //   1. requireUser (401).
-//   2. Rate limit: 5 per hour per user (`account-delete-cancel`, Appendix A4).
-//   3. withIdempotency (A4 "Required").
+//   2. withIdempotency (A4 "Required").
+//   3. Rate limit: 5 per hour per user (`account-delete-cancel`, Appendix A4), counted after a
+//      replay miss, so a retry of a stored result never costs quota.
 //   4. Body: `{}` (unknown fields stripped, §1.9).
 //   5. `svc_cancel_account_deletion` (0021_api_support.sql §16, service role) decides: nothing
 //      pending → `not_found`; past `account.deletion_grace_days` → `deletion_window_passed`.
@@ -37,10 +38,10 @@ export const AccountDeleteCancelRes = z.object({ status: z.enum(["active", "susp
 
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
-  await enforceRateLimit(ctx, "account-delete-cancel", user.id);
   ctx.log.entityId = user.id;
 
   return withIdempotency(ctx, { userId: user.id }, async () => {
+    await enforceRateLimit(ctx, "account-delete-cancel", user.id);
     await parseBody(ctx, AccountDeleteCancelReq);
     const raw = await rpc(serviceClient(ctx), "svc_cancel_account_deletion", { p_user: user.id });
     const result = AccountDeleteCancelRes.safeParse(raw);

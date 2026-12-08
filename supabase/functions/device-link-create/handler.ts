@@ -17,8 +17,10 @@
 //      `private.actor_can_manage_branch(…, 'devices')`, which would also let a manager in; the
 //      Edge check narrows that to owners for Bath Lite. It runs before the rate limit so a
 //      stranger cannot use up a business's quota.
-//   4. Rate limit: 10 per hour per business (RATE_LIMITS["device-link-create"]), counted once
-//      per screen opening, not per 55 s refresh (§9.8). §9.8 has the refresh reuse the same
+//   4. withIdempotency. A same-key retry of a stored opening or refresh is replayed and never
+//      counted again (CLAUDE.md rule 2); everything below runs inside the action.
+//   5. Rate limit: 10 per hour per business (RATE_LIMITS["device-link-create"]), counted once
+//      per screen opening, not per 55 s refresh (§9.8), nor for a same-key retry of either. §9.8 has the refresh reuse the same
 //      Idempotency-Key with `refresh: true`, which the harness would answer with a replay or
 //      `idempotency_conflict`, and a client-set `refresh: true` would let the client skip the
 //      limit. Instead each request has its own Idempotency-Key and a refresh sends `refresh_of`
@@ -34,7 +36,7 @@
 //      ceil(600 / 55) + 2 = 13 covers the 55 s cadence with room for a retry; a fixed window
 //      can straddle a boundary, so the worst case is 26 nonces per opening. The number is
 //      provisional, recorded with the DEVICE_LINK_SESSION_S open question.
-//   5. withIdempotency → `svc_create_device_link` (0021 §20A, fn_integ #7). SQL re-checks the
+//   6. `svc_create_device_link` (0021 §20A, fn_integ #7). SQL re-checks the
 //      caller, answers `not_found` for a missing or closed branch or business, and applies the
 //      Free plan device limit (§9.8 `plan_limit`; D27 `plan.free_staff_devices`, seed 1): a
 //      `free` business without `plan_exception` whose live staff devices already reach the
@@ -188,13 +190,13 @@ export const handler: Handler = async (ctx) => {
   ctx.log.entityId = body.branch_id;
 
   const businessId = await ownedBranchBusiness(ctx, user.id, body.branch_id);
-  const nowMs = Date.now();
-  const inherited = await refreshWindow(ctx, user.id, body.branch_id, body.refresh_of, nowMs);
-  if (inherited === null) await enforceRateLimit(ctx, "device-link-create", businessId);
-  else if (body.refresh_of !== undefined) await hitRefreshLimit(ctx, user.id, body.refresh_of);
-  const refreshUntil = inherited ?? new Date(nowMs + DEVICE_LINK_SESSION_S * 1000).toISOString();
 
   return withIdempotency(ctx, { userId: user.id }, async () => {
+    const nowMs = Date.now();
+    const inherited = await refreshWindow(ctx, user.id, body.branch_id, body.refresh_of, nowMs);
+    if (inherited === null) await enforceRateLimit(ctx, "device-link-create", businessId);
+    else if (body.refresh_of !== undefined) await hitRefreshLimit(ctx, user.id, body.refresh_of);
+    const refreshUntil = inherited ?? new Date(nowMs + DEVICE_LINK_SESSION_S * 1000).toISOString();
     const created = SvcLinkResult.safeParse(
       await rpc(serviceClient(ctx), "svc_create_device_link", {
         p_actor: user.id,

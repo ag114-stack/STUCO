@@ -8,9 +8,11 @@
 // preselected_offer_id, max_stamps_per_scan } (StudentBadge: first name, tier, university; D04).
 //
 // Server steps, in order:
-//   1. requireUser (401), then the `scan` rate limit: 60 per minute per scanner, counted for
-//      every attempt, keyed by the scanner's auth user (a staff device's own anonymous user, or
-//      the owner/manager), so callers who are not scanners are limited too.
+//   1. requireUser (401). The `scan` rate limit (60 per minute per scanner, keyed by the
+//      scanner's auth user: a staff device's own anonymous user, or the owner/manager) is
+//      counted for every attempt that runs (first thing in the action, after a replay miss, so a
+//      same-key replay never costs quota; supabase/functions/README.md) and for every refusal
+//      at step 3, so callers who are not scanners are limited too.
 //   2. Validate the request shape (422). The token itself is not parsed yet.
 //   3. `svc_assert_scanner(scanner, null, branch)` FIRST (0021 §5; correction 1.1): a linked
 //      staff device on another branch → 403 `device_not_linked`; not an owner/manager of the
@@ -48,10 +50,12 @@
 //         `qr_replayed`.
 //   6. `svc_open_scan_session(scanner, branch, student, type, offer)` (2-minute session; SQL
 //      re-checks the scanner and `account_inactive`).
-// `expires_at` is now + `scan.session_minutes`, timed from just before the session opens so it
-// is never later than the row's own expiry, and a replay returns that same stored value rather
-// than the row's (a duplicate key gets the original result); `max_stamps_per_scan` is the business default
-// (`businesses.stamps_per_scan_max`; templates may set a lower one, enforced by add_stamps).
+// `expires_at` is the session row's own expiry, returned by `svc_open_scan_session` (0021 §5;
+// now() + `scan.session_minutes` on the database clock, CLAUDE.md rule 1), never worked out
+// from the Edge clock. A replay returns the row's expiry from `svc_scan_session_replay`, which is
+// the same value the first response gave, and only SQL decides that a session has expired.
+// `max_stamps_per_scan` is the business default (`businesses.stamps_per_scan_max`; templates may
+// set a lower one, enforced by add_stamps).
 //
 // Tokens, backup codes and student details are never logged; the log line carries the session
 // id (or branch id) only.
@@ -76,7 +80,6 @@ import { withIdempotency } from "../_shared/idempotency.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
 import { ok, type Ok } from "../_shared/result.ts";
 import { parseBody } from "../_shared/validate.ts";
-import { integerSetting } from "../_shared/settings.ts";
 
 export const options = {
   name: "scan",
@@ -114,8 +117,13 @@ const BackupDevices = z.array(z.object({ device_id: z.uuid(), user_id: z.uuid() 
 
 const Options = ScanRes.shape.options;
 
-/** `svc_open_scan_session` (0013:1082-1116). */
-const OpenedSession = z.object({ session_id: z.uuid(), student: StudentBadge, options: Options });
+/** `svc_open_scan_session` (0013, re-created in 0021 §5 to return the row's `expires_at`). */
+const OpenedSession = z.object({
+  session_id: z.uuid(),
+  student: StudentBadge,
+  options: Options,
+  expires_at: ScanRes.shape.expires_at,
+});
 
 /** `svc_scan_session_replay` (0021 §5). */
 const ReplayedSession = z.object({
@@ -259,7 +267,7 @@ async function replayScan(
   scanner: ScannerInfo,
   stored: StoredScan,
 ): Promise<Ok<ScanResult>> {
-  if (Date.parse(stored.expires_at) <= Date.now()) throw new ApiError("session_expired");
+  // No Edge-clock check: svc_scan_session_replay refuses an expired or purged session itself.
   const raw = await rpc(serviceClient(ctx), "svc_scan_session_replay", {
     p_session: stored.session_id,
     p_scanner: user.id,
@@ -268,10 +276,8 @@ async function replayScan(
   if (!session.success) throw new ApiError("internal_error", { cause: "svc_scan_session_replay shape" });
   const data = response({
     session_id: session.data.session_id,
-    // The expiry the first response gave (stored), not SQL's: a replay must return the
-    // original result, and the two differ by the Edge→SQL round trip (smoke test 2026-12-08).
-    // SQL still refuses an expired session in svc_scan_session_replay and scan-action.
-    expires_at: stored.expires_at,
+    // The row's own expiry: the value the first response gave (both come from SQL).
+    expires_at: session.data.expires_at,
     token_type: stored.token_type,
     student: session.data.student,
     options: session.data.options,
@@ -284,17 +290,24 @@ async function replayScan(
 
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
-  await enforceRateLimit(ctx, "scan", user.id);
   const body = await parseBody(ctx, ScanReq);
   ctx.log.entityId = body.branch_id;
 
-  const scanner = await assertScanner(ctx, user, body.branch_id);
+  let scanner: ScannerInfo;
+  try {
+    scanner = await assertScanner(ctx, user, body.branch_id);
+  } catch (refused) {
+    // A caller who is not a scanner here is counted too (a limited one gets 429).
+    await enforceRateLimit(ctx, "scan", user.id);
+    throw refused;
+  }
 
   let full: ScanResult | null = null;
   const run = async (): Promise<Ok<StoredScan>> => {
+    // Counted after a replay miss, so a same-key retry of a stored scan never costs quota.
+    await enforceRateLimit(ctx, "scan", user.id);
     // Read everything the response needs BEFORE the code is consumed, so a failed read can
     // never burn the student's code (a retry would otherwise get qr_replayed).
-    const minutes = await integerSetting(ctx, "scan.session_minutes");
     const maxStamps = await maxStampsPerScan(ctx, scanner.business_id);
     const nowMs = Date.now();
     const code =
@@ -302,7 +315,6 @@ export const handler: Handler = async (ctx) => {
         ? await verifyQr(ctx, body.input.token, nowMs)
         : await verifyBackup(ctx, user.id, body.input.code, nowMs);
 
-    const openedAt = Date.now();
     const raw = await rpc(serviceClient(ctx), "svc_open_scan_session", {
       p_scanner: user.id,
       p_branch: body.branch_id,
@@ -315,7 +327,7 @@ export const handler: Handler = async (ctx) => {
 
     full = response({
       session_id: session.data.session_id,
-      expires_at: new Date(openedAt + minutes * 60_000).toISOString(),
+      expires_at: session.data.expires_at,
       token_type: code.tokenType,
       student: session.data.student,
       options: session.data.options,

@@ -42,7 +42,13 @@
 //     `svc_set_fp_schedule` answer `not_found` (fn_integ #12): the schedule just created is
 //     cancelled (key `fp-schedule-cancel:{id}`, no proration) so it can never bill, then 200.
 //   invoice.paid       Re-fetch; sync the subscription first (clears past_due, sets plan and
-//                      Loyalty), then `svc_upsert_invoice` (receipt queued in SQL).
+//                      Loyalty), then `svc_upsert_invoice` (receipt queued in SQL), then any
+//                      refund Stripe already made on the invoice's payments is recorded with
+//                      `svc_record_refund` (Stage F review money-03: a refund_required Founding
+//                      Partner Checkout also has an invoice, because stripe-checkout turns on
+//                      `invoice_creation`, and its charge.refunded can be handled before this
+//                      event stored the invoice; that refund found `no_invoice` and is caught
+//                      up here. Stripe's amount_refunded is cumulative, so this is safe to repeat).
 //   invoice.payment_failed  Re-fetch; an unpaid subscription invoice syncs the subscription as
 //                      past_due (SQL queues `billing.payment_failed` once).
 //   customer.subscription.created / .updated / .deleted
@@ -53,7 +59,9 @@
 //                      Re-fetch; `svc_sync_fp_schedule(business, id, status)`. No match is a
 //                      no-op, never an error.
 //   charge.refunded    Re-fetch; the invoice is found through Invoice Payments; then
-//                      `svc_record_refund`. No invoice (`no_invoice`) is answered 200.
+//                      `svc_record_refund`. No invoice (`no_invoice`) is answered 200: a charge
+//                      with no Stripe invoice has nothing to record, and one whose invoice is
+//                      not stored yet is recorded by invoice.paid (above).
 //   charge.dispute.created  Re-fetch the dispute (and its charge, for the business);
 //                      `svc_flag_dispute(charge, business, amount, reason)` (0021 §20A,
 //                      fn_integ #11) writes one `billing.dispute` audit row per charge and
@@ -514,6 +522,39 @@ async function onInvoicePaid(ctx: RequestContext, invoiceId: string): Promise<vo
     p_issued_at: isoFromUnix(invoice.created),
     p_paid_at: isoFromUnix(invoice.status_transitions.paid_at),
   });
+
+  // money-03: a refund handled before the invoice row existed answered `no_invoice`; record it now.
+  if (invoice.amount_paid > 0) {
+    const refunded = await invoiceRefundedMinor(invoice.id);
+    if (refunded > 0) await recordRefund(ctx, invoice.id, Math.min(refunded, invoice.amount_paid));
+  }
+}
+
+/** Total Stripe has refunded on an invoice's payments (each charge's cumulative amount_refunded). */
+async function invoiceRefundedMinor(invoiceId: string): Promise<number> {
+  const payments = await stripeCall((stripe) =>
+    stripe.invoicePayments.list({ invoice: invoiceId, limit: 10 }),
+  );
+  let total = 0;
+  for (const payment of payments.data) {
+    const intentId = stripeId(payment.payment?.payment_intent as string | { id: string } | null | undefined);
+    if (intentId === null) continue;
+    const charges = await stripeCall((stripe) =>
+      stripe.charges.list({ payment_intent: intentId, limit: 10 }),
+    );
+    total += charges.data.reduce((n, charge) => n + charge.amount_refunded, 0);
+  }
+  return total;
+}
+
+async function recordRefund(ctx: RequestContext, invoiceId: string, amountRefunded: number): Promise<void> {
+  const parsed = RefundResult.safeParse(
+    await rpc(serviceClient(ctx), "svc_record_refund", {
+      p_stripe_invoice: invoiceId,
+      p_amount_refunded_minor: amountRefunded,
+    }),
+  );
+  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_record_refund shape" });
 }
 
 async function onInvoiceFailed(ctx: RequestContext, invoiceId: string): Promise<void> {
@@ -552,14 +593,9 @@ async function onChargeRefunded(ctx: RequestContext, chargeId: string): Promise<
     stripe.invoicePayments.list({ payment: { type: "payment_intent", payment_intent: intentId }, limit: 1 }),
   );
   const invoiceId = stripeId(payments.data[0]?.invoice as string | { id: string } | undefined);
-  if (invoiceId === null) return; // `no_invoice` (a refund_required Checkout): answered 200
-  const parsed = RefundResult.safeParse(
-    await rpc(serviceClient(ctx), "svc_record_refund", {
-      p_stripe_invoice: invoiceId,
-      p_amount_refunded_minor: charge.amount_refunded,
-    }),
-  );
-  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_record_refund shape" });
+  if (invoiceId === null) return; // no Stripe invoice: nothing to record, answered 200
+  // An invoice not stored yet answers `no_invoice` (200); invoice.paid records the refund then.
+  await recordRefund(ctx, invoiceId, charge.amount_refunded);
 }
 
 // ---------- Finance flags: disputes, VAT numbers ----------

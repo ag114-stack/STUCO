@@ -134,6 +134,18 @@ Deno.test("verify-uni-confirm: validation failures are 422 before the RPC", asyn
   assertEquals(t.db.rpcCalls("svc_confirm_uni_code").length, 0);
 });
 
+Deno.test("verify-uni-confirm: a missing or invalid Idempotency-Key is 400 before the RPC", async () => {
+  using t = createTestHarness();
+  const user = t.db.addUser();
+  stubSuccess(t, user);
+  for (const idempotencyKey of [null, "too-short"]) {
+    const res = await t.invoke(options, handler, { body, user, idempotencyKey });
+    assertEquals(res.status, 400, String(idempotencyKey));
+    assertEquals(res.error?.code, "idempotency_key_required");
+  }
+  assertEquals(t.db.rpcCalls("svc_confirm_uni_code"), []);
+});
+
 Deno.test("verify-uni-confirm: a replay after success returns the same ok:true", async () => {
   using t = createTestHarness();
   const user = t.db.addUser();

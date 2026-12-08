@@ -16,7 +16,8 @@
 //      correction 3.1 — `svc_create_invite` trusts `private.actor_is_admin`, which leaves MFA to
 //      us), role, and the shared admin limit (120 per minute).
 //   4. Full validation (422).
-//   5. 20 per hour per business (RATE_LIMITS["invite-send"], subject = business_id).
+//   5. 20 per hour per business (RATE_LIMITS["invite-send"], subject = business_id), counted
+//      inside withIdempotency (step 7) after a replay miss, so a retry never costs quota.
 //   6. For `channel: "whatsapp_link"` the base URL (`WEB_URL`) is resolved now, before any side
 //      effect: a missing or malformed value fails closed with a 500 instead of creating an
 //      invite whose raw token could then never be returned.
@@ -134,11 +135,11 @@ export const handler: Handler = async (ctx) => {
   const admin = await requireAdmin(ctx, ["super_admin", "sales"]);
   const body = validate(ClaimInviteReq, raw);
   ctx.log.entityId = body.business_id;
-  await enforceRateLimit(ctx, "invite-send", body.business_id);
   const linkBase = body.channel === "whatsapp_link" ? webUrl() : null; // fail closed before writing
 
   const captured: { token?: string } = {};
   const result = await withIdempotency(ctx, { userId: admin.id }, async () => {
+    await enforceRateLimit(ctx, "invite-send", body.business_id);
     await requireUnclaimedBusiness(ctx, body.business_id);
     const created = SvcInviteResult.safeParse(
       await rpc(serviceClient(ctx), "svc_create_invite", {

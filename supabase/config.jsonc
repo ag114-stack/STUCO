@@ -362,10 +362,12 @@
       // Control how many MFA factors can be enrolled at once per user.
       "max_enrolled_factors": 10,
 
-      // Control MFA via App Authenticator (TOTP)
+      // Control MFA via App Authenticator (TOTP). On: admins must complete TOTP MFA and every
+      // admin path requires aal2 (docs/architecture/security.md §8.5, ADR-018). Product config,
+      // not a test setting.
       "totp": {
-        "enroll_enabled": false,
-        "verify_enabled": false
+        "enroll_enabled": true,
+        "verify_enabled": true
       },
 
       // Configure MFA via Phone Messaging
@@ -552,7 +554,8 @@
       "import_map": "./functions/deno.json"
     },
     "business-signup": {
-      // Signed-in user with a confirmed email, plus CAPTCHA on web, P2 §9.3.
+      // mode check: any session (anonymous with CAPTCHA); mode create: a non-anonymous
+      // session with a confirmed email, plus CAPTCHA whatever the client, P2 §9.3.
       "enabled": true,
       "verify_jwt": true,
       "import_map": "./functions/deno.json"
@@ -564,7 +567,8 @@
       "import_map": "./functions/deno.json"
     },
     "invite-send": {
-      // Owner/manager, or an aal2 admin for claim_business invites, P2 §9.5.
+      // aal2 admin only (super_admin, sales), claim_business only; every other kind
+      // answers feature_disabled in Bath Lite, P2 §9.5.
       "enabled": true,
       "verify_jwt": true,
       "import_map": "./functions/deno.json"
@@ -576,7 +580,7 @@
       "import_map": "./functions/deno.json"
     },
     "device-link-create": {
-      // Owner or manager with the devices permission, P2 §9.8.
+      // Owner only (Bath Lite Flow 15; managers are LATER), P2 §9.8.
       "enabled": true,
       "verify_jwt": true,
       "import_map": "./functions/deno.json"
@@ -589,7 +593,7 @@
       "import_map": "./functions/deno.json"
     },
     "device-revoke": {
-      // Owner or manager with the devices permission, or an aal2 admin, P2 §9.8.
+      // Owner (Bath Lite Flow 15), or an aal2 super_admin/support admin, P2 §9.8.
       "enabled": true,
       "verify_jwt": true,
       "import_map": "./functions/deno.json"

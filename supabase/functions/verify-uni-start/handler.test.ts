@@ -107,6 +107,20 @@ Deno.test("verify-uni-start: replays with the same key do not send another code"
   assertEquals(missing.error?.code, "idempotency_key_required");
 });
 
+Deno.test("verify-uni-start: retries of a stored request never spend the 5-per-hour quota", async () => {
+  using t = createTestHarness();
+  const user = t.db.addUser();
+  t.db.onRpc("svc_start_uni_verification", CODE_SENT);
+  const key = crypto.randomUUID();
+  const request = { body: { uni_email: EMAIL }, user, idempotencyKey: key };
+  for (let i = 0; i < 8; i++) {
+    const res = await t.invoke(options, handler, request);
+    assertEquals(res.status, 200, `attempt ${i + 1}`);
+  }
+  assertEquals(t.db.rpcCalls("svc_start_uni_verification").length, 1);
+  assertEquals(t.db.rateLimitHits.get(`verify-uni-start:user:${user.id}`), 1);
+});
+
 Deno.test("verify-uni-start: 5 per hour per user, counted before the RPC", async () => {
   using t = createTestHarness();
   const user = t.db.addUser();

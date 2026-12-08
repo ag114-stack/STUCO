@@ -606,10 +606,15 @@ Deno.test("syncBranchBilling: a closed business is never billed", async () => {
   stubFpCharge(t);
   t.db.setTable("businesses", [{ id: BIZ, deleted_at: "2027-10-01T09:30:00+00:00" }]);
   t.db.onRpc("svc_branch_billing_quote", quote());
+  t.db.onRpc("svc_set_branch_billing", { branch_id: BRANCH, billing_pending: false });
   const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
   assertEquals(result, { billing_pending: false, action: "business_closed", amount_minor: 0 });
   assertEquals(stripeWrites(t).length, 0);
-  assertEquals(t.db.rpcCalls("svc_set_branch_billing").length, 0);
+  // The claim the quote opened is settled as cancelled, with no location counted (money-07).
+  assertEquals(
+    t.db.rpcCalls("svc_set_branch_billing").map((c) => c.args),
+    [{ p_branch: BRANCH, p_pending: false, p_extra_locations: null, p_outcome: "cancelled" }],
+  );
 });
 
 Deno.test("syncBranchBilling: a branch already paid or being charged is never charged again", async () => {
@@ -619,7 +624,12 @@ Deno.test("syncBranchBilling: a branch already paid or being charged is never ch
     stubFpCharge(t);
     t.db.onRpc("svc_branch_billing_quote", quote({ action: "none", amount_minor: 0, reason }));
     const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
-    assertEquals(result, { billing_pending: false, action: "none", amount_minor: 0 });
+    // A charge in progress keeps the branch flagged in the database, and the answer says so.
+    assertEquals(result, {
+      billing_pending: reason === "charge_in_progress",
+      action: "none",
+      amount_minor: 0,
+    });
     assertEquals(stripeWrites(t).length, 0);
   }
 });

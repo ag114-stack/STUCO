@@ -25,6 +25,7 @@ import { resetAppConfigCache } from "../app-config.ts";
 import { resetBillingPriceCache } from "../billing-sync.ts";
 import { resetFlagCache } from "../flags.ts";
 import { createHandler, type Handler, type ServeOptions } from "../http.ts";
+import { IDEMPOTENCY_WAIT } from "../idempotency.ts";
 import { resetSettingCache } from "../settings.ts";
 import { resetStripeClient } from "../stripe.ts";
 import { useTestEnv } from "./env.ts";
@@ -62,6 +63,24 @@ export interface TestHarnessOptions {
   readonly env?: Readonly<Record<string, string | null>>;
   /** Do not swallow console output (debugging). */
   readonly printLogs?: boolean;
+  /** How long an in-flight same-key duplicate waits (withIdempotency); short in tests. */
+  readonly idempotencyWait?: { readonly totalMs: number; readonly stepMs: number };
+}
+
+/** A promise with its resolver, for holding an RPC open while a second request arrives. */
+export function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+/** Waits (in 1 ms steps, at most `timeoutMs`) until `condition` holds. */
+export async function until(condition: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error("until: condition not met in time");
+    await new Promise((r) => setTimeout(r, 1));
+  }
 }
 
 export interface TestHarness extends Disposable {
@@ -90,6 +109,8 @@ function resetCaches(): void {
 /** Installs the harness. Use with `using t = createTestHarness()` or call `t.restore()`. */
 export function createTestHarness(options: TestHarnessOptions = {}): TestHarness {
   resetCaches();
+  const savedWait = { ...IDEMPOTENCY_WAIT };
+  Object.assign(IDEMPOTENCY_WAIT, options.idempotencyWait ?? { totalMs: 1000, stepMs: 2 });
   const restoreEnv = useTestEnv(options.env ?? {});
   const net = new FetchStub();
   const db = new FakeSupabase(net);
@@ -105,6 +126,7 @@ export function createTestHarness(options: TestHarnessOptions = {}): TestHarness
   const restore = () => {
     if (restored) return;
     restored = true;
+    Object.assign(IDEMPOTENCY_WAIT, savedWait);
     logs?.restore();
     net.restore();
     restoreEnv();

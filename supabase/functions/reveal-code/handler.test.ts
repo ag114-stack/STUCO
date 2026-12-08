@@ -228,7 +228,8 @@ Deno.test("reveal-code: auth, kill switch, rate limit, validation and idempotenc
   for (let i = 0; i < 10; i++) await t.invoke(options, handler, request(student, tillBody));
   const limited = await t.invoke(options, handler, request(student, tillBody));
   assertEquals(limited.status, 429);
-  assertEquals(t.db.rateLimitHits.get(`reveal-code:user:${student.id}`), 13);
+  // Counted after the idempotency lookup: the request with no key never reached the limit.
+  assertEquals(t.db.rateLimitHits.get(`reveal-code:user:${student.id}`), 12);
 });
 
 Deno.test("reveal-code: same key replays, different body conflicts", async () => {

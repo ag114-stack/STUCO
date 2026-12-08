@@ -20,7 +20,9 @@
 //    - A closed business (`deleted_at` set) is never billed: the quote answers `none` with
 //      `reason: business_closed` (fn_integ #9), and a last `deleted_at` read just before any
 //      Stripe write covers a close that lands between the quote and the charge
-//      (svc_close_business leaves the subscription row `active`).
+//      (svc_close_business leaves the subscription row `active`). In that case the claim the
+//      quote opened is settled with `svc_set_branch_billing(branch, false, null, 'cancelled')`
+//      (no location counted, branch no longer flagged; Stage F review money-07).
 //    - Invoices for the one-off charge are recorded by stripe-webhook with
 //      `invoices.kind = 'location_change'` (0021 §1, fn_integ #15).
 //    - `fp_year1_charge`: a one-off pro-rata invoice for THIS location only (Stripe metadata
@@ -540,7 +542,7 @@ async function businessOpen(ctx: RequestContext, businessId: string): Promise<bo
 }
 
 /** What Stripe did with the charge, as `svc_set_branch_billing` records it (0021 §10). */
-type ChargeOutcome = "paid" | "failed" | "unknown";
+type ChargeOutcome = "paid" | "failed" | "unknown" | "cancelled";
 
 async function setBranchBilling(
   ctx: RequestContext,
@@ -584,8 +586,17 @@ export async function syncBranchBilling(ctx: RequestContext, branchId: string): 
   if (quote.reason === "business_closed") {
     return { billing_pending: false, action: "business_closed", amount_minor: 0 };
   }
-  if (quote.action === "none") return { billing_pending: false, action: "none", amount_minor: 0 };
-  if (!open) return { billing_pending: false, action: "business_closed", amount_minor: 0 };
+  // A charge already in progress keeps the branch flagged in the database (0021 §10); say so.
+  if (quote.action === "none") {
+    return { billing_pending: quote.reason === "charge_in_progress", action: "none", amount_minor: 0 };
+  }
+  if (!open) {
+    // Closed between the quote and the charge: settle the claim the quote opened without
+    // counting a location, so the branch is not left flagged with a claim nothing settles
+    // (Stage F review money-07). If even that fails, the admin queue shows it.
+    const settled = await setBranchBilling(ctx, branchId, false, null, "cancelled");
+    return { billing_pending: !settled, action: "business_closed", amount_minor: 0 };
+  }
 
   const fp = quote.action === "fp_year1_charge";
   // FP Year 1: this location only, and the paid extra count the quote read plus this one.

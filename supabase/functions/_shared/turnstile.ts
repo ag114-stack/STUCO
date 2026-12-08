@@ -1,7 +1,7 @@
 // Server-side Cloudflare Turnstile check (security.md §8; API Part 1 §1.10 "+ CAPTCHA";
 // Part 2 §9.3 business-signup; Part 3 §12.1 partner-apply; Appendix A10 privacy-complaint-submit).
 //
-//   await verifyTurnstile(ctx, body.captcha_token, { idempotencyKey: requireIdempotencyKey(ctx) });
+//   await verifyTurnstile(ctx, body.captcha_token);
 //
 // - The token from the web/app widget is sent to Cloudflare's siteverify endpoint with
 //   TURNSTILE_SECRET_KEY (env.ts, fails closed). The client's IP is NOT sent (`remoteip` is
@@ -11,9 +11,12 @@
 //   dedicated catalogue code yet).
 // - Cloudflare unreachable or answering 5xx → 503 `dependency_unavailable`: fail closed, the
 //   protected action does not run without a verified token.
-// - Turnstile tokens are single use. When the request also carries an Idempotency-Key that is
-//   a UUID, it is forwarded as siteverify's `idempotency_key`, so a retry of the same request
-//   after a 5xx can re-verify the same token instead of failing with "timeout-or-duplicate".
+// - Turnstile tokens are single use. The optional `idempotencyKey` (a UUID) is forwarded as
+//   siteverify's `idempotency_key`, which lets the same token pass again under that key for its
+//   whole lifetime. No Edge Function passes it (business-signup, partner-apply and
+//   privacy-complaint-submit all verify the token as single use, Stage F review): a completed
+//   request is replayed by withIdempotency without re-verifying, and only a retry after a 5xx
+//   needs a fresh widget token.
 //
 // Local and test runs use Cloudflare's documented test secrets (any token passes/fails):
 //   1x0000000000000000000000000000000AA  always passes

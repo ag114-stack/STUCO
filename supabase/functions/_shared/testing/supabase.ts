@@ -11,7 +11,8 @@
 // What it serves:
 //   - `GET  /auth/v1/user`            → the user registered for the Bearer token, or 401
 //   - `POST /rest/v1/rpc/{fn}`        → the handler registered with onRpc(fn); built-ins for
-//     svc_idempotency_get/put (an in-memory store) and svc_hit_rate_limit (real counting)
+//     svc_idempotency_claim/get/put/release (an in-memory store with pending claims, as 0021
+//     §20B; `status: null` is a pending claim) and svc_hit_rate_limit (real counting)
 //   - `GET  /rest/v1/{table}`         → rows set with setTable(), filtered by `col=eq.value`
 //     and `limit`; app_config, feature_flags (seeded defaults) and admin_users are pre-filled
 // An RPC with no handler answers PostgREST's "function not found" (→ 500 internal_error) and is
@@ -89,7 +90,8 @@ export function fakeJwt(payload: Record<string, unknown>): string {
 interface StoredIdempotency {
   readonly user: string | null;
   readonly hash: string;
-  readonly status: number;
+  /** Null while the key is claimed by an in-flight request (0021 §20B). */
+  readonly status: number | null;
   readonly response: unknown;
 }
 
@@ -343,16 +345,64 @@ export class FakeSupabase {
         request_hash: found.hash,
       };
     });
+    this.onRpc("svc_idempotency_claim", (args: Record<string, unknown>) => {
+      const key = `${String(args["p_endpoint"])}|${String(args["p_key"])}`;
+      const user = (args["p_user"] as string | null) ?? null;
+      const found = this.idempotency.get(key);
+      if (found === undefined) {
+        this.idempotency.set(key, {
+          user,
+          hash: String(args["p_request_hash"]),
+          status: null,
+          response: null,
+        });
+        return { claimed: true };
+      }
+      if (found.user !== user) {
+        return {
+          claimed: false,
+          user_matches: false,
+          pending: false,
+          status_code: null,
+          response: null,
+          request_hash: null,
+        };
+      }
+      return {
+        claimed: false,
+        user_matches: true,
+        pending: found.status === null,
+        status_code: found.status,
+        response: found.response,
+        request_hash: found.hash,
+      };
+    });
     this.onRpc("svc_idempotency_put", (args: Record<string, unknown>) => {
       const key = `${String(args["p_endpoint"])}|${String(args["p_key"])}`;
-      if (this.idempotency.has(key)) return false;
+      const user = (args["p_user"] as string | null) ?? null;
+      const hash = String(args["p_request_hash"]);
+      const found = this.idempotency.get(key);
+      const ownClaim =
+        found !== undefined && found.status === null && found.user === user && found.hash === hash;
+      if (found !== undefined && !ownClaim) return false;
       this.idempotency.set(key, {
-        user: (args["p_user"] as string | null) ?? null,
-        hash: String(args["p_request_hash"]),
+        user,
+        hash,
         status: Number(args["p_status_code"]),
         response: args["p_response"],
       });
       return true;
+    });
+    this.onRpc("svc_idempotency_release", (args: Record<string, unknown>) => {
+      const key = `${String(args["p_endpoint"])}|${String(args["p_key"])}`;
+      const found = this.idempotency.get(key);
+      const own =
+        found !== undefined &&
+        found.status === null &&
+        found.user === ((args["p_user"] as string | null) ?? null) &&
+        found.hash === String(args["p_request_hash"]);
+      if (own) this.idempotency.delete(key);
+      return own;
     });
     this.onRpc("svc_hit_rate_limit", (args: Record<string, unknown>) => {
       const key = String(args["p_key"]);

@@ -6,9 +6,10 @@
 // `ScanActionRes`, discriminated by `type`.
 //
 // Server steps, in order:
-//   1. requireUser (401), then 60 per minute per scanner (the scanner's auth user: a staff
-//      device's own anonymous user, or the owner/manager; correction 2.4).
-//   2. Idempotency (§1.6): double taps on a slow signal return the stored result.
+//   1. requireUser (401).
+//   2. Idempotency (§1.6): double taps on a slow signal return the stored result. Only after a
+//      replay miss: 60 per minute per scanner (the scanner's auth user: a staff device's own
+//      anonymous user, or the owner/manager; correction 2.4), so a replay never costs quota.
 //   3. Validate the body (422).
 //   4. The action, decided entirely in SQL; each wrapper first uses one action of the session
 //      (`private.use_scan_session`: `session_expired`, `session_exhausted` after 10 actions,
@@ -252,11 +253,11 @@ function response(value: ScanActionResult): ScanActionResult {
 
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
-  await enforceRateLimit(ctx, "scan-action", user.id);
 
   // The first run's full redemption payload; never stored (correction 2.5).
   let fullRedeem: unknown = null;
   const result = await withIdempotency(ctx, { userId: user.id }, async (): Promise<Ok<unknown>> => {
+    await enforceRateLimit(ctx, "scan-action", user.id);
     const key = requireIdempotencyKey(ctx);
     const body = await parseBody(ctx, ScanActionReq);
     ctx.log.entityId = body.session_id;

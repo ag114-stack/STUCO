@@ -20,8 +20,8 @@
 //      client, with the verified user id as the actor. SQL decides:
 //        - who may appeal: business owner, or a manager with the reply-to-issues permission;
 //          partner lead (`not_allowed`; Appendix A9 lists `forbidden`. Not aliased here,
-//          ADR-017: the spec/SQL mismatch, and the unlisted `appeal_exists`, await a recorded
-//          decision);
+//          ADR-017: the spec/SQL mismatch awaits a recorded decision, OQ-GAP-76). `appeal_exists`
+//          is now listed in Appendix A9;
 //        - business subjects for business appellants only, partner subjects for partners only
 //          (`validation_failed`);
 //        - `decision_at` is read from the subject row, never sent by the client (`not_found`
