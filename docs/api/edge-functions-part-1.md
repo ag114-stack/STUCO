@@ -4,7 +4,7 @@
 > **Precedence:** this part was written before the Stage C decisions (D01–D62 + D38a) and before migrations 0017–0020.
 > Where it disagrees with [product-decisions.md](../decisions/product-decisions.md) or `supabase/migrations/`, those win;
 > known differences are logged in [open-questions.md](../decisions/open-questions.md).
-> **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** §1.6 (idempotency exceptions), §1.10 (scan counters, provisional rows), §4.5, §4.7, §6.2 and §6.3 now describe the built Edge Functions and `0021_api_support.sql`.
+> **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** §1.6 (idempotency exceptions, in-flight claims), §1.10 (scan counters, provisional rows, counting after the replay), §4.5, §4.7, §4.9, §6.2 and §6.3 now describe the built Edge Functions and `0021_api_support.sql`.
 
 **For:** the developer · **Based on:** Feature Spec v3.0, PRQ v10, Technical Architecture v1.0 (§6.4 function list) and the P1 database design (migrations 0001–0016, RPC names from 0013a/0013b/0016) [1][2]
 **Status:** draft for developer review
@@ -136,9 +136,9 @@ RPCs return their JSON directly (PostgREST format). `packages/api` wraps both in
 | Storage | `private.idempotency_keys (key, endpoint) → status_code, response` for **48 h** [2] |
 | Same key, same body | Stored response returned with `meta.replayed = true`. No side effects repeated |
 | Same key, different body | **409 `idempotency_conflict`** (compare a SHA-256 of the normalised body) |
-| In-flight duplicate | Second request waits on the advisory lock in the RPC, then gets the committed result |
-| Where idempotency also lives in SQL | `redemptions.idempotency_key` (unique per `(user_id, idempotency_key)` since `0020`; a key reused for another offer → `idempotency_conflict`, `0021`), `stamps.action_id`, `offers.client_ref` (Quick Create, `0021`), Stripe `event.id`. Two layers on purpose |
-| Client rule | Generate the key **when the user acts** (tap/swipe), keep it across retries of that action, discard it after a final success or a final business error |
+| In-flight duplicate | The key is **claimed before the action runs** (`svc_idempotency_claim`, `0021` §20B; ADR-018 rule 10), so the action never runs twice in parallel for one key. A same-key, same-body request that finds the claim pending waits (up to 8 s) for the first request's stored result and replays it; still pending after that → **409 `idempotency_conflict`** with `details.in_progress = true` and `Retry-After`, never stored: retry with the **same** key. A 5xx or a transport refusal (auth, rate limit, upgrade, maintenance) releases the claim; a claim older than 5 minutes (a crashed worker) is taken over by the next request |
+| Where idempotency also lives in SQL | `redemptions.idempotency_key` (unique per `(user_id, idempotency_key)` since `0020`; a key reused for another offer → `idempotency_conflict`, `0021`), `stamps.action_id`, `offers.client_ref` (Quick Create, `0021`), `branches.client_ref` (branch-create, a hash of caller and key, `0021`), Stripe `event.id`. Two layers on purpose |
+| Client rule | Generate the key **when the user acts** (tap/swipe), keep it across retries of that action, discard it after a final success or a final business error. `idempotency_conflict` with `details.in_progress` is not final: retry with the same key |
 
 ### 1.7 Pagination
 
@@ -213,6 +213,8 @@ Enforced in Edge Functions with `svc_hit_rate_limit(key, max, window_s)` (fixed 
 
 Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_after` in seconds. The event is logged and feeds fraud flags.
 
+**Order (ADR-018 rule 10).** On an idempotent endpoint every limit is counted inside the idempotent action, after the key lookup has missed, so a retry of a completed request gets its stored result and never spends quota or gets 429 (CLAUDE.md rule 2). Exceptions: the shared admin limit (counted with the admin check) and a `scan` caller refused by `svc_assert_scanner` (counted, so non-scanners are limited too).
+
 ### 1.11 Logging and audit
 
 | Layer | Rule |
@@ -247,7 +249,7 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `conflict` | 409 | "That already exists." | Generic unique violation |
 | `version_conflict` | 409 | "Someone else edited this a moment ago. Reload to see the latest version." | `details.current_version` |
 | `idempotency_key_required` | 400 | (developer error) | |
-| `idempotency_conflict` | 409 | (developer error) | Same key, different body |
+| `idempotency_conflict` | 409 | (developer error) | Same key, different body; or `details.in_progress`: the first request with the key is still running, retry with the same key (§1.6) |
 | `rate_limited` | 429 | "Too many attempts. Try again in a minute." | `retry_after` |
 | `feature_disabled` | 403 | "This isn't available yet." | |
 | `upgrade_required` | 426 | "Please update STUCO to continue." | |
@@ -819,13 +821,13 @@ export const ScanRes = z.object({
 });
 ```
 **Server checks, in order** (architecture §8.1, rewritten in Stage F per ADR-016 and [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) rule 8) [1]:
-1. `requireUser`, then the `scan` limit (60 per minute per scanner: the staff device's own anonymous user, or the owner or manager).
+1. `requireUser`. The `scan` limit (60 per minute per scanner: the staff device's own anonymous user, or the owner or manager) is counted for every scan that runs, after a same-key replay has missed (§1.10 order), and for every caller step 2 refuses.
 2. Validate the request shape. The token is not parsed yet.
 3. **Scanner first:** `svc_assert_scanner(scanner, null, branch)`. Staff device linked to another branch → `device_not_linked`; not an owner or manager of the branch → `not_allowed`; inactive branch → `not_at_branch`. Nothing about the code is looked at, consumed or revealed before this passes.
 4. Idempotency is **optional** (step 8 below).
 5. **QR token:** parse and check version `S1` (`qr_invalid`). `svc_device_secret_status(device)` returns one row (secret, owner, device and profile status); no row or no secret (unknown device; a revoked device's secret is deleted) → `qr_invalid`, never `device_revoked`. Compare the MAC in constant time (`qr_invalid`), then `|server_window − w| ≤ 1` (`qr_expired`). **Only after a valid MAC:** revoked device → `device_revoked`, inactive profile → `account_inactive`. Then `svc_consume_qr_token(device, w, nonce)` false → `qr_replayed`.
 6. **Backup code:** the per-scanner counter (5 per minute) is hit **before** anything is looked up, so unknown member codes count too. Parse again on the server (`parseBackupCode`, `qr_invalid`). `svc_backup_devices(member_code)`; none → `qr_invalid`. The per-student counter (10 per minute across all scanners, keyed by the returned user id, never the member code) is hit before any suffix check. Try every active device secret for windows −1/0/+1 (all compared every time); no match → `qr_invalid`; then the same post-MAC status checks as a token. **Single use:** `svc_consume_qr_token(device, backupWindow, 'B.' + suffix)` false → `qr_replayed`.
-7. `svc_open_scan_session(scanner, branch, student, type, offer)` (2-minute session; SQL re-checks the scanner and `account_inactive`). `options.grace_rewards` lists frozen Reward-ready cards still honoured until `reward_grace_until` (D31).
+7. `svc_open_scan_session(scanner, branch, student, type, offer)` (2-minute session; SQL re-checks the scanner and `account_inactive`). `expires_at` is the session row's own expiry, returned by this RPC (database clock, never the Edge Function's); a replay returns the same value from `svc_scan_session_replay`. `options.grace_rewards` lists frozen Reward-ready cards still honoured until `reward_grace_until` (D31).
 8. **With an `Idempotency-Key`**, the §1.3/§1.6 rules apply, and only `{ session_id, expires_at, token_type, preselected_offer_id }` is stored, never student data. A replay rebuilds the badge and options with `svc_scan_session_replay` without opening a new session; once the session has expired the replay is `session_expired`. **Without a key** the scan runs once and a retry gets `qr_replayed`.
 
 | | |

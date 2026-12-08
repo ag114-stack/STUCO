@@ -261,6 +261,7 @@ erDiagram
 | Data | Where | How long | How it's removed | Notes |
 | ----- | ----- | ----- | ----- | ----- |
 | Raw swipe coordinates | `private.location_samples` | **≤ 24 h, hard-capped** | `purge_ephemeral` (every 5 min) | Fraud review only. Never stored on profiles or redemptions. `retention.location_hours` can only be set between 1 and 24 (CHECK on `settings`), and the job also caps it at 24 (OQ-IMP-03, OQ-IMP-04) |
+| Refunded Founding Partner reservations | `private.fp_reservations` (`refunded_at` set) | **30 days** after the refund | `purge_ephemeral` (every 5 min) | Keeps the stored refund decision for Stripe redeliveries (0021 §20C). Other expired, unconsumed reservations go 1 day after expiry |
 | Sign-up device hash | `private.installation_signups` | **31 days** | `purge_ephemeral` (`device.install_hash_retention_days`) | Salted installation hash for the 2-accounts-per-phone limit (D06) |
 | Distance and GPS accuracy at swipe | `redemptions` | 36 months | Cleared by anonymisation | A number, not a location |
 | Redemptions | `redemptions` | **Anonymised at 36 months** | `job_retention`: `user_id`, idempotency key, code, distance and scanner set to null | Business counts stay correct. On account deletion `user_id` becomes null straight away |
@@ -298,7 +299,7 @@ erDiagram
 2. **Cancel window:** if the user logs in within 7 days, the access-token hook cancels the deletion through `svc_cancel_account_deletion`, which restores the status held before the request (`0021`); `account-delete-cancel` does the same from Settings.
 3. **Day 7:** `job_account_deletion_finalise` sends the ids to `cron-dispatch`, which for each user:
    * calls `svc_prepare_account_deletion(user)`, which records the Storage objects in `private.storage_deletions` and the `analytics_id` in `private.analytics_deletions`, and deletes the objects it returns (a failure stays in the ledger for `retention_storage`)
-   * deletes the person in **PostHog** by `analytics_id` (person delete API) and confirms the ledger row, and asks **Sentry** to remove anything linked to them (⚠️ check both vendors' deletion APIs; PostHog is never called at request time, ADR-018 decision E)
+   * deletes the person in **PostHog** by `analytics_id` (person delete API) and confirms the ledger row (⚠️ check PostHog's deletion API; PostHog is never called at request time, ADR-018 decision E). **Sentry** is not called: Edge and app events never carry a user id or other personal data (CLAUDE.md rule 3), so nothing is linked to the person there
    * deletes the Auth user (`auth.admin.deleteUser`), and the foreign keys handle the rest
    * removes the address from Resend contacts or lists if any exist
 4. **By day 30:** every copy has gone, including backups that rotate out.

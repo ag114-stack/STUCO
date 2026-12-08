@@ -4,7 +4,7 @@
 > **Precedence:** this part was written before the Stage C decisions (D01–D62 + D38a) and before migrations 0017–0020.
 > Where it disagrees with [product-decisions.md](../decisions/product-decisions.md) or `supabase/migrations/`, those win;
 > known differences are logged in [open-questions.md](../decisions/open-questions.md).
-> **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** §8.4 (Loyalty wrapper), §9.5 (`team.invite`, invite token format). Deviations still open are in open-questions.md §6, "Stage F".
+> **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** §8.4 (Loyalty wrapper), §9.5 (`team.invite`, invite token format, the built `claim_business` errors), §9.6 (`branch-create`: client place ids, SQL idempotency). Deviations still open are in open-questions.md §6, "Stage F".
 
 **Sections 7–9: redemption, punch cards, business.** Part 1 (§0–6: conventions, error catalogue, shared schemas, auth, discovery, QR) is the previous reply.
 
@@ -300,7 +300,7 @@ export const StampCorrectRes = z.object({ action_id: Uuid,
 
 ### 8.4 Freeze and unfreeze on the Loyalty switch (`svc_set_loyalty_state` → `private.set_loyalty_state`, G6)
 
-Edge Functions call the service-role wrapper **`public.svc_set_loyalty_state(p_business, p_enabled, p_actor?, p_request?)`** (`0021`), which runs `private.set_loyalty_state`. Callers: `billing-loyalty-toggle` (Part 3 §10.4; Founding Partner Year 1 only in Bath Lite, ADR-018 decision B), `stripe-webhook` when a subscription ends, and later admin plan changes. **Not called by clients directly.** `p_request` is a hash of the toggle's Idempotency-Key, so only a retry of the same request replays the original `cards_affected`; it returns `{ loyalty_enabled, changed, cards_affected, replayed }`.
+Edge Functions call the service-role wrapper **`public.svc_set_loyalty_state(p_business, p_enabled, p_actor?, p_request?)`** (`0021`), which runs `private.set_loyalty_state`. Callers: `billing-loyalty-toggle` (Part 3 §10.4; Founding Partner Year 1 only in Bath Lite, ADR-018 decision B) and later admin plan changes. When a subscription ends, `stripe-webhook` does **not** call the wrapper: `svc_sync_subscription` → `private.downgrade_to_free` freezes the cards with `private.freeze_cards` and writes a `billing.downgrade_to_free` audit row (not `billing.loyalty_toggled`). **Not called by clients directly.** `p_request` is a hash of the toggle's Idempotency-Key, so only a retry of the same request replays the original `cards_affected`; it returns `{ loyalty_enabled, changed, cards_affected, replayed }`.
 
 | Switch | Effect |
 |---|---|
@@ -476,7 +476,7 @@ export const InviteSendRes = z.object({ invite_id: Uuid, expires_at: z.string().
 | | |
 |---|---|
 | **Permission** | `manager`: owner only. `owner_handover`: acting owner only. `join_brand`: any signed-in business user. `claim_business`: admin (`super_admin`, `sales`) |
-| **Errors** | `forbidden`, `owner_not_confirmed`, `conflict` (pending invite for the same email exists), `validation_failed` |
+| **Errors** | `forbidden`, `mfa_required` (admin without `aal2`), `feature_disabled` (every kind but `claim_business` in Bath Lite), `owner_not_confirmed`, `already_claimed` (`claim_business`: the business already has an accepted owner), `not_found` (`claim_business`: the business is missing or closed), `validation_failed`, `rate_limited`. An open invite of the same kind for the same email is **not** a `conflict`: it is revoked and replaced by the new one (a re-send; `svc_create_invite`, `0021`) |
 | **Side effects** | Invite row, essential email (`team.invite`, via `notify`; the seeded and used type name, `0017`). The invite token travels in the message payload for the link and is blanked once the message is final (`0021`). `join_brand` also notifies every owner of the target business (inbox + email). Bath Lite builds the admin-only `claim_business` kind only (OQ-SCOPE-16) |
 | **Idempotency** | Required |
 | **Rate limit** | 20 per hour per business |
@@ -500,7 +500,7 @@ The admin list "Accounts with unconfirmed owner" (ADM-72) and a reminder email a
 | Action | Call | Who | Rules |
 |---|---|---|---|
 | List | `GET /rest/v1/branches?business_id=eq.X` (RLS `branches_read`) | Team members, staff device (own branch) | |
-| **Create** | `branch-create` (Edge Function) | Owner | Plan limit: Free = 1 location (`plan_limit`). Google place dedupe (`duplicate_place`). Slug unique per business. Status `pending`. Founding Partner: extra-location price change goes through Stripe (Part 3 §10.4) |
+| **Create** | `branch-create` (Edge Function) | Owner | Plan limit: Free = 1 location (`plan_limit`). Google place dedupe (`duplicate_place`, with no business id): a client `google_place_id` is used only to refuse a place a live branch already has and is never stored, so every owner-added branch gets the admin address check (BP-07) until `places-proxy` resolves place ids (Stage F review). Slug unique per business. Status `pending`. Idempotent in SQL too: `svc_add_branch` takes a hash of the caller and Idempotency-Key (`branches.client_ref`) and returns the branch already created for it, so a retry can never create or bill a second branch. Founding Partner: extra-location price change goes through Stripe (Part 3 §10.4) |
 | Edit hours, phone, banner, Instagram, short description | `PATCH /rest/v1/branches?id=eq.X` | Owner, or manager with content permission for that branch | RLS `branches_manage_update` |
 | Edit name, address, map location | Same PATCH | **Owner only** (trigger `branch_owner_fields`) | Address changes → `address_verified = false` and an admin check |
 | Change radius | Admin only (`ADM-71`) | Admin | 10–50 m. Protected column |

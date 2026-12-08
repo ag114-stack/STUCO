@@ -23,8 +23,9 @@ Nothing yet.
   It has its own grants block. Never deployed, so the Stage F integration and review findings were
   folded into it in place. Every object is listed in
   [migrations README §8 (0021)](../supabase/migrations/README.md). pgTAP `15_api_support.test.sql`.
-- **29 Edge Functions** in `supabase/functions/`, plus the internal `billing-sync` module and new
-  `_shared` helpers (`reauth`, `settings`, `location`, `billing-sync`):
+- **29 Edge Functions** in `supabase/functions/`, plus the internal `billing-sync` module and nine new
+  `_shared` modules (`admin`, `flags`, `stripe`, `turnstile`, `posthog`, `reauth`, `settings`,
+  `location`, `billing-sync`):
   - student: `profile-bootstrap`, `verify-uni-start`, `verify-uni-confirm`, `device-register`,
     `account-delete`, `account-delete-cancel`;
   - redemption: `redeem-swipe`, `reveal-code`, `scan`, `scan-action`;
@@ -54,10 +55,16 @@ Nothing yet.
 ### Changed
 
 - **Tests**, all passing:
-  - pgTAP: **16 files, 625 tests** (on a freshly reset database; see OQ-SCOPE-22);
-  - Deno: **502 passed** with **15 DB-gated tests** skipped, which pass against the local stack with
+  - pgTAP: **16 files, 660 tests** (on a freshly reset database; see OQ-SCOPE-22);
+  - Deno: **518 passed** with **16 DB-gated tests** skipped, which pass against the local stack with
     `STUCO_DB_TESTS=1`;
   - Vitest: **`@stuco/core` 440**, **`@stuco/config` 64**, **`@stuco/api` 60**;
+  - Stage F review fixes: `withIdempotency` claims the key before the action (`0021` §20B, ADR-018
+    rule 10), so an in-flight same-key duplicate never runs the action twice; Edge rate limits are
+    counted after the replay; `branch-create` has a SQL key (`branches.client_ref`) and never sends a
+    client place id; Founding Partner refund decisions are stored on the reservation; a refund that
+    arrives before its invoice is recorded by `invoice.paid`; `business-signup` no longer forwards the
+    Idempotency-Key to Turnstile;
   - `packages/api/supabase/types.ts` is regenerated for `0021`.
 - **API docs amended in place, citing ADR-018:**
   - [Part 1](api/edge-functions-part-1.md): §1.6 idempotency exceptions; §1.10 scan counters and
