@@ -53,6 +53,9 @@ select throws_ok('delete from public.audit_log', '42501', null, 'Audit log canno
 -- Account deletion prep and cascade (C19).
 select tests.swipe(tests.id('member'), tests.id('offer'));
 insert into public.punch_cards (template_id, business_id, user_id) values (tests.id('card_tpl'), tests.id('biz'), tests.id('member'));
+-- 0021: preparation re-checks state (AA:29), so the account must be pending deletion past the grace.
+update public.profiles set status = 'pending_deletion', deletion_requested_at = now() - interval '8 days'
+ where id = tests.id('member');
 select public.svc_prepare_account_deletion(tests.id('member'));
 delete from auth.users where id = tests.id('member');
 select is((select count(*)::int from public.redemptions where user_id is null and created_at > now() - interval '1 day'), 1,

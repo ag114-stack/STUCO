@@ -69,8 +69,8 @@ moved up by one number. Each file's first comment line records its design-doc na
 | A1 "Small database addition" (Analytics Event Dictionary v1.0) | `0018_analytics_ids.sql` | Random `analytics_id` on `profiles`, `business_users`, `partner_users` | — | Had no migration number; given the next free one |
 | `supabase/seed.sql` ("migration 0015") | `0019_seed_reference.sql` | Reference seed data for all environments. Production-specific values marked ⚠️ | 5a | Runs as a migration so every environment gets the same reference data; numbered after everything it depends on. `supabase/seed/` stays for local and preview data only |
 | *(none: Stage E)* | `0020_edge_harness.sql` | Edge idempotency store helpers (`svc_idempotency_get` / `svc_idempotency_put`, `idempotency_keys.request_hash`), `svc_health`, per-student idempotent replay in `redeem_offer` and `add_stamps` (security fix) | — | Not in the design documents; needed by the Edge Function harness (API Part 1 §1.6, Appendix A2) |
-| `0017_api_support.sql` (planned in API spec §14) | *(not yet written)* | See §10 | — | Must take the next free number: **`0021_api_support.sql`** (`0020` went to the Stage E Edge harness) |
-| `tests/database/*.sql` | `supabase/tests/database/*.sql` | pgTAP tests `00000`–`09`, plus Stage C `10`–`12`, Stage D `13` and Stage E `14` | 5b, 6 | `10_policies`, `11_stage_c` and `12_stage_c_privacy` added in Stage C; `13_auth_hook` in Stage D; `14_edge_harness` in Stage E |
+| `0017_api_support.sql` (planned in API spec §14) | `0021_api_support.sql` | Stage F API support: scanner check and device secret status, location samples, replay fixes, Quick Create, business submit and go-live checklist, branch billing, consent stamps, Loyalty wrapper, appeals, privacy complaints, Stripe event reclaim and Founding Partner Year 1, refunds, account deletion ledger, university code queueing, notify reclaim and suppressions, partner codes, auth email sync, guarantee lock, kill switches, cron wrappers. See §8, 0021 | 6 / API Part 3 §14 | Took the next free number (`0017` and `0020` were taken) |
+| `tests/database/*.sql` | `supabase/tests/database/*.sql` | pgTAP tests `00000`–`09`, plus Stage C `10`–`12`, Stage D `13`, Stage E `14` and Stage F `15` | 5b, 6 | `10_policies`, `11_stage_c` and `12_stage_c_privacy` added in Stage C; `13_auth_hook` in Stage D; `14_edge_harness` in Stage E; `15_api_support` in Stage F |
 | `scripts/concurrency_first_n.sh` | `supabase/tests/load/concurrency_first_n.sh` | Load test for limited offers | 5b | Kept with the other tests |
 
 ---
@@ -460,10 +460,12 @@ Never add client write policies to them.
 Also raised: `undo_after_newer_stamps` (`0016`, C18). Stage E (`0020`): `idempotency_key_required` is
 now also raised by `svc_idempotency_get` / `svc_idempotency_put` for a key outside 16–128 characters
 (Part 1 §1.3), and `add_stamps` raises `idempotency_conflict` (Part 1 §2.1, HTTP 409) when the action
-id already belongs to another student or card. Planned for `0021`: `location_stale` (API
-spec §2.5, G8).
+id already belongs to another student or card. `location_stale` (API spec §2.5, G8) is raised by
+the `redeem-swipe` Edge Function, not in SQL; `0021` only seeds `redeem.location_max_age_s`. Stage F
+(`0021`): `svc_start_uni_verification` now raises `staff_domain` and `verification_pending` (both
+already catalogued, Part 1 §4.5); the new codes are listed in §8, 0021.
 
-### Settings keys (seeded in `0019_seed_reference.sql`)
+### Settings keys (seeded in `0019_seed_reference.sql` unless stated)
 
 Core RPCs (`0013`):
 
@@ -477,7 +479,9 @@ Cron (`0015`): `retention.inbox_months` (12, D50; was J4) · `retention.privacy_
 
 Stage C functions (`0013`, `0016`, `0017`): `loyalty.reward_honour_days` (30, D31, client-visible) · `partner.decouple_max_months` (12, D38a) · `partner.min_age` (18, D36).
 
-Stage C, seeded for Edge Functions and apps (not yet read by SQL): `fp.launch_delay_refund_days` (60, D28) · `appeals.window_days` (14, D38/D47, client-visible) · `appeals.reply_working_days` (10, D47) · `legal.notice_days` (30, D56) · `cookies.reprompt_months` (12, D57, client-visible) · `privacy_complaints.ack_days` (30, D58) · `acting_owner.reminder_days` (60, D62).
+Stage C, seeded for Edge Functions and apps (not yet read by SQL): `fp.launch_delay_refund_days` (60, D28) · `legal.notice_days` (30, D56) · `cookies.reprompt_months` (12, D57, client-visible) · `acting_owner.reminder_days` (60, D62).
+
+Stage F (`0021`), now read by SQL: `appeals.window_days` (14, D38/D47, client-visible; `svc_submit_appeal`) · `appeals.reply_working_days` (10, D47; `svc_submit_appeal`) · `privacy_complaints.ack_days` (30, D58; `svc_submit_privacy_complaint`). Seeded in `0021`: `redeem.location_max_age_s` (60, G8; read by `redeem-swipe`, not by SQL).
 
 The seed sets `client_visible = true` on the settings the apps need (C13).
 
@@ -688,6 +692,133 @@ Decisions made in this migration (to confirm):
   `0020` revokes `execute` from `public`, `anon` and `authenticated` and grants `service_role` for
   every function it creates or re-creates. It creates no `private` function and no table.
 
+### 0021 (API support; Stage F)
+
+Source of truth: API Part 3 §14, the Stage F decisions A–G and the security corrections adopted
+with them. Every object cites its requirement in a SQL comment. `0021` has its own grant block (§21):
+service functions are `service_role` only; the five client RPCs are executable by `authenticated`
+(and `service_role`, which the grant loop gives every function), never `anon`; every private function
+it creates or re-creates is revoked from `public`, `anon` and `authenticated`.
+
+**Tables, columns and constraints**
+
+- `offers.client_ref` (16–128 characters) + unique `(business_id, client_ref)`: Quick Create idempotency.
+- `branches.billing_pending`: set by billing-sync when Stripe fails (Part 3 §10.4).
+- `businesses.submitted_at`: set by business-submit (Part 2 §9.4).
+- `profiles.status_before_deletion`: restored when a deletion is cancelled.
+- `invoices.amount_refunded_minor`, `invoices.refunded_at`; `invoices.kind` adds `location_change`
+  (FP Year 1 mid-term extra-location charge, decision C); CHECK refund ≤ amount paid.
+- `partner_earnings.decided_at`, `partners.suspended_at`: decision times for appeals (trigger-stamped).
+- Partial unique index `appeals_one_open_per_subject_uq` (one open appeal per subject).
+- `private.message_queue.claimed_at`; `private.stripe_events.claimed_at`, `attempts`.
+- CHECK `privacy_complaints_subject_len` (3–200 characters trimmed, OQ-GAP-46).
+- UNIQUE `partner_users.analytics_id` (OQ-GAP-47).
+- `private.analytics_deletions (analytics_id pk, subject_kind, requested_at, posthog_deleted_at,
+  attempts, last_error_code)`: the PostHog deletion ledger (decision E). It holds only the
+  pseudonymous analytics id, never the auth user id. `private.deletion_ledger` (0016) keeps its
+  own meaning (peppered hash, re-applied after a restore), which is why this is a new table.
+  No grants. No new `public` table is created, so no new RLS policy is needed.
+
+**Triggers**
+
+- `protect_columns` re-created (lists only grow): profiles + `marketing_opt_in`, `marketing_opt_in_at`,
+  `analytics_id`, `status_before_deletion` (the flag changes only through `set_marketing_consent`, which
+  writes the `consent_records` row that `svc_check_message` reads, so the two never drift: PECR;
+  Part 1 §4.3's allowed fields lose `marketing_opt_in`); businesses + `marketing_opt_out_at`, `submitted_at`; branches +
+  `billing_pending`; offers + `client_ref`. New on `business_users` (`user_id`, `analytics_id`, `created_at`).
+- `stamp_marketing_opt_in` (profiles) and `stamp_marketing_opt_out` (businesses): server stamps,
+  like `stamp_analytics_opt_in` (0011).
+- `server_analytics_id` (business_users, before insert): a client insert always gets a random id.
+- `stamp_earning_decision` (partner_earnings), `stamp_partner_suspension` (partners).
+- `auth_email_sync` (after update of `email` on `auth.users`, `private.tg_sync_login_email`,
+  SECURITY DEFINER): keeps `profiles.login_email` in step; a clash is logged without the address
+  and skipped, so it never breaks the Auth update.
+- `private.tg_lock_student_population` re-created: `cities.guarantee_target` is locked with the
+  population (including null → value) once `student_population_locked_at` is set (decision D);
+  `guarantee_deadline` stays editable (D28).
+
+**Reference data**: setting `redeem.location_max_age_s = 60`; flags `kill_swipe_redemption`,
+`kill_code_reveal`, `kill_affiliate` (`enabled = false`; `true` means killed → 403
+`feature_disabled`); notification type `admin.privacy_complaint_ack_due`.
+
+**New functions**
+
+| Function | Caller | Purpose |
+| ----- | ----- | ----- |
+| `svc_assert_scanner(scanner, staff_device, branch)` | service | Scanner check run before any token is parsed or consumed (`device_not_linked`, `not_allowed`, `not_at_branch`) |
+| `svc_scan_session_replay(session, scanner)` | service | scan Idempotency-Key replay: rebuilds the StudentBadge and options from the stored session without opening a new one or using an action; `not_allowed` for another scanner, `session_expired` once expired or purged, `device_not_linked`, `account_inactive` |
+| `svc_device_secret_status(device)` | service | One row: secret, user id, device status (incl. revoked), profile status. Every revocation deletes the secret (Part 1 §4.7), so a revoked device has `secret` null and `scan` answers `qr_invalid`, never `device_revoked`; `account_inactive` only after a valid MAC (OQ-GAP-22) |
+| `svc_record_location_sample(user, branch, lat, lng, accuracy, mocked, outcome)` | service | The only writer of `private.location_samples`; separate statement so refusals persist. Every argument validated (null outcome or branch refused) |
+| `svc_attach_location_sample(sample, user, redemption?, outcome?)` | service | After `redeem_offer` / `reveal_code`: links the sample to the redemption (`redemption_id`, D50) or records redeem_offer's own refusal code |
+| `quick_create_offer(...)` | authenticated | Part 2 §9.11; `client_ref` required; membership checked before the replay; `valid_slots` days `mon`–`sun` and times 00:00–23:59; `branch_quantities` positive whole numbers for in-scope branches; `ends_before_start`; 30/h per user |
+| `svc_business_submit(actor, business)` | service | business-submit in one transaction; idempotent. A held draft that fails its checks stays a draft and is returned in `offers_skipped [{offer_id, reason}]` instead of blocking the business |
+| `get_go_live_checklist(business)` | authenticated | G7 wizard resume; members only |
+| `svc_branch_billing_quote(branch)`, `svc_set_branch_billing(branch, pending, extra_locations)` | service | billing-sync quote (FP Year 1 pro rata) and result |
+| `set_marketing_consent(granted)` | authenticated | Sets state; one `consent_records` row per change |
+| `set_business_marketing_opt_out(business, opt_out)` | authenticated | Owner only; server-stamped |
+| `svc_set_loyalty_state(business, enabled, actor?)` + `private.set_loyalty_state(business, enabled, actor?)` | service | Loyalty freeze/restore (D31, BA-13). The owner's toggle is audited with `actor_type = 'business_user'` and the owner's id; a webhook call (no actor) as `system` |
+| `svc_submit_appeal(...)`, `svc_decide_appeal(...)` | service | Appendix A §A9 |
+| `admin_revoke_strike(strike, reason)` | authenticated + `is_admin` | Part 3 §11; recomputes the standing |
+| `private.recompute_quality_standing(business)` | — | Part 3 §11.3: mirrors `apply_strike_rules` over non-revoked strikes and non-overturned automatic pauses; only ever lowers the standing. Called by `private.revoke_strike` and by `svc_decide_appeal` after an overturned business appeal |
+| `svc_submit_privacy_complaint(user?, subject, body, email)` | service | Appendix A §A10; `ack_due_at` from `privacy_complaints.ack_days` |
+| `svc_claim_stripe_event(id, type)` | service | Returns `claimed` (new, failed, or a claim older than 5 minutes), `done` (processed: answer 200) or `busy` (claimed under 5 minutes ago: answer 409 so Stripe retries). Replaces `svc_record_stripe_event` for the webhook |
+| `svc_set_fp_schedule(business, schedule)` | service | Records the renewal schedule created after checkout (`conflict` for a different id, `replayed` for the same one) |
+| `svc_sync_fp_schedule(business, schedule, stripe_status)` | service | `subscription_schedule.updated` / `.released` / `.completed` / `.canceled` (Part 3 §10.2, decision C): `not_started` / `active` record the id on a live FP row that has none; `released`, `completed`, `canceled` clear it. A schedule matching no row is a no-op, never an error |
+| `svc_record_refund(invoice, amount, at)` | service | charge.refunded. A charge with no recorded invoice (the `refund_required` paths, or a Year 1 payment-mode Checkout without an invoice) returns `{recorded: false, reason: 'no_invoice'}` instead of an error Stripe would retry |
+| `svc_pending_analytics_deletions(limit)`, `svc_confirm_analytics_deletion(id, ok, error_code)` | service | PostHog deletion ledger |
+| `svc_reclaim_stale_messages(minutes)` | service | Stale `processing` rows back to the queue |
+| `svc_email_suppressed(email)`, `svc_add_email_suppression(email, reason)` | service | `private.email_suppressions` reader and writer |
+| `private.add_local_days`, `private.add_working_days` | — | Date maths in Europe/London (DST-safe) |
+| `private.scrub_code`, `private.business_user_deletable`, `private.revoke_strike`, `private.submit_offer_for`, `private.quick_create_payload`, `private.job_billing_reconcile` | — | Helpers and the nightly reconciliation job (`stuco_billing_reconcile`, 02:40 UTC) |
+
+Lock order for every redemption path: `(student, ':idem:', key)` first, then `(student, business)`.
+
+**Re-created functions (forward-only)**
+
+- Same signature: `svc_reserve_fp_place` (Part 3 §10.1 steps 1 and 3: `not_found` for a missing or
+  closed business, `business_inactive` when suspended or rejected, `city_not_open` without a
+  published `launch_at` or a locked HESA population (D29); also returns `expires_at`,
+  `year1_start_at`, `year1_end_at` for CheckoutRes), `redeem_offer` (key reused for another offer → `idempotency_conflict`; a
+  `(student, key)` lock), `reveal_code` (takes the key lock before the business lock, so a swipe and
+  a reveal with one key cannot deadlock), `undo_action` and `redeem_reward` (authorisation before the replay),
+  `svc_register_device` (+ `key_version`, `member_code`), `svc_finish_stripe_event` (scrubbed
+  code), `svc_sync_subscription` (matches the schedule or the FP Year 1 row), `svc_close_business`
+  (+ `stripe_schedule_ids`), `svc_mark_guarantee_extended` (also `year1_end_at` in Year 1),
+  `svc_prepare_account_deletion` (re-checks state → `deletion_not_due`; returns `analytics_id(s)`),
+  `svc_request_account_deletion` (stores the previous status), `svc_cancel_account_deletion`
+  (`not_found`, restores the previous status, sends `account.deletion` stage `cancelled`),
+  `svc_start_uni_verification` (queues `verify.code` in SQL, no longer returns the code; matches Part 1
+  §4.5 and closes OQ-GAP-31: `staff_domain`, `verification_pending` for a pending code under 60 s old,
+  result `{result, verification_id, university {id, name}, expires_at, needs_personal_email}`),
+  `svc_claim_messages` (`claimed_at`), `svc_partner_apply` (generates a code), `private.downgrade_to_free`
+  (zeroes discounts, D30), `private.city_partner_budget_left` (subtracts refunds),
+  `private.job_business_user_cleanup` (cap 200), `private.job_privacy_complaint_alerts` (also
+  queues the admin email), `private.job_account_deletion_finalise` (also dispatches
+  `account_delete_finalise` with empty `user_ids` while a PostHog deletion is unconfirmed, so a failed
+  PostHog call is retried daily; decision E), `private.revoke_strike` (recomputes the standing).
+- Return type changed (created in `0021`, so no drop needed): `svc_claim_stripe_event` → `text`.
+- Drop + create (signature changed): `svc_apply_founding_partner(reservation, session,
+  amount_subtotal_minor, schedule?)` (session and server price checked; Year 1 from
+  `cities.launch_at`; discount 30; returns `applied` / `refund_required`, with reason
+  `already_founding_partner` for a second paid session, `fp_sold_out` for an expired reservation
+  paid after the places ran out, `business_inactive` when the business was closed, suspended or
+  rejected while the reservation was open (reservation not consumed, no schedule), or
+  `city_not_open` when the launch date was withdrawn — stripe-webhook refunds instead of erroring), `svc_guarantee_targets(city)` (+ `stripe_schedule_id`,
+  `year1_end_at`; Good Standing per Part 3 §10.7), `svc_finish_message(..., p_blank_payload)`
+  (scrubbed code; `verify.code` payload blanked once final).
+
+**New error codes** (catalogued in `packages/core/src/constants/errors.ts`): `ends_before_start`,
+`appeal_exists`, `deletion_not_due`, `checkout_session_mismatch`, `checkout_amount_mismatch`.
+`appeal_window_closed` gained copy.
+
+**Not in 0021 (deferred, see §10):** `get_brand_page`, `get_branch_page`, `get_offer_detail`,
+`get_business_cases`, `get_device_today`, `set_template_paused`, `duplicate_offer`,
+`get_billing_summary`, `mark_all_notifications_read`, `get_partner_summary`, the other admin RPCs
+of Part 3 §11, `svc_revoke_student_device`, the delayed-launch refund RPCs, `legal_documents`,
+`help_articles`, `private.branch_moves`, `private.resend_events`, notification types
+`branch.status` / `billing.plan_ending` (their senders are Stage G / P1b), the `qr.*` settings lock
+(OQ-GAP-23) and `p_privacy_version` (OQ-GAP-30).
+
 ---
 
 ## 9. Tests
@@ -714,6 +845,7 @@ database only.
 | `12_stage_c_privacy.test.sql` | Stage C privacy: redacted complaint audit (D50/D58), guest waitlist consent (F29), protected profile timestamps (D38a/D59), complaints in the SAR export (INF-46) |
 | `13_auth_hook.test.sql` | Stage D: access-token hook location and privileges, `stuco` claim for student, business user, staff device, admin and partner; existing claims kept |
 | `14_edge_harness.test.sql` | Stage E (`0020`): helper privileges and `search_path`, idempotency get/put round trip, foreign-user key, 48 h window, key length 16–128, `svc_health` shape with the dummy Vault secrets and maintenance mode, per-student redemption replay (no cross-student leak), per-student stamp replay |
+| `15_api_support.test.sql` | Stage F (`0021`, 290 tests): existence, privileges and `search_path` of every new or re-created public and private function (SECURITY DEFINER where required), scan session replay, svc_reserve_fp_place checks, schedule sync, refund without an invoice, business-user deletion and its cleanup job, billing_reconcile dispatch, notify finish and stale-claim reclaim, scanner check before token use, device secret status (real eviction path), location samples and linking, replay fixes (`idempotency_conflict`, undo of stamps and redemptions and reward authorisation first, `reveal_code` lock order), Quick Create (slot and branch-quantity validation, removed member cannot replay), business submit (failing drafts skipped), consent (direct PATCH refused, stamps, consent rows), appeals for every subject and the upheld outcome, standing recompute, three-way Stripe claim and crash recovery, Founding Partner refund cases, business submit and checklist, branch billing, consent stamps and protected analytics ids, Loyalty wrapper, appeals (window, one per subject, decide), privacy complaints (`ack_due_at`, subject CHECK, day-21 alert), Stripe event reclaim, Founding Partner Year 1, schedule-matched sync, refunds and partner budget, guarantee targets, account deletion ledger, university code queueing and payload blanking, notify reclaim and suppressions, partner codes, auth email sync, guarantee lock, kill switches, cron, daylight-saving date maths |
 
 `00000_setup.sql` **commits**, unlike the others, so the helpers exist for every later file.
 Every other file runs inside `begin; … rollback`. `tests.new_user(null)` creates the staff
@@ -740,22 +872,24 @@ an offer limited to 50, then asserts exactly 50 redemptions, `redeemed_count = 5
 | ----- | ----- |
 | `admin_move_branch` / merge (ADM-70): moving offers, punch cards with stamps, devices and managers between businesses, reversible for 30 days | P1b. Needs its own short design |
 | Places API cache table (if Places results are cached) | Decide with the API spec |
-| `0021_api_support.sql` (named `0017_api_support.sql` in the API spec §14; was planned as `0020` until Stage E took that number for `0020_edge_harness.sql`) | Not yet written. See below |
+| Remaining API Part 3 §14 items not built in `0021` (listed at the end of §8, 0021) | Stage G or later, each with its Edge Function |
 | Running every migration and test green on a fresh project | Developer, before building any app code |
-| `undo_action` (0016) returns `{ replayed: true }` for an already reversed action or redemption **before** its device or branch check, so any service caller can learn that an id exists and was undone (no other data is returned) | Low. Move the replay return after the authorisation check in a later migration that touches `undo_action` |
+
+**Closed in Stage F (`0021`):** the `undo_action` replay before authorisation (and the same pattern in
+`redeem_reward`); see §8, 0021.
 
 **Closed in Stage E (`0020`):** the cross-student idempotent replay leak in `redeem_offer` (another
 student's key returned that student's redemption payload, including first name and one-time code) and
 the equivalent unscoped replay in `add_stamps`. See §8, 0020.
 
-### `0021_api_support.sql`
+### `0021_api_support.sql` (written in Stage F)
 
-The contents (new RPCs, schema changes, seed rows, error code) are specified in
+Written: see §8, 0021, for every object. The contents were specified in
 [docs/api/edge-functions-part-3.md §14](../../docs/api/edge-functions-part-3.md), which is the single source
-of truth. Note: `submit_punch_card_template` and `admin_mark_payout_paid` already exist in `0017`; check
-whether the API spec's versions replace or extend them before writing `0021`. Any new `public` table in
-`0021` must enable RLS **in that file**: the loop in `0012_rls.sql` only covers tables that existed when it ran.
-`0020` already provides the Edge idempotency helpers and the health RPC; `0021` must not redefine them.
+of truth. Outcome for the two Part 3 §14.1 RPCs that already existed: `0021` does not touch
+`submit_punch_card_template` or `admin_mark_payout_paid`; the `0017` versions stand. `0021` creates no new
+`public` table (only `private.analytics_deletions`) and does not redefine the `0020` idempotency helpers or
+health RPC.
 
 ### Carry into `0021` or later (import audit and Stage C)
 
@@ -767,22 +901,24 @@ recorded in §5a and no longer listed here. The reward grace needs no expiry job
 | Item | Source | Notes |
 | ----- | ----- | ----- |
 | `private.resend_events` table for Resend webhook idempotency | API Appendix A8 | Not in any migration |
-| Notification types `branch.moved`, `branch.status`, `team.removed`, `billing.plan_ending`, `billing.choose_free`, `admin.signout_all` | API Appendix A checklist | Not seeded |
+| Notification types `branch.moved`, `branch.status`, `team.removed`, `billing.plan_ending`, `billing.choose_free`, `admin.signout_all` | API Appendix A checklist | Not seeded: their senders are Stage G, P1b or LATER. (`0021` seeded only `admin.privacy_complaint_ack_due`) |
 | `business.invite` vs `team.invite` | API §14.3 | `0017` already seeds and uses `team.invite`; decide which name wins and fix the spec or the seed |
-| Setting `redeem.location_max_age_s = 60` and error `location_stale` | API §14.3, G8 | The server does not yet apply the 60 s location-age rule |
-| Cron jobs `billing_reconcile`, `partner_statements` (and nightly Stripe reconciliation, G5) | API Appendix A1, test plan 3 | No `job_` wrappers or schedules |
+| Cron job `partner_statements` | API Appendix A1 | P1b; no wrapper or schedule. (`billing_reconcile` was added in `0021`) |
 | `acting_owner_reminders`: owner-invite reminder at 60 days (`acting_owner.reminder_days`), then admin restrict or suspend | D62, OQ-GAP-14, OQ-DEC-14 | Not built in Stage C: there is no reminder notification type, and resending `team.invite` needs the invite record, not just `team_members.acting_owner` and `created_at` |
-| `analytics_id` protected from client updates; returned by `svc_prepare_account_deletion` so PostHog persons can be deleted | Analytics §8 privacy checklist | Not in the `profiles` / `business_users` protected-column lists |
-| Mirror kill-switch flags `kill_swipe_redemption`, `kill_code_reveal`, `kill_affiliate` (+ 5 PostHog-only flags) | Analytics §7, OQ-VER-33 | Not in `0019`. Add in a new migration, not by editing `0019` (the §5a exception was Stage C only) |
-| Daylight-saving tests for valid times and daily counters | Test plan 3, G8 / SC-16 | No DST cases yet |
+| Daylight-saving tests for valid times and daily counters | Test plan 3, G8 / SC-16 | `0021` tests DST for its own date maths (`add_local_days`, `add_working_days`); valid-time and daily-counter DST cases are still missing |
 | **P1b quick 👍/👎 feedback rule** | F21, F26, OQ-GAP-15 | Server-gated: the caller must be a verified redeemer whose redemption was not reversed, i.e. `exists(select 1 from public.redemptions where user_id = auth.uid() and offer_id = p_offer and reversed_at is null)`, and **one rating per redemption** (unique on the redemption). Not built: P1b |
-| Appeals RPC / Edge Function | D38, D47, BP-104, PTR-15, ADM-74 | Must read `appeals.window_days` (the table CHECK is a hard-coded 14-day backstop), compute `reply_due_at` from `appeals.reply_working_days`, and route to a different admin where possible (OQ-DEC-13). Consider a partial unique index allowing one open appeal per subject (`status in ('submitted','in_review')`) |
 | Waitlist launch-alert sender and opt-in capture | F29, Flow 27 | The guest Edge Function and the signed-in client must write a `consent_records` row (`document = 'waitlist'`, `waitlist_id`) only when the unticked box is ticked; the sender must filter on `private.waitlist_alert_opted_in(id)` and address signed-in entries (which carry no email, see `waitlist_own_insert`) at `profiles.login_email`. Waitlist entries are not yet in `svc_export_user_data` |
 | `analytics_opt_in` consent record | D59, STU-83 | The trigger stamps `analytics_opt_in_at`; decide whether the toggle should go through an RPC that also writes `consent_records` (`analytics`) |
-| Privacy complaint form and register | D58, INF-46, ADM-73 | Edge Function behind `/legal/privacy-complaint` (no client insert policy exists). Decide whether complainants can read their own complaint and outcome in the app (today: admins only) |
-| Day-21 complaint alert via `private.enqueue` | D58, ADM-73 | Needs an admin notification type in `notification_types`; then enqueue with dedupe key `pc_ack21:<complaint id>`. Today: audit row + Broadcast |
+| Privacy complaint own-read | D58, INF-46, ADM-73 | `svc_submit_privacy_complaint` exists (`0021`). Still to decide whether complainants can read their own complaint and outcome in the app (today: admins only) |
 | Launch date moves | D28, OQ-GAP-16 | Shift `subscriptions.year1_start_at` / `year1_end_at`, the Guarantee Date and the Stripe schedule, append to `cities.published_launch_history`, and flag the >60-day refund (`fp.launch_delay_refund_days`). No SQL yet |
-| Delayed-launch refund, marketing opt-out, appeals, complaints, closure Edge Functions | BP-103, BP-105, ADM-75, INF-46 | Planned in `docs/architecture/backend-supabase.md`; RPCs other than `svc_close_business` not written |
+| Delayed-launch refund | BP-105, ADM-75 | RPCs not written (Stage G). Marketing opt-out, appeals, complaints and closure RPCs exist (`0017`, `0021`) |
+
+**Closed in Stage F (`0021`):** `redeem.location_max_age_s` (enforced by `redeem-swipe`; `location_stale`
+was already catalogued), `analytics_id` protection on `profiles` and `business_users` and its return from
+`svc_prepare_account_deletion`, the three Mirror kill switches (the five PostHog-only flags are not Mirror
+flags and stay out of `public.feature_flags`), the appeals RPCs (window from `appeals.window_days`,
+`reply_due_at` in working days, one open appeal per subject), the day-21 complaint alert through
+`private.enqueue`, the marketing opt-out RPC and the `billing_reconcile` wrapper.
 
 **Local testing prerequisite:** the pgTAP tests need the six Vault secrets to exist. A local-only file,
 [`supabase/seed/local_vault.sql`](../seed/local_vault.sql), creates dummy values; it is wired into
