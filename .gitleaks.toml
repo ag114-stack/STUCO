@@ -29,3 +29,17 @@ regexes = ['''local-dummy-[a-z0-9-]+-not-secret''']
 # JWT secret, and sb_publishable_/sb_secret_ local keys) do not appear anywhere in the repository
 # today, so they are deliberately NOT allowlisted. If a future local-only fixture needs them, add a
 # narrow path + exact-value allowlist here in the same PR, with a comment explaining why.
+
+# Placeholder invite token in the notify tests: the fixed hex alphabet "0123456789abcdef", repeated
+# to the real 48-character token length. It is not a secret and never left a test. The finding is
+# already in history (commits f292d2e and 1353d9b), so an inline `gitleaks:allow` cannot clear it.
+# Both conditions must hold: these two test files only, and that exact sequential value only.
+[[allowlists]]
+description = "Sequential-hex placeholder invite token in the notify tests"
+condition = "AND"
+paths = [
+  '''(?:^|/)supabase/functions/notify/handler\.test\.ts$''',
+  '''(?:^|/)supabase/functions/notify/templates\.test\.ts$''',
+]
+regexTarget = "secret"
+regexes = ['''^0123456789abcdef$''']
