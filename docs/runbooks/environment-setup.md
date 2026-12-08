@@ -56,10 +56,22 @@ response never says which variable is missing; only the local debug log line doe
 | `STUCO_ENV` | No (defaults to production behaviour) | `supabase secrets set` / local env file | `local`, `staging` or `production`. Only `local` changes behaviour: it adds the `http://localhost:3000` and `http://127.0.0.1:3000` CORS origins and writes a scrubbed debug line for unexpected (5xx) errors. Never set `local` on a hosted project |
 | `STUCO_VERSION` | No (defaults to `dev`) | CI at deploy (`supabase secrets set`) | Release version returned by `health` (`version`) |
 | `STUCO_COMMIT` | No (omitted as `null`) | CI at deploy | Git commit SHA (7–40 hex characters) returned by `health` (`commit`) |
+| `WEB_URL` | Yes, for functions that build redirect URLs (`stripe-checkout`) | `supabase secrets set` | Public web origin, e.g. `https://stuco.app` (staging: `https://staging.stuco.app`). `https://` with no path; `http://` only with `STUCO_ENV=local`. Only server-chosen paths are appended |
+| `STRIPE_SECRET_KEY` | Yes, for Stripe calls (`stripe-checkout`, `stripe-webhook`, `billing-loyalty-toggle`, `branch-create`, `business-close`, `cron-dispatch`) | `supabase secrets set` | Stripe secret (`sk_…`) or restricted (`rk_…`) key. A live key is refused unless `STUCO_ENV=production`; staging and local use test-mode keys |
+| `STRIPE_WEBHOOK_SECRET` | Yes, for `stripe-webhook` | `supabase secrets set` (from the Stripe dashboard endpoint, or `stripe listen` locally) | `whsec_…` signing secret; every event's `Stripe-Signature` is checked against the raw body |
+| `TURNSTILE_SECRET_KEY` | Yes, for CAPTCHA-protected functions (`business-signup`, `partner-apply`, signed-out `privacy-complaint-submit`) | `supabase secrets set` | Cloudflare Turnstile secret for server-side checks. Local and CI use Cloudflare's test secrets: `1x0000000000000000000000000000000AA` (always passes) or `2x0000000000000000000000000000000AA` (always fails); test secrets are refused in production |
+| `RATE_LIMIT_IP_SALT` | Yes, for IP-based rate limits (`verify-uni-start`, `business-signup`, `partner-apply`, `privacy-complaint-submit`) | `supabase secrets set` | At least 32 random characters (`openssl rand -base64 48`). IP rate-limit keys are HMAC-SHA-256 of the address under this salt, so raw IPs are never stored (OQ-GAP-44). Different per environment |
+| `TRUSTED_PROXY_HOPS` | No (defaults to `1`) | `supabase secrets set` | Number of trusted proxies that append to `X-Forwarded-For` in front of Edge Functions. The client address is taken from the entry this many places from the right; anything further left is caller-written and ignored. Confirm against the deployed gateway before relying on IP limits |
+| `POSTHOG_PERSONAL_API_KEY` | Yes, for `cron-dispatch` (`account_delete_finalise`) | `supabase secrets set` | PostHog EU personal API key (`phx_…`) with the `person:write` scope only, used to delete a person by `analytics_id` after the 7-day grace period (Stage F decision E). Never the project (capture) key |
+| `POSTHOG_PROJECT_ID` | Yes, with the key above | `supabase secrets set` | Numeric PostHog project id. The host is fixed to `https://eu.posthog.com` in `env.ts` |
+| `RESEND_API_KEY` | Yes, for `notify` only | `supabase secrets set` | Resend API key (`re_…`). No other function may call Resend |
+| `EXPO_ACCESS_TOKEN` | No (unauthenticated sends while Expo's enhanced push security is off) | `supabase secrets set` | Expo access token for push sends, read by `notify` only |
 
 The runtime also provides `SUPABASE_DB_URL` and `SUPABASE_JWKS`; the harness does not read them.
-Secrets for Stripe, Resend, Cloudinary, Google Places and PostHog are added by the functions
-that use them (security.md §8.4) and must be listed in this table in the same PR.
+Secrets for Cloudinary and Google Places are added by the functions that use them (Stage G;
+security.md §8.4) and must be listed in this table in the same PR. Outbound hosts the Edge
+Functions call: Stripe (`api.stripe.com`), Cloudflare Turnstile (`challenges.cloudflare.com`),
+PostHog EU (`eu.posthog.com`, `cron-dispatch` only), Resend and Expo Push (`notify` only).
 
 **Hosted projects (staging and production):**
 
@@ -78,11 +90,23 @@ outside the repo and pass it to the functions server:
 cat > /tmp/stuco-functions.env <<'ENV'
 CRON_SHARED_SECRET=local-dummy-cron-shared-secret-not-secret
 STUCO_ENV=local
+WEB_URL=http://localhost:3000
+# Cloudflare's documented always-pass test secret (use 2x…AA to test failures).
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+RATE_LIMIT_IP_SALT=local-dummy-ip-salt-not-secret-0123456789
+# Stripe test mode only: your own sk_test_ key, and the whsec_ printed by `stripe listen`.
+STRIPE_SECRET_KEY=sk_test_replace_me_with_your_test_key
+STRIPE_WEBHOOK_SECRET=whsec_replace_me_with_stripe_listen_secret
+# Optional locally: leave unset and the functions that need them answer 500 (fail closed).
+# POSTHOG_PERSONAL_API_KEY=  POSTHOG_PROJECT_ID=  RESEND_API_KEY=  EXPO_ACCESS_TOKEN=
 ENV
 pnpm exec supabase functions serve --env-file /tmp/stuco-functions.env
 curl -s 'http://127.0.0.1:54321/functions/v1/health?time=1'
 curl -s -H 'x-cron-secret: local-dummy-cron-shared-secret-not-secret' http://127.0.0.1:54321/functions/v1/health
 ```
+
+Unit tests (`pnpm test:functions`) never read this file: `_shared/testing/env.ts` supplies
+fixed dummy values (including the always-pass Turnstile secret), with no `--allow-env`.
 
 Notes for local runs:
 

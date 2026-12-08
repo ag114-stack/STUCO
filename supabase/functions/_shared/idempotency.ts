@@ -35,6 +35,7 @@ const NOT_STORED: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "idempotency_key_required",
   "idempotency_conflict",
   "unauthenticated",
+  "mfa_required",
   "rate_limited",
   "upgrade_required",
   "maintenance",
