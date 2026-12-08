@@ -1,6 +1,6 @@
 # Bath Lite scope — v2
 
-> **Status: Agreed (v2, 2026-12-08).** Written from §1 of the [founder decisions of 2026-12-08](../decisions/2026-12-08-founder-decisions.md), which win over earlier specs, PRQ text and open-question proposals where they conflict. This page is the **only scope authority for P1** (the scope gate, rule 1 in `CLAUDE.md`). It replaces v1, the draft derived from the user flows, the feature-specification phase labels and the test plan (OQ-SCOPE-01 and OQ-MISS-04, closed).
+> **Status: Agreed (v2, 2026-12-08).** Written from §1 of the [founder decisions of 2026-12-08](../decisions/2026-12-08-founder-decisions.md), which win over earlier specs, PRQ text and open-question proposals where they conflict. This page is the **only scope authority for P1** (the scope gate, Rule 0 in `CLAUDE.md`). It replaces v1, the draft derived from the user flows, the feature-specification phase labels and the test plan (OQ-SCOPE-01 and OQ-MISS-04, closed).
 >
 > PRQ version: **v11.1** (423 rows, [../prq/README.md](../prq/README.md)). Decisions: D01–D76 + D38a ([../decisions/product-decisions.md](../decisions/product-decisions.md)). Engineering decisions behind Stage G: [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md).
 

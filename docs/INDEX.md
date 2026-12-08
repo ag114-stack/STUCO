@@ -19,7 +19,7 @@ D local database verification, E monorepo foundation and CI, F P1 Edge Functions
 | [overview.md](product/overview.md) | How to read the spec, phases, feature index F01–F37, conceptual data model |
 | [glossary.md](product/glossary.md) | Canonical vocabulary: business, branch, offer, check method, punch card, case… |
 | [lifecycles.md](product/lifecycles.md) | Status lifecycles: tier, verification, offers, punch cards, cases, businesses, subscriptions |
-| [bath-lite-scope.md](product/bath-lite-scope.md) | **Scope gate (v2, agreed 2026-12-08).** The only scope authority for P1: every P1 PRQ row and every flow marked IN, P1b or OUT, with launch workarounds. Check before building (`CLAUDE.md` rule 1) |
+| [bath-lite-scope.md](product/bath-lite-scope.md) | **Scope gate (v2, agreed 2026-12-08).** The only scope authority for P1: every P1 PRQ row and every flow marked IN, P1b or OUT, with launch workarounds. Check before building (`CLAUDE.md` Rule 0) |
 
 ## `docs/decisions/` — what we settled and what is still open
 
@@ -166,7 +166,7 @@ Student Terms, Partner Terms, Privacy Notice, Cookie Policy. All marked
 
 | File | Owns |
 | --- | --- |
-| `CLAUDE.md` | Project summary, stack, scope gate (rule 1), non-negotiable rules, commit format |
+| `CLAUDE.md` | Project summary, stack, scope gate (Rule 0), non-negotiable rules, commit format |
 | [docs/CHANGELOG.md](CHANGELOG.md) | Stage-by-stage change history (Keep a Changelog style) |
 | `turbo.json`, `pnpm-workspace.yaml` | Workspace and task configuration |
 | `eslint.config.mjs`, `prettier.config.mjs`, `vitest.config.ts` | Root lint, format and test entry points (extend `packages/config`) |

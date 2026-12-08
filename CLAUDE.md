@@ -29,7 +29,7 @@ Use **British English** in all documentation, code comments, UI copy, and commit
 
 ---
 
-## Scope gate (rule 1)
+## Rule 0: Scope gate
 - docs/product/bath-lite-scope.md v2 is the only scope authority for P1.
 - Build only rows marked IN. Rows marked P1b may have schema stubs but their
   feature flag must default OFF and must not appear in production UI.
@@ -72,7 +72,7 @@ See `supabase/CLAUDE.md` for the full database and Edge Function guardrails.
 
 ### 4. Scope discipline
 
-Check `docs/product/bath-lite-scope.md` (v2, the scope gate above) **before** building anything marked P1b or P2.
+Check `docs/product/bath-lite-scope.md` (v2, Rule 0 above) **before** building anything marked P1b or P2.
 Bath Lite is deliberately small; new surface area needs an explicit decision, not a
 convenient moment. If a requirement is out of scope, say so and record it in
 `docs/decisions/open-questions.md` rather than quietly building it.
