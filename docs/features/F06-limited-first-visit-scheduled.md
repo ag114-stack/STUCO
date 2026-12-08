@@ -3,7 +3,7 @@
 > Source: STUCO Feature Specification v3.0 / PRQ v10 — F06.
 
 **Purpose:** Create real urgency to go into the shop, at no cost to STUCO, using one simple offer type.
-**PRQ:** STU-45, 46, 76, 84 · BP-35, 36, 92 · ADM-65
+**PRQ:** STU-45, 46, 76, 84 · BP-32, 35, 36, 92 · ADM-65
 
 ## How it works
 
@@ -11,13 +11,14 @@
 | ----- | ----- |
 | **First N to redeem** | Only the first N **confirmed redemptions in the shop** get the offer. **No claiming or reserving in advance.** When the count reaches 0, the offer shows "All gone" |
 | **Shared or per branch** | Either one total across all branches, or a separate number for each branch |
+| **Per-branch limits** (BP-32, IN at launch) | On top of the offer's overall limits, each branch can have its own **total** and **daily** limit (D22). When a branch reaches its limit, the offer shows "All gone" **only at that branch**. The server enforces every limit in the redemption |
 | **First visit only** | Each person can use it **once per business** (across all its branches). It's for anyone who hasn't redeemed at that business on STUCO before, so not only people new to STUCO |
 | **Scheduled start** | Shows a **"Starts at 12:00" countdown**. Admins stagger these across launch week (ADM-65) |
 | **Audience** | Works with either Students only or Everyone |
 
 ## What counts as one redemption
 
-A completed swipe (method A), a confirmed scan (method B), or a code being shown (method C).
+A completed swipe (A), a confirmed staff scan (B, including ID QR and member code scans), or a code being shown (C). An offer set to A+B counts whichever happens (D11).
 
 ## Rules
 

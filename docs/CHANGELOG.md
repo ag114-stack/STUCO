@@ -8,6 +8,57 @@ first deployed version. Detail lives in the files linked; this log only points a
 
 Nothing yet.
 
+## [Founder decisions, Phase 1] – 2026-12-08: scope v2, PRQ v11.1 and documentation
+
+Documentation, PRQ and open questions only: no migration, TypeScript, Edge Function or UI changed.
+Source: [decisions/2026-12-08-founder-decisions.md](decisions/2026-12-08-founder-decisions.md), which
+wins over earlier specs where they conflict. Stage F work, including `stripe-checkout` with
+`fp_reservations`, is kept as built.
+
+### Added
+
+- **Bath Lite scope v2** ([product/bath-lite-scope.md](product/bath-lite-scope.md)): the agreed
+  scope gate. Every P1 and P1b PRQ row and every flow is marked IN, P1b or OUT, with launch
+  workarounds and the 6-week time-box.
+- **Scope gate** as rule 1 in `CLAUDE.md` (existing rules keep their numbers).
+- **D63–D76** in [decisions/product-decisions.md](decisions/product-decisions.md): roles and staff
+  mode, claim invites, admin branch creation, locked-out owner recovery, Founding Partner merge rule
+  (P1b), small-group hiding, analytics dictionary rules, environments, break-glass, security
+  governance, international prices, error codes, API conventions and rate limits.
+- **[ADR-019](decisions/adr/ADR-019-stage-g-decisions.md)**: redemption methods and their mapping
+  to `check_method`, delayed-launch refund window, single-admin appeals, analytics consent and system
+  counters, API conventions, rate limits.
+- **PRQ v11.1**: INF-49 (error catalogue, `_shared/` harness, health; In Progress), BA-32 (Business
+  app analytics opt-in), ADM-76 (locked-out owner recovery). 423 rows.
+- API Part 1 §2.10, the decided catalogue changes that land with `errors.ts` in Phase 2; analytics
+  dictionary §9a, the pending dictionary changes; runbook sections for owner recovery and the annual
+  6-year financial records purge (incident-response-and-fraud.md §9.8, §9.9); glossary entry for the
+  member code.
+
+### Changed
+
+- D10, D11 (replaced), D28, D29, D38, D38a, D47, D50, D59 and D62 amended in place.
+- PRQ: acceptance criteria of STU-05, STU-49, BA-07, BA-08, BA-20, BP-27, BP-49, BP-57, BP-99,
+  BP-104, BP-105, ADM-74, ADM-75, INF-17 and PTR-01; phase moves STU-69 and STU-70 to P1; BP-96,
+  BP-97, BP-98, ADM-72, BP-105, BP-106, ADM-75 and INF-48 to P1b; ADM-74 to P1 / P1b. No Status
+  changed apart from the new rows.
+- Feature specs F01, F05, F06, F08, F09, F10, F11, F13, F14, F17, F18, F23, F29, F30 and F37; flows
+  12–27 (Mermaid included) and the flow index; API Parts 1–3 and Appendix A; analytics dictionary §0,
+  §1, §2, §7, §8; devops §11.2 (matches CI, with the decided CI additions); security, threat model,
+  web, integrations, backend, mobile (prose), critical flows and database notes;
+  environment-setup runbook (environments, keys, `TRUSTED_PROXY_HOPS`, release metadata).
+- QA: test cases for rows that are not IN are marked **Deferred** (none deleted); the test pack
+  scope points at scope v2.
+
+### Closed
+
+- 102 open questions closed on 2026-12-08 (OQ-ARCH, OQ-DEC, OQ-SCOPE, OQ-GAP and OQ-MISS-04), and
+  OQ-GAP-27 amended; remaining items tagged **P1b**, **Later**, **Verify on staging**, **Founder**
+  or **Parked**. See the [Closed register](decisions/open-questions.md#closed).
+- New open questions: OQ-GAP-82 (redemption-method mapping), OQ-GAP-83 (changes held back by the
+  doc drift tests until Phase 2), OQ-SCOPE-23 (P1b jobs already scheduled), OQ-SCOPE-24 (automatic
+  Year 1 extra-location charge).
+
 ## [Stage F] – 2026-12-08: P1 Edge Functions and `0021_api_support.sql`
 
 ### Added

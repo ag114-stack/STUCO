@@ -1,12 +1,20 @@
 # Product requirements (PRQ)
 
-> Source: STUCO - PRQ - README.csv, amended by the Stage C legal and product update (2026-12-07).
+> Source: STUCO - PRQ - README.csv, amended by the Stage C legal and product update (2026-12-07) and the [founder decisions of 2026-12-08](../decisions/2026-12-08-founder-decisions.md) (§5).
 
-**Version:** PRQ v11 · matches Feature Specification v3.0 as amended by Stage C · replaces all earlier versions.
+**Version:** PRQ v11.1 · matches the [founder decisions of 2026-12-08](../decisions/2026-12-08-founder-decisions.md) and Feature Specification v3.0 as amended by Stage C · replaces all earlier versions. Launch scope for every P1 row (IN, P1b or OUT) is set by [bath-lite-scope.md v2](../product/bath-lite-scope.md).
 
 ## Status rule
 
 Every row is Not Started unless it is marked In Progress, Done or Cancelled. Cancelled rows are kept so IDs don't change. A row moves to In Progress, and later Done, inside the PR that implements it. **Done** is used only when every acceptance criterion is met by what is built and tested; a row whose backend is complete but whose app, portal or admin screen is not stays **In Progress**.
+
+Founder decisions 2026-12-08 (PRQ v11.1; [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)):
+
+- **New rows:** INF-49 Error catalogue, shared Edge harness and health check (**In Progress**: the harness, catalogue and `health` were built in Stages E–F; full user copy is outstanding) · BA-32 Business app analytics opt-in · ADM-76 Locked-out owner recovery.
+- **Acceptance text changed** (Status kept): STU-05, STU-49, BA-07, BA-08, BA-20, BP-27, BP-49, BP-57, BP-99, BP-104, BP-105, ADM-74, ADM-75, INF-17, PTR-01.
+- **Phase moves:** STU-69, STU-70 P1b → **P1** · BP-96, BP-97, BP-98, ADM-72, BP-105, BP-106, ADM-75, INF-48 P1 → **P1b** (ADM-47 was already P1b) · ADM-74 → **P1 / P1b** (email workflow at launch, admin screen P1b). BP-106 keeps **In Progress**: the Year 1 extra-location charge built in Stage F is not reverted (OQ-SCOPE-24).
+- **Confirmed P1 / IN** (no change to the CSV): BP-24, BP-25, BP-78, BP-81, BP-32, BA-18, BA-20, BA-22, STU-36, STU-37, STU-60, ADM-07, ADM-29, ADM-33, BP-45.
+- QA test cases for rows that are not IN are marked **Deferred** in `docs/qa/`, never deleted.
 
 Stage F (P1 Edge Functions and `0021_api_support.sql`, 2026-12-08; [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):
 
@@ -86,7 +94,7 @@ ID · Spec · Module · Requirement · Platform · Priority · Phase · Status �
 
 ## Decisions
 
-D01–D62 + D38a ([product-decisions.md](../decisions/product-decisions.md)). All editable in ADM-67.
+D01–D76 + D38a ([product-decisions.md](../decisions/product-decisions.md)). D01–D73 are editable in ADM-67 where they hold a value; D74–D76 are API conventions.
 
 ## Totals
 
@@ -94,13 +102,13 @@ D01–D62 + D38a ([product-decisions.md](../decisions/product-decisions.md)). Al
 | ----- | ----: |
 | STU | 84 |
 | BP | 106 |
-| BA | 31 |
-| ADM | 75 |
-| INF | 48 |
+| BA | 32 |
+| ADM | 76 |
+| INF | 49 |
 | PTR | 15 |
 | NTF | 41 |
 | INT | 20 |
-| **Total** | **420** |
+| **Total** | **423** |
 
 Cancelled rows are included. Each CSV's data-row count (header excluded) must match its prefix.
 
@@ -117,6 +125,7 @@ Cancelled rows are included. Each CSV's data-row count (header excluded) must ma
 | ----- | ----- | ----- |
 | v10 | 2026-12-07 | Exported from the PRQ workbook (`_import/STUCO - PRQ.xlsx`) to the eight CSVs: 406 rows. Three malformed trailing rows were dropped: a stray `S` in ADM, a stray `\` in PTR and a stray `S` in NTF |
 | v11 | 2026-12-07 | Stage C legal and product update: **14 rows appended** (STU-83–84, BP-103–106, ADM-73–75, INF-46–48, PTR-14–15) and **76 existing rows updated** in place. No ID was renumbered or removed. Details: [CHANGES-v11.md](CHANGES-v11.md) |
+| v11.1 | 2026-12-08 | Founder decisions 2026-12-08 §5: **3 rows appended** (INF-49, BA-32, ADM-76), **15 rows' acceptance criteria updated** in place and **11 phase moves** (STU-69, STU-70 to P1; BP-96, BP-97, BP-98, ADM-72, BP-105, BP-106, ADM-75, INF-48 to P1b; ADM-74 to P1 / P1b). No ID was renumbered or removed, and no Status changed except the new INF-49 row (In Progress). 423 rows |
 
 New in v11: STU-83 analytics opt-in control · STU-84 live-count and affiliate disclosures ·
 BP-103 business marketing opt-out · BP-104 business appeals · BP-105 delayed-launch refund request ·
@@ -124,3 +133,6 @@ BP-106 mid-term location changes · ADM-73 privacy complaints register · ADM-74
 ADM-75 delayed-launch refund tool · INF-46 s. 164A complaint mechanism · INF-47 referral
 decoupling job · INF-48 budget queue expiry job · PTR-14 partner 18+ gate and ASA Ad disclosure ·
 PTR-15 partner appeals. BA-13 (redeem reward) is updated, not new.
+
+New in v11.1: INF-49 error catalogue, shared Edge harness and health check · BA-32 Business app
+analytics opt-in · ADM-76 locked-out owner recovery.

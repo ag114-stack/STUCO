@@ -42,7 +42,7 @@ sequenceDiagram
 
 * **Automatic linking:** Supabase links identities that share the same **verified** email (⚠️ verify the current behaviour and that manual linking is enabled in Auth settings).
 * **Apple private relay** emails won't match a Google email. The user can link them manually in Settings → Linked logins. Admins can merge two student accounts in P1b (support tool), keeping the older account.
-* **Referral code:** arrives from Play Install Referrer, an iOS paste, the manual "Got a code?" field, or (web) `?ref={code}` passed by `stuco.app/r/{code}` through the URL or session. There is no referral cookie (D57). It can be recorded **once only**: `profiles.referral_recorded_at` stops a second code ever being added (D38a).
+* **Referral code:** arrives from Play Install Referrer, an iOS paste, the manual "Got a code?" field, or (web) `?ref={code}` passed by `stuco.app/r/{code}` through the URL or session. There is no referral cookie (D57). It can be recorded **once only**: `profiles.referral_recorded_at` stops a recorded code ever being changed. An invalid code never blocks sign-up (`partner_applied: false`), and a student with no recorded code may add one **once, within 7 days of sign-up** (`referral-attach`, D38a).
 * **Analytics:** PostHog is not initialised until the student ticks the app analytics opt-in or turns it on later in Settings → Privacy (D59, STU-83).
 * **Business app sign-in with the same Google account gives the same auth user.** `business-signup` adds a `business_users` row, and `stuco.roles` then contains both roles.
 

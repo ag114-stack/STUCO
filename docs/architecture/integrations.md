@@ -6,7 +6,7 @@
 
 ### 10.1 Stripe
 
-**Account setup:** UK account in the company's name. Stripe Tax turned on, and VAT registration added once registered (⚠️ the UK VAT threshold applies; check with an accountant). Customer portal set up to allow card updates, invoice download and cancel at period end. Switching plans is **not** done in the portal (we control it).
+**Account setup:** UK account in the company's name. **Stripe Tax is turned on before live Founding Partner payments**; no VAT is shown until STUCO is VAT-registered, and the VAT registration is added then (founder decisions 2026-12-08 §8; the UK VAT threshold itself stays with the accountant, OQ-LEG-02). Customer portal set up to allow card updates, invoice download and cancel at period end. Switching plans is **not** done in the portal (we control it).
 
 **Products and prices** (create with `lookup_key` so code never hard-codes price IDs):
 
@@ -21,7 +21,7 @@
 | Coupon | `fp_lifetime_30` | 30% off, duration forever | Applied to the FP renewal Subscription Schedule (Pro + extra locations + Loyalty). Removed permanently on downgrade to Free, closure or non-payment (D30) |
 | — | (no Guarantee coupon) | — | The Student Guarantee moves the renewal schedule's start date back 6 months instead (B3, D29). ⚠️ Test with Stripe test clocks |
 
-Later markets get CHF and INR prices on the same products (India uses Razorpay in P3, so INR prices aren't needed in Stripe).
+CHF and INR prices are **deferred to P3** (D73): later markets get them on the same products (India uses Razorpay in P3, so INR prices aren't needed in Stripe).
 
 **Metadata on every Customer, Subscription, Subscription Schedule and Checkout Session:** `business_id`, `city_id`, `env`, `reservation_id` (checkout only), `stuco_plan`.
 
@@ -77,16 +77,16 @@ Later markets get CHF and INR prices on the same products (India uses Razorpay i
 
 * Used only at **business sign-up and branch creation**, through `places-proxy` (server key, never in apps).
 * Use **Autocomplete session tokens** and **field masks** (only the fields we store: name, address components, location, phone, website, opening hours, place ID, one photo reference) to keep costs down. ⚠️ Google changed its pricing and free usage in 2025. Check the current SKU prices and free caps.
-* Store `google_place_id` permanently (allowed). Other Places data we copy becomes **our own business record once the owner confirms it**. ⚠️ Check the Places API terms on caching and storing other fields.
-* **Maps display:** react-native-maps uses Apple Maps on iOS (no cost) and Google Maps on Android (Maps SDK for Android; check current pricing, as mobile SDK map loads have historically been free or cheap). Web portal uses the Maps JavaScript API only on branch screens.
+* Store `google_place_id` permanently (allowed). Other Places data we copy becomes **our own business record once the owner confirms it**. **No Places cache table** (D75; OQ-ARCH-06 and OQ-SCOPE-05 closed): `places-proxy` keeps only a short in-function cache, and STUCO stores the place id.
+* **Maps display:** react-native-maps uses Apple Maps on iOS (no cost) and Google Maps on Android (Maps SDK for Android; check current pricing, as mobile SDK map loads have historically been free or cheap). Web portal uses the Maps JavaScript API only on branch screens, behind a **click-to-load wrapper** (D75).
 
 ### 10.5 PostHog (EU)
 
 * EU cloud host. **Product analytics + feature flags.** Session replay is **off** for P1 (privacy, and it isn't needed).
-* **Strict opt-in on web and mobile (D59).** PostHog is **only initialised after explicit consent**: on web, the Analytics cookie category (D57, default Off); in the apps, the unticked "App analytics" opt-in at sign-up or the Settings → Privacy toggle (STU-83, default Off). Turning it off stops capture immediately. Server-side events are only sent for people who have opted in (for students, `profiles.analytics_opt_in = true`, checked on the server). Lawful basis: consent.
+* **Strict opt-in on web and mobile (D59).** PostHog is **only initialised after explicit consent**: on web, the Analytics cookie category (D57, default Off); in the apps, the unticked "App analytics" opt-in at sign-up or the Settings → Privacy toggle (STU-83, default Off). Turning it off stops capture immediately. Server-side events are only sent for people who have opted in (`profiles.analytics_opt_in` for students; `business_users.analytics_opt_in` and `partner_users.analytics_opt_in`, default false, for business users and partners, migration `0022`), checked on the server. **Staff devices never send analytics.** Anonymous system counters (`distinct_id = 'system'`, no person, no IDs) are allowed. IP capture and GeoIP are off; no Group Analytics add-on. Lawful basis: consent (D59).
 * **Identify** only with the random `analytics_id` (migration 0018, OQ-IMP-06), never the Supabase user ID, email or name. Person properties limited to tier, city, student intent, app version.
 * Event names and properties typed in `packages/core/analytics` (from [analytics-events.md](analytics-events.md)). A lint rule rejects ad hoc event names.
-* **Feature flags:** evaluated on the server for security-relevant switches (Edge Functions read flags with a short cache, or from `public.feature_flags` as a fallback). Client flags only control UI.
+* **Feature flags:** kill switches and security-relevant flags are read from **`public.feature_flags`, never PostHog** (D59; OQ-VER-33), because PostHog does not run for people who have not opted in. PostHog flags only control UI for opted-in users.
 
 ### 10.6 Sentry
 

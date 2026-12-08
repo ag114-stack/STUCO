@@ -29,6 +29,19 @@ Use **British English** in all documentation, code comments, UI copy, and commit
 
 ---
 
+## Scope gate (rule 1)
+- docs/product/bath-lite-scope.md v2 is the only scope authority for P1.
+- Build only rows marked IN. Rows marked P1b may have schema stubs but their
+  feature flag must default OFF and must not appear in production UI.
+- Never build P2/P3 features. Never add features not in the PRQ without asking.
+- Staff mode is scan-only. Never give staff pause/edit/billing access.
+- Any change touching auth, RLS, QR signing, redemption counting, Stripe webhooks,
+  consent or deletion must ship with tests and be flagged for a second AI review.
+- Error codes come only from the catalogue (INF-49). Analytics events come only
+  from @stuco/core's dictionary.
+
+---
+
 ## Non-negotiable engineering rules
 
 ### 1. The server decides
@@ -59,7 +72,7 @@ See `supabase/CLAUDE.md` for the full database and Edge Function guardrails.
 
 ### 4. Scope discipline
 
-Check `docs/product/bath-lite-scope.md` **before** building anything marked P1b or P2.
+Check `docs/product/bath-lite-scope.md` (v2, the scope gate above) **before** building anything marked P1b or P2.
 Bath Lite is deliberately small; new surface area needs an explicit decision, not a
 convenient moment. If a requirement is out of scope, say so and record it in
 `docs/decisions/open-questions.md` rather than quietly building it.

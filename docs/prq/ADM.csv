@@ -70,7 +70,8 @@ ADM-68,F18,Users,Ownership transfers,Admin,Should,P1b,Not Started,• Restore ac
 ADM-69,F37,Users,Add branches,Admin,Must,P1,Not Started,• Owner notified
 ADM-70,F37,Users,Move or merge branches,Admin,Must,P1b,Not Started,• Everything moves • Can be undone within 30 days • Right set out in Business Terms §2.3A
 ADM-71,F05,Markets,Branch swipe radius,Admin,Should,P1,Not Started,• 10–50 m
-ADM-72,F37,Users,Accounts with unconfirmed owners,Admin,Should,P1,Not Started,"• Reminder after 60 days • If ownership stays unconfirmed, admin may restrict features or suspend after review"
+ADM-72,F37,Users,Accounts with unconfirmed owners,Admin,Should,P1b,Not Started,"• Reminder after 60 days • If ownership stays unconfirmed, admin may restrict features or suspend after review"
 ADM-73,F30,Privacy,Privacy complaints register & SLA tracking,Admin,Must,P1,In Progress,• s. 164A complaints • 30-day ack deadline • Day-21 alert • Outcome log
-ADM-74,"F08, F14",Appeals,Business strike & Partner earning appeals,Admin,Should,P1,In Progress,• 14-day window • Different reviewer where possible • 10-working-day reply • Can reverse strikes/pauses
-ADM-75,F13,Billing,Delayed-launch refund tool,Admin,Must,P1,Not Started,• Checks >60-day eligibility • Refunds via Stripe • Cancels scheduled renewal
+ADM-74,"F08, F14",Appeals,Business strike & Partner earning appeals,Admin,Should,P1 / P1b,In Progress,• P1: email workflow + fresh-review checklist in audit_log; second reviewer for permanent bans / rejections > £20 • P1b: admin screen
+ADM-75,F13,Billing,Delayed-launch refund tool,Admin,Must,P1b,Not Started,• Checks >60-day eligibility • Refunds via Stripe • Cancels scheduled renewal • Window: published date + 60 days → actual launch + 14 days
+ADM-76,"F09, F31",Users,Locked-out owner recovery,Admin,Must,P1,Not Started,"• Runbook: two of photo ID, callback to listed phone, Companies House / proof of trading • Reset login methods, revoke sessions • Logged in audit_log"

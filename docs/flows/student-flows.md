@@ -75,7 +75,9 @@ flowchart TD
 | Partner code typed wrong | Shown as a warning. Sign-up never blocks on it |
 | Partner link opened in a browser | `stuco.app/r/{code}` passes `?ref={code}` straight into web sign-up through the URL or session. No referral cookie is ever set (D57). The attribution notice tells the student which partner they're joining through |
 | Partner link, app path | Android reads the Play Install Referrer and iOS offers to paste the code. If neither works, the student types the code under "Got a code?". There is no web cookie fallback |
-| Student already has a referral | A student only ever has one referral. A second code can never be added, even later (D38a, `referral_recorded_at`) |
+| Student already has a referral | A student only ever has one referral. A recorded code can never be changed (D38a, `referral_recorded_at`) |
+| Invalid code typed at sign-up | Never blocks sign-up: the profile is created with `partner_applied: false` (D38a) |
+| Student signed up without a code | They may add one **once, within 7 days of sign-up**, only while `referral_recorded_at` is null (`referral-attach`, D38a) |
 | App analytics box | Unticked by default. PostHog only initialises after the box is ticked, and identifies the student by the random `analytics_id`, never their user ID (D59). They can change it at any time in Settings → Privacy → App analytics (STU-83); switching it off stops capture immediately |
 | Phone limit check | Uses a salted installation hash, deleted after 31 days (D06) |
 | Location refused at system level | City picker. The app works fully. Never ask again in the same session |
@@ -312,7 +314,7 @@ flowchart TD
 | Connection drops after swiping | The app retries automatically and shows **the same** confirmation and code. Never a second redemption |
 | Screenshot shown to staff | The clock is frozen and the code is old. The live clock is the visual proof |
 | Phone clock wrong | The clock uses server time, so it's still correct |
-| Business switched off swipe for this offer | The deal page shows the Offer QR (method B) instead of the slider |
+| Offer set to staff scan only (`staff_scan`, D11) | The deal page shows the Offer QR (method B) instead of the slider. A swipe sent anyway is refused on the server with `swipe_not_allowed` |
 | Indoors, e.g. shopping centre | This is when the amber label or the method B fallback appears most. Design the fallback button prominently |
 | Worked example of the server rule | Radius 15 m, student 36 m away at 25 m accuracy: not `confirmed` (36 m is more than 15 + 20 = 35 m) but `unconfirmed` (36 m is within 15 + 25 = 40 m). No accuracy reported counts as 200 m |
 | Raw GPS | Stored only in `private.location_samples` and purged within 24 hours (the purge runs every 5 minutes, and the 24-hour cap is enforced in SQL) |
@@ -339,7 +341,7 @@ flowchart TD
   end
   subgraph BIZ [Business app]
     C[Staff open camera] --> D{QR scans within 4 s?}
-    D -->|No| D1[Type backup code instead]
+    D -->|No| D1["Type member code instead (K7P4Q-42X, D10)"]
     D -->|Yes| E
     D1 --> E[Send to server]
     G["Result: offer pre-selected, first name, tier, university"] --> H[Staff tap Confirm]
@@ -586,7 +588,7 @@ flowchart TD
 
 | Situation | What happens |
 | ----- | ----- |
-| Student wants to follow progress | At Bath launch: updates arrive in the inbox and by email. The "My reports" list comes later |
+| Student wants to follow progress | Updates arrive in the inbox and by email, and the "My reports" list (STU-60) shows each report's status and outcome. Both are IN at launch (scope v2) |
 | Several students report the same refusal | Grouped into one case, so the business sees one issue with a count |
 | Business sees the report | Student's first name and time only. **Never** their email or phone |
 | Location data | Never attached to the report |

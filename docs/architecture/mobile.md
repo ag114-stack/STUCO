@@ -173,6 +173,8 @@ Keys hold IDs and the filters hash only, never coordinates, names or free text, 
 | Brand / branch pages | 5 min | `branch` |  |
 | Settings / flags / app_config | 10 min (app_config 1 h) | `settings`, `flags`, `appConfig` |  |
 
+**Decided, lands with the code (D75, OQ-DEC-25 closed):** `['cases', 'mine']` gets a staleTime of **30 s**, `['biz', businessId, 'offers', status]` **30 s**, and a new brand key `['brand', brandId]` **5 min**. The table above and `STALE_TIME_MS` describe today's code and change together in Phase 2 (OQ-GAP-83).
+
 **Optimistic updates** only for saves, follows and harmless settings. **Never** for redemptions, stamps, code reveals or anything involving money. Those always wait for the server.
 
 **Note:** MMKV, camera and other native modules need an **Expo development build**, not Expo Go. Use EAS development builds from day one.
@@ -189,6 +191,8 @@ Keys hold IDs and the filters hash only, never coordinates, names or free text, 
 | Punch cards | 📦 Cached balance labelled "last synced" |
 | Business app scanning | ❌ Needs a connection in P1. Offline stamps come in P2 (BA-15) |
 
+**Randomness:** QR nonces and other secrets use `expo-crypto` as the CSPRNG on Hermes (D75, OQ-DEC-23 closed).
+
 **Clock skew:** the app stores its offset from server time at each sync and applies it when building tokens. The server accepts the current, previous and next 30 s windows. If the offset is over 90 s, the app shows "Check your phone's time settings".
 
 **Revoked devices:** if a third device logs in to a verified account, the oldest device gets a `revoked` message on `device:{id}`, deletes its secret and signs out.
@@ -198,7 +202,7 @@ Keys hold IDs and the filters hash only, never coordinates, names or free text, 
 * **expo-location**, foreground only. No background location in P1–P2.
 * **"You're here" card:** when Discover opens, the app calls `nearby_branches(lat, lng, accuracy)` and shows the card if the student is within a branch's radius plus 20 m (display only; the real check happens at redemption).
 * Location is requested **when the deal page opens**, so a fix is ready by the time the student swipes.
-* **Swipe payload:** `lat`, `lng`, `accuracy_m`, `timestamp`, `is_mocked`. ⚠️ Verify how expo-location exposes mock or simulated location on iOS and Android.
+* **Swipe payload:** `lat`, `lng`, `accuracy_m`, `timestamp`, `is_mocked`. A mocked location is a **fraud signal only, never a block** (D75; OQ-ARCH-03 closed): the server records it and the geofence result is `unconfirmed` at best, but the swipe is never refused for it alone.
 * Precise location is **never** sent to analytics or Sentry.
 
 ### 4.6 Theming and design system
@@ -222,7 +226,7 @@ Keys hold IDs and the filters hash only, never coordinates, names or free text, 
 | ----- | ----- |
 | Open offers, brands and branches from shared links | **Universal Links (iOS) / App Links (Android)** on `stuco.app`. Next.js serves `apple-app-site-association` and `assetlinks.json` from `/.well-known/` |
 | App not installed | The web page renders the offer or branch (SSR) with "Get the app" and store badges |
-| **Referral attribution** without a paid vendor (ADR-014) | **Android:** Play Install Referrer (`?referrer=ref%3DBATHSKI`), ⚠️ verify the Expo-compatible module. **iOS:** the landing page offers "Copy code & get the app", and first launch offers "Paste referral code" (iOS shows its own paste prompt). **Everywhere:** a manual "Got a code?" field. **No web cookie fallback** (D57): web sign-up only receives the code as `?ref={code}` through the URL or session from `stuco.app/r/{code}`. A student can only ever be attributed to one code (`profiles.referral_recorded_at`, D38a), and sign-up shows an attribution notice |
+| **Referral attribution** without a paid vendor (ADR-014) | **Android:** Play Install Referrer (`?referrer=ref%3DBATHSKI`), ⚠️ verify the Expo-compatible module. **iOS:** the landing page offers "Copy code & get the app", and first launch offers "Paste referral code" (iOS shows its own paste prompt). **Everywhere:** a manual "Got a code?" field. **No web cookie fallback** (D57): web sign-up only receives the code as `?ref={code}` through the URL or session from `stuco.app/r/{code}`. A student can only ever be attributed to one code (`profiles.referral_recorded_at`, D38a), and sign-up shows an attribution notice. An invalid code never blocks sign-up; a student with no recorded code may add one **once, within 7 days of sign-up** (`referral-attach`); a recorded code can never be changed (D38a) |
 | Business links | `business.stuco.app` for staff join and invite links, so the student app never captures them |
 
 Expect some iOS referrals to need the code typed in (there is no cookie to fall back on). If more than about 20% of attributions are lost in the beta, consider Branch.io in P1b (⚠️ verify pricing).
@@ -246,3 +250,4 @@ Expect some iOS referrals to need the code typed in (there is no cookie to fall 
 * **Server is the record.** Changing the toggle writes `profiles.analytics_opt_in` / `analytics_opt_in_at` and a `consent_records` row (`document = 'analytics'`, `granted = true/false`). Edge Functions read `analytics_opt_in` before sending any server-side (`S`) event for that person, so the client's flag is never the one that matters.
 * **Turning it off stops capture immediately:** the app calls `posthog.optOut()`, resets the PostHog instance and stops all capture in the same session.
 * **Identity:** PostHog only ever sees the random `profiles.analytics_id` (migration 0018), never the Supabase user ID, email or name (OQ-IMP-06). See [analytics-events.md](analytics-events.md).
+* **Business app (BA-32, D59):** owners and managers get an "App analytics" toggle, default Off, stored as `business_users.analytics_opt_in` (+ `_at`, migration `0022`) and logged in `consent_records`. **Staff devices never send analytics**: PostHog is never initialised in staff mode.

@@ -39,10 +39,10 @@ S1.{t}.{d}.{w}.{o}.{n}.{mac}
 6. **Stop reuse:** insert `(device_id, w, n)` into `private.used_qr_tokens`, which has a unique constraint. If it's already there (`svc_consume_qr_token` returns false), return `qr_replayed`.
 7. Open a **scan session** (2 min) so staff can do several things after one scan (e.g. redeem an offer and add a stamp) without scanning again.
 
-**Backup code** (when the camera doesn't work): `K7P4Q-42X`.
+**Member code** (also called the backup code; when the camera doesn't work): `K7P4Q-42X` (D10, founder decisions 2026-12-08 §2.2).
 
-* `K7P4Q` = a stable 5-character member code, stored on the profile (`profiles.member_code`). It was 3 characters in the original design; correction C8 in [`supabase/migrations/README.md`](../../supabase/migrations/README.md) §4 raised it to 5 (about 33M combinations) because 3 characters isn't enough for 495k students. UI/UX sign-off on the longer code is tracked as OQ-DEC-02.
-* `42X` = 3 Crockford base32 characters derived from `HMAC(secret, floor(unix/60))`. The exact derivation (top 15 bits of `HMAC-SHA256(secret, "B1|" + floor(unix/60))`) is fixed in [ADR-016](../decisions/adr/ADR-016-qr-token-and-backup-code.md). A 60 s window, because typing takes longer. The server accepts ±1 window.
+* `K7P4Q` = a stable 5-character member code, stored on the profile (`profiles.member_code`). It was 3 characters in the original design; correction C8 in [`supabase/migrations/README.md`](../../supabase/migrations/README.md) §4 raised it to 5 (about 33M combinations) because 3 characters isn't enough for 495k students. The 5-character code is decided (D10; OQ-DEC-02 closed). Crockford base32, so no I, L, O or U.
+* `42X` = 3 Crockford base32 characters derived from `HMAC(secret, floor(unix/60))`. The exact derivation (top 15 bits of `HMAC-SHA256(secret, "B1|" + floor(unix/60))`) is fixed in [ADR-016](../decisions/adr/ADR-016-qr-token-and-backup-code.md). A 60 s window, because typing takes longer. The server accepts the current window ±1. The Business app runs `canonicalBackupCode` on the typed input before calling `scan`, and the server parses it again (OQ-GAP-19 closed).
 * Lookup is limited to **5 attempts per minute per staff device** and is logged.
 
 **Clock skew:** the app stores the offset from server time at each sync and uses it when building tokens. If the offset is more than 90 s, it shows "Check your phone's time settings".
@@ -76,8 +76,10 @@ S1.{t}.{d}.{w}.{o}.{n}.{mac}
 | `business-signup` | 5 per hour per IP + CAPTCHA |
 | `places-proxy` | 60 per hour per user |
 | `affiliate-click` | 30 per minute per user |
-| `privacy-complaint-submit` (planned) | ⚠️ To set. CAPTCHA on web; must never block a genuine complaint (D58) |
-| `appeal-submit` (planned) | ⚠️ To set |
+| `privacy-complaint-submit` | 10 per day per signed-in user; 20 per hour per IP when signed out, with CAPTCHA (D76, confirmed 2026-12-08). Never silently blocked: over the limit the form says "Email privacy@stuco.app instead" (D58) |
+| `appeal-submit` | 3 per day per user (D76, 2026-12-08; was a provisional 10) |
+
+Until `TRUSTED_PROXY_HOPS` is verified on staging (OQ-GAP-64), per-user and per-device limits stay in place alongside every IP limit (D76).
 
 Going over a limit returns **429** with `retry_after`, and the event is logged so it can feed into fraud flags.
 
@@ -95,7 +97,7 @@ Going over a limit returns **429** with `retry_after`, and the event is logged s
 | EAS credentials, Apple and Google signing keys | EAS (managed) | Founder (account owner) | Per Apple and Google rules |
 | Public keys (Supabase anon/publishable, PostHog project key, Sentry DSN, Maps keys) | App config | Public | Maps keys **restricted** by bundle ID, SHA-1 and HTTP referrer |
 
-⚠️ Supabase is introducing "publishable" and "secret" API keys to replace anon and service_role. Check which your project uses and keep the naming consistent.
+**Decided (D75, OQ-ARCH-08 closed):** hosted projects use Supabase's new **publishable** (`sb_publishable_…`) and **secret** (`sb_secret_…`) API keys. `assertPublishableKey` in `@stuco/api` accepts only `sb_publishable_…` keys and legacy anon JWTs, so a secret key can never be shipped in an app bundle (tightened in Stage G; OQ-VER-35 verifies the shapes on staging).
 
 **Account hygiene:** every vendor account is **owned by the company email**, with 2FA turned on. The developer gets their own seat, never shared logins. Secrets are never put in code, PRs, chat or tickets, and `gitleaks` runs in CI.
 
@@ -103,7 +105,8 @@ Going over a limit returns **429** with `retry_after`, and the event is logged s
 
 * Admins sign in on `admin.stuco.app` with email and password, Google or Apple, **and must then complete TOTP MFA** (Supabase Auth MFA). Every admin policy requires `aal = 'aal2'` through `private.is_admin()`. Next.js middleware also sends `aal1` sessions to `/admin/mfa`.
 * Admin accounts can only be created by a `super_admin`, using an RPC that's written to the audit log. There's no self sign-up.
-* Admin sessions are **shorter** (setting: re-authenticate every 12 h, ⚠️ verify how to set session lifetime per user type in Supabase, or enforce it in middleware using `iat`).
+* Admin sessions are **shorter**: re-authenticate every **12 h**, enforced in the Next.js middleware from the token's `iat` (D75, OQ-ARCH-09 closed). The admin surface runs on its own host (`admin.stuco.app`).
+* **Owners:** optional TOTP MFA for business owners comes in P1b; MFA stays required for every admin (D72).
 * **"View as user"** (P1b) is read-only, shows a red banner, and is fully logged.
 
 ### 8.6 Audit logging
@@ -134,4 +137,4 @@ Going over a limit returns **429** with `retry_after`, and the event is logged s
 | A09 Logging and monitoring failures | Audit log, structured Edge Function logs, Sentry, alerts (Part 3, §12) |
 | A10 Server-side request forgery | Edge Functions only call allow-listed hosts: Stripe (`api.stripe.com`), Resend (`api.resend.com`) and Expo Push (`exp.host`), both from `notify` only, PostHog EU (`eu.posthog.com`, person deletion from `cron-dispatch` only, D57, ADR-018 decision E), Cloudflare Turnstile (`challenges.cloudflare.com`, server-side CAPTCHA check, ADR-018 decision G), Cloudinary, Google and Vercel, plus the project's own Supabase API. No user-supplied URLs are fetched. Affiliate URLs are stored, never fetched |
 
-**Mobile (OWASP MASVS, summary):** secrets in Keychain or Keystore only. No personal data in logs, and Sentry scrubbing turned on. Certificate pinning is **not** used in P1 (it's operationally risky with managed vendors). Root and jailbreak and mock-location signals are recorded as fraud flags, not hard blocks. Screens showing QR codes stay on with raised brightness and aren't cached in the app switcher (`expo-screen-capture` blurs them in the background, ⚠️ verify).
+**Mobile (OWASP MASVS, summary):** secrets in Keychain or Keystore only. No personal data in logs, and Sentry scrubbing turned on. Certificate pinning is **not** used in P1 (it's operationally risky with managed vendors). Root and jailbreak and mock-location signals are recorded as fraud flags, never hard blocks (a mocked location is a fraud signal only, D75). Screens showing QR codes stay on with raised brightness and aren't cached in the app switcher (`expo-screen-capture` blurs them in the background, ⚠️ verify).

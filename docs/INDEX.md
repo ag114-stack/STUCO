@@ -8,7 +8,7 @@ Entries marked **[Missing]** were not in the Stage B import. They are tracked in
 [decisions/open-questions.md](decisions/open-questions.md#missing-source-documents).
 
 What changed in each stage (A scaffold, B documentation import, C legal and product update,
-D local database verification, E monorepo foundation and CI, F P1 Edge Functions and `0021`) is in [CHANGELOG.md](CHANGELOG.md).
+D local database verification, E monorepo foundation and CI, F P1 Edge Functions and `0021`, and the founder decisions of 2026-12-08) is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -19,19 +19,21 @@ D local database verification, E monorepo foundation and CI, F P1 Edge Functions
 | [overview.md](product/overview.md) | How to read the spec, phases, feature index F01–F37, conceptual data model |
 | [glossary.md](product/glossary.md) | Canonical vocabulary: business, branch, offer, check method, punch card, case… |
 | [lifecycles.md](product/lifecycles.md) | Status lifecycles: tier, verification, offers, punch cards, cases, businesses, subscriptions |
-| [bath-lite-scope.md](product/bath-lite-scope.md) | **Scope gate.** Provisional (derived from flow markers) until the formal Bath Lite scope agreement exists. Check before building |
+| [bath-lite-scope.md](product/bath-lite-scope.md) | **Scope gate (v2, agreed 2026-12-08).** The only scope authority for P1: every P1 PRQ row and every flow marked IN, P1b or OUT, with launch workarounds. Check before building (`CLAUDE.md` rule 1) |
 
 ## `docs/decisions/` — what we settled and what is still open
 
 | File | Owns |
 | --- | --- |
-| [product-decisions.md](decisions/product-decisions.md) | Decisions register D01–D62 + D38a (all editable in ADM-67) |
-| [open-questions.md](decisions/open-questions.md) | Unresolved questions, items to verify, schema and API gaps (including the Stage E API-vs-SQL differences and the Stage F deferred items, decisions needed and spec deviations), PRQ-vs-scope conflicts, missing source documents, and the Closed register |
+| [2026-12-08-founder-decisions.md](decisions/2026-12-08-founder-decisions.md) | Founder decisions of 2026-12-08: scope v2, product and business rules, API conventions, PRQ v11.1 changes, open-question resolution map. Wins over earlier specs where they conflict |
+| [product-decisions.md](decisions/product-decisions.md) | Decisions register D01–D76 + D38a (D01–D73 editable in ADM-67 where they hold a value; D74–D76 are API conventions) |
+| [open-questions.md](decisions/open-questions.md) | Unresolved questions, items to verify, schema and API gaps (including the Stage E API-vs-SQL differences, the Stage F deferred items, decisions needed and spec deviations, and the Phase 1 conflicts with the founder decisions of 2026-12-08), PRQ-vs-scope conflicts, items tagged P1b, Later, Verify on staging, Founder and Parked, missing source documents, and the Closed register |
 | [adr/TEMPLATE.md](decisions/adr/TEMPLATE.md) | Template for new architecture decision records |
-| `adr/ADR-001-*.md` … `adr/ADR-018-*.md` | Architecture decision records |
+| `adr/ADR-001-*.md` … `adr/ADR-019-*.md` | Architecture decision records |
 | [adr/ADR-016](decisions/adr/ADR-016-qr-token-and-backup-code.md) | S1 QR token and `K7P4Q-42X` backup-code wire formats, built with pure TypeScript HMAC in `packages/core` (Stage E) |
 | [adr/ADR-017](decisions/adr/ADR-017-edge-error-envelope-and-http-mapping.md) | One error envelope, error catalogue and SQL → HTTP mapping for every API surface, with the SQL alias map (Stage E) |
 | [adr/ADR-018](decisions/adr/ADR-018-stage-f-edge-function-contracts.md) | Stage F Edge Function contracts: spec names, Founding Partner Checkout Session with reservation, Year 1-only Loyalty toggle, Guarantee target lock, PostHog deletion ledger, kill switch semantics, Turnstile and salted IP hashing, scan order, idempotency exceptions |
+| [adr/ADR-019](decisions/adr/ADR-019-stage-g-decisions.md) | Founder decisions of 2026-12-08 for Stage G: redemption methods and their mapping to `check_method`, delayed-launch refund window, single-admin appeals, analytics consent and system counters, API conventions, rate limits |
 
 A decision that changes behaviour belongs here **and** in the affected feature, flow, and
 PRQ files. Use `.claude/commands/apply-decision.md` to propagate one consistently.
@@ -83,7 +85,7 @@ Parts 1–2 predate the Stage C decisions and migrations `0017`–`0020`; where 
 decisions and migrations win, and each difference is logged in
 [open-questions.md §6](decisions/open-questions.md#6-schema-and-api-gaps). Stage F amended all four
 files in place where the built functions settled a question (each amended section cites ADR-018);
-Part 3 §14 and §16.1 mark what is built.
+Part 3 §14 and §16.1 mark what is built. The founder decisions of 2026-12-08 ([ADR-019](decisions/adr/ADR-019-stage-g-decisions.md)) were applied to all four in Phase 1; the error-catalogue changes that `errors.ts` must carry first are listed in Part 1 §2.10 until Phase 2 (OQ-GAP-83).
 
 ## `docs/qa/` — test plan (P1)
 
@@ -98,8 +100,8 @@ Part 3 §14 and §16.1 mark what is built.
 
 | File | Owns |
 | --- | --- |
-| [README.md](prq/README.md) | PRQ v11: columns, status rule, phases, row totals, import log |
-| `STU.csv`, `BP.csv`, `BA.csv`, `ADM.csv`, `INF.csv`, `PTR.csv`, `NTF.csv`, `INT.csv` | The requirements: 420 rows (STU 84 · BP 106 · BA 31 · ADM 75 · INF 48 · PTR 15 · NTF 41 · INT 20) |
+| [README.md](prq/README.md) | PRQ v11.1: columns, status rule, phases, row totals, import log |
+| `STU.csv`, `BP.csv`, `BA.csv`, `ADM.csv`, `INF.csv`, `PTR.csv`, `NTF.csv`, `INT.csv` | The requirements: 423 rows (STU 84 · BP 106 · BA 32 · ADM 76 · INF 49 · PTR 15 · NTF 41 · INT 20) |
 | [CHANGES-v11.md](prq/CHANGES-v11.md) | What PRQ v11 changed against v10: 14 rows appended, 76 rows updated |
 
 **Never renumber an existing ID.** Update `Status` in the PR that implements the
@@ -164,7 +166,7 @@ Student Terms, Partner Terms, Privacy Notice, Cookie Policy. All marked
 
 | File | Owns |
 | --- | --- |
-| `CLAUDE.md` | Project summary, stack, non-negotiable rules, commit format |
+| `CLAUDE.md` | Project summary, stack, scope gate (rule 1), non-negotiable rules, commit format |
 | [docs/CHANGELOG.md](CHANGELOG.md) | Stage-by-stage change history (Keep a Changelog style) |
 | `turbo.json`, `pnpm-workspace.yaml` | Workspace and task configuration |
 | `eslint.config.mjs`, `prettier.config.mjs`, `vitest.config.ts` | Root lint, format and test entry points (extend `packages/config`) |

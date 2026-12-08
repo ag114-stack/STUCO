@@ -50,7 +50,7 @@ response never says which variable is missing; only the local debug log line doe
 | Variable | Required | Set by | Used for |
 | --- | --- | --- | --- |
 | `SUPABASE_URL` | Yes | Supabase runtime (automatic) | API base URL for both clients. Locally it is `http://kong:8000` inside the Docker network |
-| `SUPABASE_ANON_KEY` | Yes, for user-scoped calls | Supabase runtime (automatic) | Publishable key for the user-scoped client. The caller's JWT is passed through so `auth.uid()` and RLS apply (API Part 1 decision A2). `SUPABASE_PUBLISHABLE_KEY` is accepted instead if a project moves to the new key names |
+| `SUPABASE_ANON_KEY` | Yes, for user-scoped calls | Supabase runtime (automatic) | Publishable key for the user-scoped client. The caller's JWT is passed through so `auth.uid()` and RLS apply (API Part 1 decision A2). `SUPABASE_PUBLISHABLE_KEY` is accepted instead. Hosted projects use the **new publishable and secret keys** (`sb_publishable_…`, `sb_secret_…`; D75, OQ-ARCH-08 closed); the apps accept only `sb_publishable_…` or a legacy anon JWT (`assertPublishableKey`, tightened in Stage G) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Yes, for `svc_*` calls | Supabase runtime (automatic) | Service-role client for `svc_*` RPCs (idempotency, rate limits, health, `app_config`) and for `auth.getUser` verification. `SUPABASE_SECRET_KEY` is accepted instead. Never set it in `apps/` or Vercel (CLAUDE.md §3) |
 | `CRON_SHARED_SECRET` | Yes, for cron-called functions and the full `health` check | `supabase secrets set` | Compared in constant time with the `x-cron-secret` header (Appendix A1–A2). Must equal the Vault secret `cron_shared_secret`. Values shorter than 32 characters are refused |
 | `STUCO_ENV` | No (defaults to production behaviour) | `supabase secrets set` / local env file | `local`, `staging` or `production`. Only `local` changes behaviour: it adds the `http://localhost:3000` and `http://127.0.0.1:3000` CORS origins and writes a scrubbed debug line for unexpected (5xx) errors. Never set `local` on a hosted project |
@@ -61,7 +61,7 @@ response never says which variable is missing; only the local debug log line doe
 | `STRIPE_WEBHOOK_SECRET` | Yes, for `stripe-webhook` | `supabase secrets set` (from the Stripe dashboard endpoint, or `stripe listen` locally) | `whsec_…` signing secret; every event's `Stripe-Signature` is checked against the raw body |
 | `TURNSTILE_SECRET_KEY` | Yes, for CAPTCHA-protected functions (`business-signup`, `partner-apply`, signed-out `privacy-complaint-submit`) | `supabase secrets set` | Cloudflare Turnstile secret for server-side checks. Local and CI use Cloudflare's test secrets: `1x0000000000000000000000000000000AA` (always passes) or `2x0000000000000000000000000000000AA` (always fails); test secrets are refused in production |
 | `RATE_LIMIT_IP_SALT` | Yes, for IP-based rate limits (`verify-uni-start`, `business-signup`, `partner-apply`, `privacy-complaint-submit`) | `supabase secrets set` | At least 32 random characters (`openssl rand -base64 48`). IP rate-limit keys are HMAC-SHA-256 of the address under this salt, so raw IPs are never stored (OQ-GAP-44). Different per environment |
-| `TRUSTED_PROXY_HOPS` | No (defaults to `1`) | `supabase secrets set` | Number of trusted proxies that append to `X-Forwarded-For` in front of Edge Functions. The client address is taken from the entry this many places from the right; anything further left is caller-written and ignored. Confirm against the deployed gateway before relying on IP limits |
+| `TRUSTED_PROXY_HOPS` | No (defaults to `1`) | `supabase secrets set` | Number of trusted proxies that append to `X-Forwarded-For` in front of Edge Functions. The client address is taken from the entry this many places from the right; anything further left is caller-written and ignored. **Verify on staging** by inspecting the header (OQ-GAP-64) and record the value per environment here. Until it is verified, per-user and per-device limits stay in place alongside every IP limit (D76) |
 | `POSTHOG_PERSONAL_API_KEY` | Yes, for `cron-dispatch` (`account_delete_finalise`) | `supabase secrets set` | PostHog EU personal API key (`phx_…`) with the `person:write` scope only, used to delete a person by `analytics_id` after the 7-day grace period (Stage F decision E). Never the project (capture) key |
 | `POSTHOG_PROJECT_ID` | Yes, with the key above | `supabase secrets set` | Numeric PostHog project id. The host is fixed to `https://eu.posthog.com` in `env.ts` |
 | `RESEND_API_KEY` | Yes, for `notify` only | `supabase secrets set` | Resend API key (`re_…`). No other function may call Resend |
@@ -81,6 +81,8 @@ PostHog EU (`eu.posthog.com`, `cron-dispatch` only), Resend and Expo Push (`noti
 supabase secrets set --project-ref <project-ref> CRON_SHARED_SECRET='<same value as Vault>' STUCO_ENV=staging
 supabase secrets set --project-ref <project-ref> STUCO_VERSION='<release>' STUCO_COMMIT='<git sha>'
 ```
+
+`STUCO_VERSION` and `STUCO_COMMIT` are set by the deploy workflow on every release (decided 2026-12-08, OQ-SCOPE-12 closed; `deploy-db.yml` is not written yet, so set them by hand until it exists).
 
 **Local development:** the local Vault seed (`supabase/seed/local_vault.sql`) uses the dummy
 cron secret `local-dummy-cron-shared-secret-not-secret`. Put the local values in an env file
@@ -137,7 +139,12 @@ Notes for local runs:
 - Stopping `supabase functions serve` also removes the edge runtime container started by
   `supabase start`; `supabase stop && supabase start` brings it back.
 
-## Staging
+## Staging and production (D70)
+
+Decided on 2026-12-08 (founder decisions §2.9, OQ-DEC-10 closed):
+
+- **Beta runs on the separate staging Supabase project**, with Stripe in **test mode**.
+- **Production goes live before launch** with Bath in `pre_launch`, for business onboarding, claim invites and live Founding Partner payments (Stripe live mode; Stripe Tax switched on before the first live payment). **No student sign-up in production until Bath is Live.**
 
 The same jobs run on staging. Point staging's `edge_base_url` at the staging project so staging
 never touches live Stripe. Production data **never** goes into staging

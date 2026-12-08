@@ -9,7 +9,7 @@
 
 ## 1. Scope
 
-**One gap:** the formal Bath Lite scope agreement hasn't been written yet (OQ-SCOPE-01). So this pack tests **every PRQ v11 row marked P1 and Must**, which is 229 of the 420 rows across the eight sheets. Each test case is labelled with its PRQ ID. If a row moves to P1b in the scope agreement, drop its test case (see the scope column note in §6).
+**Scope authority:** [bath-lite-scope.md](../product/bath-lite-scope.md) **v2** (founder decisions, 2026-12-08) is the Bath Lite scope agreement (OQ-SCOPE-01 closed). This pack tests **every PRQ v11.1 row marked P1 and Must** that v2 marks **IN**: **225 of the 423 rows** across the eight sheets (Phase exactly `P1`, Priority `Must`, counted from `docs/prq/*.csv` after the v11.1 phase moves; a further 4 Must rows with split phases, `P1 / P2` and `P1 / P3`, are tested for their P1 part). Each test case is labelled with its PRQ ID. A case whose PRQ row is not IN (P1b or OUT) is **kept and marked "Deferred"** in its Tier cell, never deleted (see the scope note in §6).
 
 **Included:** P1 Must rows. P1 Should rows only when they sit on the redemption or payment path.
 **Not included:** P1b, P2 and later features. These are behind feature flags, so the only check is that **each flag is off** in production (Part 3, INF-31).
@@ -243,11 +243,11 @@ Frequency: always / sometimes (x of y) / once
 | ----- | ----- |
 | **TC** | Test case ID, e.g. `TC-STU-49-2` (PRQ ID + number) |
 | **Steps** | What to do (personas and data from §3.2) |
-| **Expected** | What must happen. Decision numbers (D01–D62 + D38a) refer to the Feature Spec decisions register |
+| **Expected** | What must happen. Decision numbers (D01–D76 + D38a) refer to the Feature Spec decisions register |
 | **Layer** | U, DB, I, W, M, X, L (§2.1). `DB✓` = already covered by an existing pgTAP file |
 | **Tier** | T0, T1, T2 (§1) |
 
-**Scope note:** when the Bath Lite scope agreement is written, mark any case whose PRQ row has moved to P1b as "Deferred". Don't delete it.
+**Scope note:** the Bath Lite scope agreement is [bath-lite-scope.md](../product/bath-lite-scope.md) v2 (2026-12-08). Every case whose PRQ row is not IN is marked **Deferred** in its Tier cell (for example `T1 · **Deferred** (P1b, scope v2)`) and kept, never deleted. Marked on 2026-12-08: TC-BP-96-\*, TC-BP-97-\*, TC-BP-98-\* (acting owner, join brand, handover), TC-BP-105-\* and TC-ADM-75-\* (delayed-launch refund request and tool), TC-BP-106-\* (mid-term location billing; OQ-SCOPE-24), TC-INF-48-\* (budget queue expiry; OQ-SCOPE-23), TC-BP-100-6 and 100-7 (Pro mid-term Loyalty billing), TC-ADM-31-3 and 31-3a (ADM-47 Guarantee automation; OQ-SCOPE-23), TC-ADM-74-1, 74-2 and 74-6 (the ADM-74 appeals screen; the email workflow is IN) and special case SC-13 (renewal, Flow 24). Run Deferred cases before their feature flag is switched on.
 
 ---
 

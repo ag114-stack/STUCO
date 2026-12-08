@@ -70,12 +70,12 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-ADM-21-3 | Third upheld strike on the same offer within 30 days | Offer paused by the system, business standing "At risk" | DB✓ | T0 |
 | TC-ADM-21-4 | Second automatic pause within 90 days | Standing "Restricted", account review note created | DB | T1 |
 | TC-ADM-21-5 | Support tries to suspend a business | Refused (moderator or super admin only) | DB | T0 |
-| TC-ADM-74-1 | Open the appeals queue after TC-BP-104-1 and TC-PTR-15-1 | Business and partner appeals listed together, oldest first, with type, subject, decision date and a "reply due" timer (10 working days, `appeals.reply_working_days`) (D38, D47) | W + DB | T1 |
-| TC-ADM-74-2 | The admin who made the original decision opens the appeal | Warning that a different reviewer should take it where possible. Another admin can assign it to themself. Reviewer recorded in `reviewer_id` | W | T1 |
+| TC-ADM-74-1 | Open the appeals queue after TC-BP-104-1 and TC-PTR-15-1 | Business and partner appeals listed together, oldest first, with type, subject, decision date and a "reply due" timer (10 working days, `appeals.reply_working_days`) (D38, D47) | W + DB | T1 · **Deferred** (P1b screen, scope v2) |
+| TC-ADM-74-2 | The admin who made the original decision opens the appeal | Warning that a different reviewer should take it where possible. Another admin can assign it to themself. Reviewer recorded in `reviewer_id` | W | T1 · **Deferred** (P1b screen, scope v2) |
 | TC-ADM-74-3 | Reviewer overturns a business strike appeal | Strike removed, standing recalculated, any auto-pause it caused lifted. Written reply required and sent to the business. Status `overturned`, `decided_at` set. Audited | DB + W | T0 |
 | TC-ADM-74-4 | Reviewer upholds an appeal without writing a reply | Refused: reasoned written reply required | DB | T1 |
 | TC-ADM-74-5 | Overturn a partner's rejected earning, and separately a partner suspension | Earning goes back into the normal hold and payout flow. Partner reactivated. Written reply sent to the partner lead | DB + W | T0 |
-| TC-ADM-74-6 | Leave an appeal undecided past `reply_due_at` | Flagged as overdue in the queue and on the admin dashboard | DB + W | T1 |
+| TC-ADM-74-6 | Leave an appeal undecided past `reply_due_at` | Flagged as overdue in the queue and on the admin dashboard | DB + W | T1 · **Deferred** (P1b screen, scope v2) |
 | TC-ADM-74-7 | Finance or another role outside the appeals permission reads or decides appeals | Allowed or refused as listed in the role table. Record the result | DB | T0 |
 
 ### 10.4 Users and businesses (F17, F09, F37)
@@ -99,8 +99,8 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-ADM-30-1 | Change a market setting (Founding Partner extra-location price) | Used by the next checkout. Change in audit log | DB + W | T0 |
 | TC-ADM-31-1 | Set Test City from pre-launch to live | Audited. City page updates | DB | T1 |
 | TC-ADM-31-2 | Set Founding Partner places to 2 | "Places left" shows the new number | DB | T0 |
-| TC-ADM-31-3 | Guarantee deadline passed, verified students below target → run `guarantee_check` | City marked checked. For each Founding Partner that is active, paid-up and in Good Standing on the Guarantee Date, `cron-dispatch` pushes the renewal schedule start back 6 months in Stripe (B3, D29) and sets `guarantee_extended_at`. Owners notified. Running again does nothing | DB + I | T0 |
-| TC-ADM-31-3a | Same as TC-ADM-31-3, with one Founding Partner `past_due`, one suspended and one moved to Free on the Guarantee Date | Those three are not extended: schedule start unchanged, no `guarantee_extended_at`, no cash refund. Eligible Founding Partners are extended as in TC-ADM-31-3 | DB + I | T0 |
+| TC-ADM-31-3 | Guarantee deadline passed, verified students below target → run `guarantee_check` | City marked checked. For each Founding Partner that is active, paid-up and in Good Standing on the Guarantee Date, `cron-dispatch` pushes the renewal schedule start back 6 months in Stripe (B3, D29) and sets `guarantee_extended_at`. Owners notified. Running again does nothing | DB + I | T0 · **Deferred** (P1b ADM-47 automation, scope v2) |
+| TC-ADM-31-3a | Same as TC-ADM-31-3, with one Founding Partner `past_due`, one suspended and one moved to Free on the Guarantee Date | Those three are not extended: schedule start unchanged, no `guarantee_extended_at`, no cash refund. Eligible Founding Partners are extended as in TC-ADM-31-3 | DB + I | T0 · **Deferred** (P1b ADM-47 automation, scope v2) |
 | TC-ADM-31-4 | Same, but target met | City marked checked, no extension | DB | T0 |
 | TC-ADM-35-1 | Add a university with two domains and a campus | Students with either domain verify into it | DB | T1 |
 | TC-ADM-36-1 | Mark a staff-only domain (`is_student = false`) | Addresses on it rejected for verification | DB | T0 |
@@ -115,10 +115,10 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-ADM-41-1 | Change Test Barber to Founding Partner manually as an exception | Plan changed, Stripe updated, audited | DB + I | T0 |
 | TC-ADM-41-2 | Sales tries to change a plan | Allowed or refused as per the role table. Record the decision | DB | T0 |
 | TC-ADM-45-1 | Change the Founding Partner discount for one business | Used at that business's renewal | DB | T0 |
-| TC-ADM-75-1 | Open a refund request from TC-BP-105-1 → "Refund Year 1" | Server re-checks eligibility (launch more than 60 days after `published_launch_at_purchase`). Full Year 1 payment refunded through Stripe, including extra locations and VAT. Subscription Schedule cancelled. Business notified. Audited (D28) | I + W | T0 |
-| TC-ADM-75-2 | Try the tool on a business whose launch slipped 60 days or less | Refused by the server, whatever the admin screen shows | I | T0 |
-| TC-ADM-75-3 | Click "Refund" twice, or replay the request with the same idempotency key | One refund in Stripe | I | T0 |
-| TC-ADM-75-4 | Moderator or support tries to issue the refund | Refused (billing roles only, per the role table) | DB + I | T0 |
+| TC-ADM-75-1 | Open a refund request from TC-BP-105-1 → "Refund Year 1" | Server re-checks eligibility (launch more than 60 days after `published_launch_at_purchase`). Full Year 1 payment refunded through Stripe, including extra locations and VAT. Subscription Schedule cancelled. Business notified. Audited (D28) | I + W | T0 · **Deferred** (P1b, scope v2) |
+| TC-ADM-75-2 | Try the tool on a business whose launch slipped 60 days or less | Refused by the server, whatever the admin screen shows | I | T0 · **Deferred** (P1b, scope v2) |
+| TC-ADM-75-3 | Click "Refund" twice, or replay the request with the same idempotency key | One refund in Stripe | I | T0 · **Deferred** (P1b, scope v2) |
+| TC-ADM-75-4 | Moderator or support tries to issue the refund | Refused (billing roles only, per the role table) | DB + I | T0 · **Deferred** (P1b, scope v2) |
 | TC-ADM-46-1 | Create a Freshers package invoice (£500) in Stripe Invoicing, mark paid | Invoice row created with the city. Counts towards the city's partner budget once paid (J2) | I | T0 |
 | TC-ADM-48-1 | Approve Pip's partner application | Partner active, code works at sign-up | W + DB | T1 |
 | TC-ADM-49-1 | Set a campaign rate of 20p for 2 weeks | Earnings in that window use 20p (split 10p + 10p). After the end date, back to 10p | DB | T0 |
@@ -204,11 +204,11 @@ Same codes as before: **U** unit, **DB** pgTAP (**DB✓** = already covered by a
 | TC-INF-47-5 | Student signed up 13 months ago redeems for the first time (before or after decoupling) | **No** second 5p earning created | DB | T0 |
 | TC-INF-47-6 | Run the job twice | Second run changes nothing | DB | T1 |
 | TC-INF-47-7 | Check the cron schedule | `partner_referral_decouple` scheduled nightly at 04:15 UTC. Heartbeat green | DB + X | T1 |
-| TC-INF-48-1 | Earning held for `budget` with `hold_until` 12 months and 1 day ago. Run `job_partner_budget_expiry` | Status `expired_converted`, `converted_at` set. Partner's `priority_noncash_reward = true`. No cash payout created (D39) | DB | T0 |
-| TC-INF-48-2 | Budget-held earning with `hold_until` 12 months minus 1 day ago | Still `held` | DB | T0 |
-| TC-INF-48-3 | Earning held for fraud review for over 12 months | Not touched by this job | DB | T0 |
-| TC-INF-48-4 | Monthly statement after TC-INF-48-1 | Shows whether the city budget is funded, and the converted earnings as non-cash eligibility | I + X | T1 |
-| TC-INF-48-5 | Run the job twice; check the cron schedule | Second run changes nothing. `partner_budget_expiry` scheduled nightly at 04:30 UTC | DB | T1 |
+| TC-INF-48-1 | Earning held for `budget` with `hold_until` 12 months and 1 day ago. Run `job_partner_budget_expiry` | Status `expired_converted`, `converted_at` set. Partner's `priority_noncash_reward = true`. No cash payout created (D39) | DB | T0 · **Deferred** (P1b, scope v2) |
+| TC-INF-48-2 | Budget-held earning with `hold_until` 12 months minus 1 day ago | Still `held` | DB | T0 · **Deferred** (P1b, scope v2) |
+| TC-INF-48-3 | Earning held for fraud review for over 12 months | Not touched by this job | DB | T0 · **Deferred** (P1b, scope v2) |
+| TC-INF-48-4 | Monthly statement after TC-INF-48-1 | Shows whether the city budget is funded, and the converted earnings as non-cash eligibility | I + X | T1 · **Deferred** (P1b, scope v2) |
+| TC-INF-48-5 | Run the job twice; check the cron schedule | Second run changes nothing. `partner_budget_expiry` scheduled nightly at 04:30 UTC | DB | T1 · **Deferred** (P1b, scope v2) |
 
 ---
 
@@ -440,6 +440,8 @@ Use the Stripe CLI (`stripe trigger`, `stripe events resend`) against staging.
 | SC-12-10 | Nightly reconciliation (G5) with a deliberate mismatch | Mismatch reported |
 
 ### SC-13: Renewal and conversion
+
+**Deferred** (P1b, scope v2): renewal and conversion (BP-101, Flow 24) and the Student Guarantee automation (ADM-47) are P1b. Run these cases before the first renewals in September 2028; at launch the Guarantee is calculated by hand.
 
 Use **Stripe test clocks** to move a Founding Partner subscription through its first year.
 

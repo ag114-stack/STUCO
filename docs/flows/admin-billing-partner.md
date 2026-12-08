@@ -2,12 +2,12 @@
 
 > Source: STUCO User Flows v1.0 — Batch 3.
 
-Batch 3 covers the admin, money, partner and account flows. For each flow you get what it's for, where it starts, a Mermaid diagram, how it succeeds or fails, edge cases, and links to the specs. They are based on the API spec, the database design and the Bath Lite scope agreement.
+Batch 3 covers the admin, money, partner and account flows. For each flow you get what it's for, where it starts, a Mermaid diagram, how it succeeds or fails, edge cases, and links to the specs. They are based on the API spec, the database design and [Bath Lite scope v2](../product/bath-lite-scope.md) (founder decisions 2026-12-08 §1).
 
 **Labels used:**
 
 * 🟢 **Bath Lite:** built for launch.
-* ⏩ **LATER:** comes after launch, and the diagram notes the manual workaround.
+* ⏩ **P1b** (was "LATER"): built after launch, with its feature flag off and no production UI until then; the flow notes the manual workaround.
 
 **Error codes** in the diagrams come from the API spec §2.
 
@@ -73,7 +73,7 @@ flowchart TD
 * **A manager's content while owner approval is on (P1b):** it only reaches the queue after the owner has approved it.
 * **Alcohol and other 18+ offers:** must be marked 18+ so they're date-of-birth gated in the app, and are never used in untargeted posters, campus flyers, partner templates or organic social posts where more than 25% of the audience may be under 18 (D60).
 * **Business that opted out of STUCO marketing (BP-103):** its offers can still be approved as normal, but they're left out of future STUCO promotional kits.
-* **Restoring an old version:** this creates a new version and never rewrites history. ⏩ The restore button comes later. Until then, the admin copies the old values back in using the edit tool.
+* **Restoring an old version:** this creates a new version and never rewrites history. The restore button (`admin-restore`, ADM-07) is **IN** at launch (scope v2; built in Stage G).
 
 **Links:** F12 · ADM-01–05, 07–09 · BP-38–40, 43, 103 · D60 · API §11.1–11.2
 
@@ -81,7 +81,9 @@ flowchart TD
 
 ## Flow 22: Admin move or merge a branch
 
-**What it's for:** fixing a branch that signed up on its own when it belongs to an existing brand, or merging duplicate profiles. ⏩ This is LATER (ADM-70, P1b). At Bath's scale the founder handles these cases one by one using "add branch" and claim invites.
+**What it's for:** fixing a branch that signed up on its own when it belongs to an existing brand, or merging duplicate profiles. ⛔ This is **P1b** (ADM-70; scope v2 settles the old "⛔ P1b" / "⏩ LATER" conflict, OQ-SCOPE-03). The diagram below is the P1b design.
+
+**Launch workaround (scope v2):** the admin **deactivates the duplicate branch** and **recreates it under the right business** (admin `branch-create`, D65, plus a claim invite where needed, Flow 14). The old branch's history (redemptions, stamps, devices) stays with the deactivated branch: that loss is accepted. **No manual SQL merges in production.**
 **Who:** super admin or sales, with two-step login.
 **Starts from:** the business detail page, the "unconfirmed owner" list, a case, or a duplicate flag.
 
@@ -127,17 +129,20 @@ flowchart TD
   * Stamps are never lost.
 * **Active limited-quantity offer that also covers other branches:** the redeemed counts stay with the offer, and the moved branch is simply removed from it.
 * **The source owner is an "acting owner":** they become a manager of the moved branch in the target, unless the admin removes them.
-* **Founding Partner place:** if both businesses had one, the extra place is credited and returned to the city's count. ⚠️ Decide the rule for this before P1b.
+* **Founding Partner place (D67):**
+  * Two single-branch businesses merge and at least one is a Founding Partner: the survivor keeps **one** Founding Partner entitlement. The spare place is **not** released back to the city's count.
+  * A Founding Partner business absorbed into a **non-Founding-Partner chain**: the chain's standard pricing applies; the Founding Partner discount ends at the chain's next renewal, and unused Year 1 becomes account credit, not a refund.
+  * The chain is itself a Founding Partner: it keeps Founding Partner, and the absorbed branch becomes an extra location (£49 Year 1 / £79 Pro).
 * **Undo after new redemptions at the branch:** the undo keeps those new redemptions and only reverses the ownership change.
 
-**Links:** F37 · ADM-69, 70 · API §11.5 · migration 0017 `branch_moves`
+**Links:** F37 · ADM-69, 70 · D65, D67 · API §11.5 · migration 0017 `branch_moves`
 
 ---
 
 ## Flow 23: Founding Partner checkout (detailed)
 
 **What it's for:** selling the 50 Founding Partner places per city before launch, without ever overselling. 🟢 At launch this uses a Stripe Checkout Session with the 30-minute place reservation, plus a webhook (`stripe-checkout`, `stripe-webhook`; [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision C replaced the earlier Payment Link version).
-**Who:** the owner, or the acting owner (decision B4: the invoice goes to the business).
+**Who:** the owner (owner only: billing is never open to managers or staff, D63). Acting owners could buy under decision B4 (the invoice goes to the business), but the acting-owner path is P1b and its restrictions block billing for unconfirmed owners (D62).
 **Starts from:** the city launch page (`/bath`), step 7 of the sign-up wizard, or the portal's billing page.
 
 **How Year 1 is paid (D28):** Year 1 is a **one-off Stripe payment** (`mode: 'payment'`, with `setup_future_usage: 'off_session'` so the card is saved for later). It isn't a subscription. Year 1 runs **12 months from the city's published launch date** (`cities.launch_at`); set-up before launch is free. At payment STUCO also creates a **Stripe Subscription Schedule** that starts at `cities.launch_at + 12 months` (Pro + extra locations + Loyalty, with the 30% forever coupon, D30). If the launch date moves, the schedule start moves with it.
@@ -176,17 +181,18 @@ flowchart TD
   A["Founding Partner paid before launch"] --> B{"Admin moves the city launch date?"}
   B -- No --> E
   B -- Yes --> C["Year 1 and the Guarantee Date shift with it · schedule start updated to new launch_at + 12 months · Founding Partners told by inbox + email"]
-  C --> D{"New date more than 60 days past the date published at payment?"}
-  D -- No --> E["City launches · Year 1 starts"]
-  D -- Yes --> D1["Owner may request a full refund in the portal (BP-105)"]
-  D1 --> D2["Admin refund tool checks the 60-day rule on the server (ADM-75)"]
-  D2 -- Eligible --> D3["Full refund through Stripe · schedule cancelled · plan back to Free"]
-  D2 -- "Not eligible" --> D4["Refund refused with the reason"]
+  C --> D{"Today on or after published_launch_at_purchase + 60 days,<br/>and not later than cities.launch_at + 14 days?"}
+  D -- "No, not yet" --> E["City launches · Year 1 starts"]
+  D -- "No, window closed" --> D4["refund_window_closed"]
+  D -- Yes --> D1["Owner asks for a full refund<br/>(BP-105 portal request is P1b; support at launch)"]
+  D1 --> D2["Founder checks the D28 window and refunds<br/>from the Stripe dashboard, logs it<br/>(ADM-75 tool is P1b)"]
+  D2 -- Eligible --> D3["Full refund · schedule cancelled · plan back to Free"]
+  D2 -- "Not eligible" --> D5["refund_not_eligible, with the reason"]
   E --> F["Guarantee Date: 6 months after launch"]
   F --> G{"Student target met? (based on the HESA figure locked on the launch page)"}
   G -- Yes --> G1(["No change"])
   G -- No --> H{"Active, paid-up and in Good Standing on the Guarantee Date?"}
-  H -- Yes --> H1(["6 extra months free: schedule start pushed back 6 months, applied automatically"])
+  H -- Yes --> H1(["6 extra months free: schedule start pushed back 6 months<br/>(calculated by hand at launch; ADM-47 automation P1b)"])
   H -- No --> H2(["Not eligible. Never a cash refund"])
 ```
 
@@ -200,20 +206,21 @@ flowchart TD
 * **Two businesses competing for the last place:** the city row is locked, so only one gets the reservation. The other sees `fp_sold_out`.
 * **The webhook arrives after the redirect:** the success page shows "Activating…" and checks for up to 30 s, then says "Payment received – we'll email you when it's active." The webhook is always the source of truth.
 * **The webhook fails:** Stripe retries it. Nightly reconciliation flags any mismatch, including a paid Founding Partner with no schedule.
-* **A location is added after purchase:** invoiced straight away, pro rata (£49 pro rata in Year 1; `proration_behavior: 'always_invoice'` on Pro) (D31, BP-106).
-* **A location is removed:** no cash refund. The price drops at the next renewal and the slot can be reassigned to another location until then (D31, BP-106).
-* **The acting owner pays and the real owner takes over later:** the payment and schedule stay with the business.
-* **Launch delayed by more than 60 days** past the date published at payment: the business is entitled to a full pre-launch refund (D28). It asks in the portal (BP-105), and the admin refund tool (ADM-75) checks eligibility on the server, refunds through Stripe and cancels the schedule. Smaller delays only shift Year 1 and the Guarantee Date.
-* **Student Guarantee missed** (D29): the student target uses the latest published HESA population, fixed and locked on the city launch page before Founding Partner sales open. It applies automatically, and only to active, paid-up Founding Partners in Good Standing on the Guarantee Date, by pushing the schedule start back 6 months. It's the sole remedy: never a cash refund.
-* **Bath Lite note:** the reservation holds the place while the business pays, so the founder no longer watches the count by hand. A session paid after the places ran out is refunded by the webhook. Built in Stage F ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision C).
+* **A location is added after purchase:** billed pro rata under D31 (£49 pro rata in Year 1; `proration_behavior: 'always_invoice'` on Pro). Mid-term location billing (BP-106) is **P1b**: at launch the admin changes the plan (ADM-41) and invoices by hand in Stripe. Stage F's `branch-create` already charges the Year 1 extra location through `billing-sync`; whether that stays live at launch is OQ-SCOPE-24.
+* **A location is removed:** no cash refund. The price drops at the next renewal and the slot can be reassigned to another location until then (D31, BP-106, P1b).
+* **The acting owner pays and the real owner takes over later (P1b path):** the payment and schedule stay with the business.
+* **The admin moves the launch date:** `admin_set_city_launch_date` (D28, Stage G) updates the city, appends to `cities.published_launch_history`, shifts Year 1 and the Guarantee Date, queues `billing-sync` to move the Stripe schedules and flags the businesses that become refund-eligible.
+* **Launch delayed:** a full pre-launch refund is available from **`published_launch_at_purchase` + 60 days** until **`cities.launch_at` + 14 days** (D28). If the city still hasn't launched, the window stays open once it has opened. Errors: `refund_window_closed`, `refund_not_eligible`. The portal request (BP-105) and the admin tool `admin-refund-delayed-launch` (ADM-75) are **P1b**; at launch the founder refunds from the Stripe dashboard using the same window rule and logs it. Smaller delays only shift Year 1 and the Guarantee Date.
+* **Student Guarantee missed** (D29): the student target uses the latest published HESA figure (University of Bath and Bath Spa combined, all modes), locked on the city launch page with the academic year, a source link and the lock time before Founding Partner sales open. It applies only to active, paid-up Founding Partners in Good Standing on the Guarantee Date, by pushing the schedule start back 6 months. It's the sole remedy: never a cash refund. Automation (ADM-47) is **P1b**: the founder calculates it by hand at the Guarantee Date. The Stage F `guarantee_check` → `guarantee_extend` job is already scheduled (OQ-SCOPE-23).
+* **Bath Lite note:** Flow 23 stays **Checkout Session + `fp_reservations`**, as built in Stage F ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md) decision C); it does not go back to a static Payment Link. The reservation holds the place while the business pays, so the founder no longer watches the count by hand. A session paid after the places ran out is refunded by the webhook. Stripe Tax is switched on before live Founding Partner payments; no VAT is shown until STUCO is VAT-registered.
 
-**Links:** F13 · BP-56, 57, 60, 66, 69, 105, 106 · ADM-45, 75 · D28, D29, D30, D31 · API §10.1–10.2
+**Links:** F13 · BP-56, 57, 60, 66, 69, 105, 106 · ADM-45, 47, 75 · D28, D29, D30, D31 · API §10.1–10.2, §10.8
 
 ---
 
 ## Flow 24: Renewal and Loyalty toggle
 
-**What it's for:** moving Founding Partners to Pro after year 1 (plus Loyalty if they use punch cards), and letting owners switch punch cards on or off at any time. ⏩ LATER (BP-100, BP-101). This must be live **before the first renewals in September 2028**. Year 2 is the Subscription Schedule created at checkout (Flow 23), which starts at `cities.launch_at + 12 months`.
+**What it's for:** moving Founding Partners to Pro after year 1 (plus Loyalty if they use punch cards), and letting owners switch punch cards on or off at any time. ⏩ P1b for renewal and conversion (BP-101) and for the Loyalty billing part of BP-100; the Loyalty switch itself still freezes and unfreezes cards at launch (BP-100, D31). Renewal must be live **before the first renewals in September 2028**. Year 2 is the Subscription Schedule created at checkout (Flow 23), which starts at `cities.launch_at + 12 months`.
 **Who:** the owner, Stripe, and cron jobs.
 
 ### 24a: Renewal
@@ -296,8 +303,10 @@ flowchart TD
   E -- No --> E1["partner_code_taken → admin sets another"] --> E
   E -- Yes --> F["Active: code BATHSKI, link stuco.app/r/bathski, QR · kit and terms require a prominent Ad label upfront"]
 
-  F --> G["Student signs up via link (?ref=, no cookie) or types code"]
-  G --> H["Referral recorded once (one partner per student, a second code can never be added)"]
+  F --> G["Student signs up via link (?ref=, no cookie) or types code<br/>invalid code never blocks sign-up (partner_applied: false)"]
+  G --> G1["No code recorded? Student may add one once,<br/>within 7 days of sign-up (referral-attach)"]
+  G --> H
+  G1 --> H["Referral recorded once (referral_recorded_at)<br/>a recorded code can never be changed (D38a)"]
   H --> I{"Student verifies?"}
   I -- No --> I1["No earning (members never earn)"]
   I -- Yes --> J["5p pending (hold 14 days) + check bonus at 100 (£5) / 500 (£20)"]
@@ -313,10 +322,10 @@ flowchart TD
   N -- "Budget used up" --> N3["Held: budget → queued, retried daily, statement shows budget not funded"]
   N3 --> N4{"Paid within 12 months of hold_until?"}
   N4 -- Yes --> N2
-  N4 -- No --> N5["Nightly 04:30 job: expired_converted · cash eligibility ends · partner flagged for priority non-cash reward"]
+  N4 -- No --> N5["Nightly 04:30 job (INF-48, P1b): expired_converted · cash eligibility ends · partner flagged for priority non-cash reward"]
 
   N1 --> AP{"Held, rejected or suspended: partner appeals within 14 days?"}
-  AP -- Yes --> AP1["Human review, different admin where possible (ADM-74) · reasoned written reply within 10 working days"]
+  AP -- Yes --> AP1["Fresh review against the D47 checklist, recorded in audit_log ·<br/>rejection over £20 needs a second reviewer · written reply within 10 working days"]
   AP1 -- Overturned --> N2
   AP1 -- "Not overturned" --> AP2["Decision stands"]
 
@@ -340,13 +349,15 @@ flowchart TD
 * **Under 18:** can't become a partner of any kind, cash or non-cash (D36, PTR-14). The check happens on the server when the application is submitted.
 * **Advertising disclosure:** the partner terms and kit require a prominent "Ad" or "#ad" at the start of every post. "Partner of STUCO" on its own isn't enough (PTR-14). Partner templates never include alcohol or other 18+ offers (D60).
 * **Referral link decoupling** (D38a, INF-47): a nightly job (04:15 UTC) clears `referrals.user_id` and `profiles.partner_id` once both 5p milestones have settled past the 14-day hold with no fraud flag, or 12 months after sign-up, whichever comes first. Aggregate counts, bonuses and the 6-year payout records stay intact.
-* **Budget queue expiry** (D39, INF-48): a nightly job (04:30 UTC) moves budget-held earnings still unpaid 12 months after `hold_until` to `expired_converted` and flags the partner for a priority non-cash reward.
+* **Budget queue expiry** (D39, INF-48, **P1b**): a nightly job (04:30 UTC) moves budget-held earnings still unpaid 12 months after `hold_until` to `expired_converted` and flags the partner for a priority non-cash reward. Nothing can expire until about 12.5 months after launch. The SQL job from Stage C is already scheduled; whether it stays scheduled or is gated by a flag is OQ-SCOPE-23.
+* **Referral code added later** (D38a): an invalid code never blocks sign-up (`partner_applied: false`). A student with no recorded referral may add a code **once, within 7 days of sign-up**, only while `referral_recorded_at` is null (`referral-attach`, Stage G). A recorded code can never be changed.
+* **Appeals** (D38, D47): held or rejected earnings and suspensions can be appealed within 14 days. With one admin at launch, the founder is notified by email and reviews each appeal fresh against the written checklist, recorded in `audit_log`; partner earning rejections over £20 need a second reviewer (the deputy). The ADM-74 screen is P1b.
 * **Payout details missing:** the payout stays Due, and the partner is asked to add bank, PayPal or Students' Union details. These are stored encrypted, and only the last 4 digits are ever shown.
 * **Spike in sign-ups (more than 50 an hour):** that hour's referrals are flagged and their earnings held.
 * **A society that has to be paid through its Students' Union:** use the `students_union` payout method. ⚠️ Check each union's rules first.
 * **Partner suspended:** pending earnings are reviewed. Fraud means they're rejected. Otherwise they're paid at the next run. The partner can appeal the suspension or rejection within 14 days (D38, PTR-15).
 
-**Links:** F14 · PTR-01–04, 12–15 · ADM-48–52, 74 · INF-34, 35, 47, 48 · D36–D39, D38a, D60 · API §12
+**Links:** F14 · STU-05 · PTR-01–04, 12–15 · ADM-48–52, 74 · INF-34, 35, 47, 48 · D36–D39, D38a, D47, D60 · API §12
 
 ---
 
@@ -388,7 +399,7 @@ flowchart TD
 * **Partner referral:** the student's link to the partner is removed (if the nightly D38a job hasn't already cleared it). Earnings already made stay with the partner.
 * **Restored from backup later:** the deletion ledger re-deletes the account (runbook step).
 * **Request by email:** an admin checks identity, then triggers the same flow (admin variant of `account-delete`).
-* **Data export wanted first:** offer "Download your data" on the explanation screen. ⏩ This is admin-run on request at launch.
+* **Data export wanted first:** offer "Download your data" on the explanation screen. This is admin-run on request at launch (`data-export` admin mode, Stage G); self-service export is P1b.
 
 **Links:** F21, F30 · STU-22 · INF-20 · D05, D38a, D50 · API §4.9 · migrations 0015, 0016, 0017
 
@@ -396,7 +407,7 @@ flowchart TD
 
 ## Flow 27: Waitlist and suggest a business
 
-**What it's for:** capturing demand in cities STUCO hasn't launched in, and gathering leads for businesses. ⏩ LATER (STU-36, STU-37, ADM-29, ADM-33). **Bath Lite workaround:** both buttons open a simple web form, and the founder keeps a spreadsheet. The full flow is below so the screens can be designed now.
+**What it's for:** capturing demand in cities STUCO hasn't launched in, and gathering leads for businesses. 🟢 **IN** at launch (scope v2: STU-36, STU-37, ADM-29, ADM-33). Both buttons work in the app (and on the web) through the guest-capable `waitlist-join` Edge Function (Stage G). The launch-alert email needs an **explicit, unticked opt-in**, and every opt-in is logged in `consent_records`. The earlier web-form-and-spreadsheet workaround is no longer the launch plan.
 **Who:** guests and signed-in users. Admin handles the leads.
 **Starts from:** the empty Discover or map state (fewer than 5 live offers within 10 km), the city picker, or the Settings menu.
 
@@ -444,7 +455,7 @@ flowchart TD
 * **Launch email:** needs explicit consent. The box is unticked by default and is not needed to join the waitlist. Ticking it is logged as consent under PECR and UK GDPR Art. 6(1)(a): every opt-in or withdrawal, for email-only guests and signed-in users alike, is a `consent_records` row with document `waitlist` and the `waitlist_id` of the entry, so the entry (new or existing) is saved first and the consent row written after it. The email is sent once, only to people with that consent, with no other marketing included, and every email has an unsubscribe link that withdraws the consent.
 * **Coordinates:** never stored. Only the city name.
 
-**Links:** F29 · STU-36, 37 · ADM-29, 33 · D51
+**Links:** F29 · STU-36, 37 · ADM-29, 33 · D51 · OQ-LEG-09, OQ-GAP-18 (closed)
 
 ---
 
@@ -452,10 +463,10 @@ flowchart TD
 
 | # | Flow | Bath Lite | Gaps found |
 | ----- | ----- | ----- | ----- |
-| 21 | Admin moderation | 🟢 IN | Restore button LATER (edit tool workaround) |
-| 22 | Move or merge a branch | ⏩ LATER (manual at launch) | Founding Partner place rule when both businesses had one: to decide |
-| 23 | Founding Partner checkout | 🟢 IN (Checkout Session with reservation, ADR-018) | The reservation stops the last places being sold twice. Year 1 is a one-off payment anchored to `launch_at`; schedule starts at `launch_at + 12 months`; >60-day delay refund (BP-105, ADM-75) |
-| 24 | Renewal and Loyalty toggle | ⏩ LATER (before Sept 2028) | DMCC Act renewal notices: solicitor check. 30-day "Reward ready" grace and closure expiry (D31, BA-13) |
-| 25 | Partner → earnings → payout | 🟢 IN (CSV statements) | Students' Union payment rules: verify. 18+ gate, appeals, decoupling and budget-expiry jobs are IN (PTR-14, PTR-15, INF-47, INF-48) |
+| 21 | Admin moderation | 🟢 IN | Restore button IN (ADM-07, scope v2) |
+| 22 | Move or merge a branch | ⏩ P1b (manual at launch: deactivate and recreate) | Founding Partner place rule decided (D67) |
+| 23 | Founding Partner checkout | 🟢 IN (Checkout Session + `fp_reservations`, ADR-018) | The reservation stops the last places being sold twice. Year 1 is a one-off payment anchored to `launch_at`; schedule starts at `launch_at + 12 months`. Refund window D28; refund tool (BP-105, ADM-75) P1b, manual Stripe refund at launch |
+| 24 | Renewal and Loyalty toggle | ⏩ P1b (before Sept 2028) | DMCC Act renewal notices: solicitor check. 30-day "Reward ready" grace and closure expiry (D31, BA-13) |
+| 25 | Partner → earnings → payout | 🟢 IN (CSV statements) | Students' Union payment rules: verify. 18+ gate, appeals and the decoupling job are IN (PTR-14, PTR-15, INF-47); budget-expiry job P1b (INF-48, OQ-SCOPE-23) |
 | 26 | Account deletion | 🟢 IN | Last-owner block (`last_owner`) now in migrations 0015–0017 |
-| 27 | Waitlist and suggest a business | ⏩ LATER (web form at launch) | Duplicate suggestions should merge by place ID. Launch email needs an unticked opt-in logged as `waitlist` consent |
+| 27 | Waitlist and suggest a business | 🟢 IN (in app) | Duplicate suggestions merge by place ID. Launch email needs an unticked opt-in logged as `waitlist` consent |

@@ -25,7 +25,7 @@ BP-23,F30,Account,Close the account,Portal,Must,P1,In Progress,• Data deleted 
 BP-24,F18,Team,Roles and which tool each uses,Portal+App,Must,P1,Not Started,• As in F18 • Checked on the server
 BP-25,F18,Team,Invite managers,Portal,Must,P1,Not Started,• Assign branches • Invite valid 7 days
 BP-26,F10,Create,Content types,Portal+App,Must,P1,Not Started,• One Offer type • Punch card • Event (P1b)
-BP-27,"F05, F10",Create,How staff check it,Portal,Must,P1,Not Started,• A/B/C or online • Business default pre-selected
+BP-27,"F05, F10",Create,How staff check it,Portal,Must,P1,Not Started,"• swipe / staff_scan / both (default) / code • Business default pre-selected, override per offer • staff_scan-only rejects swipe (swipe_not_allowed)"
 BP-28,F10,Create,Audience,Portal,Must,P1,Not Started,• Students only / Everyone • 18+
 BP-29,F10,Create,Dates,Portal,Must,P1,Not Started,• No end date allowed
 BP-30,F10,Create,Valid days and times,Portal,Must,P1,Not Started,• Several time slots allowed
@@ -47,7 +47,7 @@ BP-45,F08,Issues,48-hour reply deadline,Backend,Must,P1,Not Started,• Reminder
 BP-46,F08,Issues,Quality standing,Portal,Should,P1b,Not Started,"• Reasons shown • Strikes as in D47, expiring after 90 days • Appeal link for upheld reports, strikes and auto-pauses within 14 days (BP-104)"
 BP-47,F27,Promotion,Boost,Portal+App,Should,P2,Not Started,• As in D46
 BP-48,F27,Promotion,Boost results,Portal+App,Should,P2,Not Started,• Cost per redemption
-BP-49,F23,Analytics,Dashboard,Portal,Must,P1,Not Started,• Measures as in F23
+BP-49,F23,Analytics,Dashboard,Portal,Must,P1,Not Started,• Measures as in F23 • Small-group hiding (<10) applies to people-counts only; redemption totals always shown
 BP-50,F23,Analytics,Punch card analytics,Portal,Must,P1,Not Started,• Repeat visits
 BP-51,F23,Analytics,Limited and first-visit analytics,Portal,Should,P1,Not Started,• Per branch • Time until sold out
 BP-52,F23,Analytics,Feedback,Portal,Should,P1b,Not Started,"• % thumbs up • Only counts ratings from verified students on non-reversed redemptions, one per redemption"
@@ -55,7 +55,7 @@ BP-53,F23,Analytics,Audience breakdown,Portal,Should,P2,Not Started,• Groups u
 BP-54,F23,Analytics,CSV export,Portal,Could,P2,Not Started,• Any date range
 BP-55,F13,Billing,Free and Founding Partner plans,Portal+Backend,Must,P1,Not Started,• Limits as in D27–28 • Founding Partner Year 1 runs 12 months from the city's published launch date; setup before launch free • Launch delays shift Year 1 and the Guarantee Date
 BP-56,F13,Billing,City launch page,Web,Must,P1,Not Started,"• Places left • Student Guarantee • HESA student population and source shown, locked before Founding Partner sales open • Published launch date shown; changes recorded"
-BP-57,F13,Billing,Founding Partner checkout,Portal,Must,P1,Not Started,"• £99 + £49 per extra location • Card saved • One-off Stripe payment (mode payment, setup_future_usage off_session) • Records the launch date published at payment • Renewal schedule created to start 12 months after launch"
+BP-57,F13,Billing,Founding Partner checkout,Portal,Must,P1,Not Started,"• £99 + £49 per extra location • Card saved • One-off Stripe payment (mode payment, setup_future_usage off_session) • Records the launch date published at payment • Renewal schedule created to start 12 months after launch • Implemented as Stripe Checkout Session with fp_reservations (Stage F)"
 BP-58,F13,Billing,Student Guarantee tracker,Portal,Should,P1,Not Started,"• Progress shown against the locked HESA figure • Shows the Guarantee Date (moves if launch is delayed) • Applies only to active, paid-up Founding Partners in Good Standing on the Guarantee Date; never a cash refund"
 BP-59,F24,Billing,Free trial,Portal+Backend,Should,P2,Not Started,• No card needed
 BP-60,F24,Billing,Card and digital wallet payments,Portal,Must,P1,Not Started,• Stripe Checkout
@@ -94,14 +94,14 @@ BP-92,F06,Create,Limited quantity (first N to redeem),Portal+App,Must,P1,Not Sta
 BP-93,—,—,Per-branch quantity,—,—,—,Cancelled,Merged into BP-92
 BP-94,F07,Settings,Punch card defaults,Portal+App,Must,P1,Not Started,• Set at sign-up (0 min default) • Owner can change
 BP-95,F07,Settings,Manual stamp corrections,Portal+App,Should,P1,Not Started,• Reason required • Logged
-BP-96,F37,Sign-up,Acting-owner sign-up,Portal,Must,P1,Not Started,"• Marked ""Owner not confirmed"" • Owner-invite reminder at 60 days • If still unconfirmed, admin may restrict features or suspend after review"
-BP-97,F37,Sign-up,Request to join a brand,Portal,Must,P1,Not Started,• Owner approves
-BP-98,F37,Sign-up,Invite the owner and hand over,Portal,Must,P1,Not Started,• Acting owner becomes the manager
-BP-99,"F05, F09",Settings,Default check method and sharing warning,Portal,Must,P1,Not Started,• Chosen at sign-up • A recommended • Warning shown for method C with Students-only offers • Setting to allow unconfirmed-location swipes
+BP-96,F37,Sign-up,Acting-owner sign-up,Portal,Must,P1b,Not Started,"• Marked ""Owner not confirmed"" • Owner-invite reminder at 60 days • If still unconfirmed, admin may restrict features or suspend after review"
+BP-97,F37,Sign-up,Request to join a brand,Portal,Must,P1b,Not Started,• Owner approves
+BP-98,F37,Sign-up,Invite the owner and hand over,Portal,Must,P1b,Not Started,• Acting owner becomes the manager
+BP-99,"F05, F09",Settings,Default check method and sharing warning,Portal,Must,P1,Not Started,"• Chosen at sign-up • A recommended • Warning shown for method C with Students-only offers • Setting to allow unconfirmed-location swipes • ""Both"" recommended default • Suggest staff_scan-only for high-value offers"
 BP-100,"F13, F24",Billing,Loyalty switch,Portal,Must,P1,In Progress,"• Switched on mid-term (on Pro): invoiced immediately pro rata • Switched off: no cash refund, lower price from next renewal • Off while staying: incomplete stamps frozen for 12 months; ""Reward ready"" cards honoured for 30 days"
 BP-101,F24,Billing,Founding Partner renewal and conversion,Backend+Portal,Must,P1b,Not Started,"• Reminders 30 and 7 days before • Moves to Pro (+ Loyalty) at 30% off prevailing list prices, via a Stripe Subscription Schedule starting 12 months after the city's launch • Schedule updated if the launch date moves • Can choose Free (ends the discount permanently)"
 BP-102,F09,Account,Google and Apple login for businesses,Portal+App,Must,P1,Not Started,• Accounts linked by email
 BP-103,F09,Settings,Marketing opt-out,Portal,Must,P1,In Progress,• Future campaigns only • No recall of printed materials
-BP-104,F08,Issues,Appeal a decision,Portal+App,Must,P1,In Progress,• Within 14 days of upheld case/strike/auto-pause • Written reply within 10 working days
-BP-105,F13,Billing,Delayed-launch refund request,Portal,Must,P1,Not Started,• Full Year 1 refund if city launch is >60 days past published date at payment
-BP-106,F24,Billing,Mid-term location changes,Portal+Backend,Must,P1,In Progress,"• Adding invoiced immediately pro rata • Removing: no refund, lower price at next renewal, slot reassignable until renewal"
+BP-104,F08,Issues,Appeal a decision,Portal+App,Must,P1,In Progress,• Link on upheld cases/strikes/auto-pauses → appeal-submit or pre-filled support form • 14-day window shown • Reply within 10 working days
+BP-105,F13,Billing,Delayed-launch refund request,Portal,Must,P1b,Not Started,• Full Year 1 refund if city launch is >60 days past published date at payment • Window: published date + 60 days → actual launch + 14 days
+BP-106,F24,Billing,Mid-term location changes,Portal+Backend,Must,P1b,In Progress,"• Adding invoiced immediately pro rata • Removing: no refund, lower price at next renewal, slot reassignable until renewal"
