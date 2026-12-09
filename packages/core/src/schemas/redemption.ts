@@ -1,11 +1,21 @@
 import { z } from "zod";
 import { PUNCH_CARD_STATUS_VALUES } from "../domain/enums.ts";
 import { SCAN_TOKEN_TYPE_VALUES } from "../domain/checks.ts";
-import { IsoDateTime, LocationFix, RedemptionResult, StudentBadge, Uuid } from "./shared.ts";
+import { MemberCode } from "./auth.ts";
+import {
+  IsoDate,
+  IsoDateTime,
+  LocationFix,
+  RedemptionMethod,
+  RedemptionResult,
+  StudentBadge,
+  Uuid,
+} from "./shared.ts";
 
 /**
  * Redemption and scan schemas: API Part 2 §7.1 (redeem-swipe), Part 1 §6.3 (scan),
- * Part 2 §7.2 (scan-action) and §7.3 (reveal-code).
+ * Part 2 §7.2 (scan-action, with BA-18 training mode), §7.3 (reveal-code), §7.5 (undo),
+ * §8.3 (stamp-correct) and §9.8 (get_device_today).
  *
  * Eligibility, quantities, cooldowns, geofence and limits are all decided in SQL
  * (`redeem_offer`, 0013_rpc_core.sql:405). Nothing here applies a business rule.
@@ -84,6 +94,11 @@ export const ScanRes = z.object({
   }),
   preselected_offer_id: Uuid.nullable(), // Offer QR → one-tap confirm
   max_stamps_per_scan: z.number().int(),
+  /**
+   * BA-18 training mode (0022): true when the scanned code was the fixed test QR
+   * (`TRAINING_QR_TOKEN`). The session has a practice student and nothing it does is counted.
+   */
+  training: z.boolean().default(false),
 });
 export type ScanRes = z.infer<typeof ScanRes>;
 
@@ -101,6 +116,8 @@ export const ScanActionReq = z.object({
     z.object({ type: z.literal("stamp"), template_id: Uuid, count: z.number().int().min(1).max(10) }),
     z.object({ type: z.literal("redeem_reward"), card_id: Uuid }),
   ]),
+  /** BA-18: act on a training session opened with the test QR (never counted). */
+  training: z.boolean().default(false),
 });
 export type ScanActionReq = z.infer<typeof ScanActionReq>;
 
@@ -109,6 +126,7 @@ export const ScanActionRes = z.discriminatedUnion("type", [
     type: z.literal("redeem"),
     redemption: RedemptionResult,
     undo_until: IsoDateTime.nullable(),
+    training: z.literal(true).optional(), // BA-18: a practice result, nothing was recorded
   }),
   z.object({
     type: z.literal("stamp"),
@@ -123,11 +141,13 @@ export const ScanActionRes = z.discriminatedUnion("type", [
     ),
     reward_ready: z.boolean(),
     undo_until: IsoDateTime.nullable(),
+    training: z.literal(true).optional(),
   }),
   z.object({
     type: z.literal("redeem_reward"),
     card_id: Uuid,
     new_card: z.object({ card_id: Uuid, stamps: z.number().int() }).nullable(),
+    training: z.literal(true).optional(),
   }),
 ]);
 export type ScanActionRes = z.infer<typeof ScanActionRes>;
@@ -155,3 +175,78 @@ export const RevealCodeRes = z.object({
   copy_hint: z.enum(["till", "online"]),
 });
 export type RevealCodeRes = z.infer<typeof RevealCodeRes>;
+
+// ---------- Part 2 §7.5 undo (BA-14; D16) ----------
+
+/** A punch card after an undo or a correction (`private.cards_payload`, 0013_rpc_core.sql:676). */
+const StampCardState = z.object({
+  card_id: Uuid,
+  status: z.enum(PUNCH_CARD_STATUS_VALUES),
+  stamps: z.number().int(),
+});
+
+/** `action_id` is a stamp action id OR a redemption id. The scanner's device is never sent. */
+export const UndoReq = z.object({ action_id: Uuid });
+export type UndoReq = z.infer<typeof UndoReq>;
+
+/** `replayed: true` when the action had already been undone (Part 2 §7.5). */
+export const UndoRes = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("stamps"), cards: z.array(StampCardState), replayed: z.boolean() }),
+  z.object({ type: z.literal("redemption"), redemption_id: Uuid, replayed: z.boolean() }),
+]);
+export type UndoRes = z.infer<typeof UndoRes>;
+
+// ---------- Part 2 §8.3 stamp-correct (BP-95, BA-29) ----------
+
+/**
+ * The student is identified by the caller's own scan session (ID QR or backup code) or by the
+ * member code they show; there is no student search. `branch_id` is required for managers
+ * (SQL decides, `svc_correct_stamps`). The member code is upper-cased and checked against the
+ * Crockford format; SQL checks it again. The `Idempotency-Key` (a UUID) is the action id.
+ */
+export const StampCorrectReq = z.object({
+  template_id: Uuid,
+  branch_id: Uuid.nullable().default(null),
+  student: z.discriminatedUnion("by", [
+    z.object({ by: z.literal("scan_session"), session_id: Uuid }),
+    z.object({ by: z.literal("member_code"), member_code: z.string().trim().toUpperCase().pipe(MemberCode) }),
+  ]),
+  delta: z
+    .number()
+    .int()
+    .refine((n) => n !== 0 && Math.abs(n) <= 20, { message: "Between -20 and 20, and not 0." }),
+  reason: z.string().trim().min(3).max(300),
+});
+export type StampCorrectReq = z.infer<typeof StampCorrectReq>;
+
+export const StampCorrectRes = z.object({ action_id: Uuid, cards: z.array(StampCardState) });
+export type StampCorrectRes = z.infer<typeof StampCorrectRes>;
+
+// ---------- Part 2 §9.8 get_device_today (BA-16; G2) — PostgREST RPC, no Edge Function ----------
+
+/**
+ * One row of the staff "Today" list: a redemption, a stamp action or a reward. First name only
+ * (D04; null once the account is deleted). `undo_until` is null when undo is off (window 0),
+ * the item was reversed, or it cannot be undone (rewards, code reveals).
+ */
+export const DeviceTodayItem = z.object({
+  id: Uuid, // redemption id, stamp action id or card id: what `undo` takes for the first two
+  kind: z.enum(["redemption", "stamps", "reward"]),
+  at: IsoDateTime,
+  title: z.string(),
+  method: RedemptionMethod.nullable(),
+  stamps: z.number().int().nullable(),
+  first_name: z.string().nullable(),
+  reversed: z.boolean(),
+  undo_until: IsoDateTime.nullable(),
+});
+export type DeviceTodayItem = z.infer<typeof DeviceTodayItem>;
+
+export const DeviceTodayRes = z.object({
+  branch_id: Uuid,
+  local_date: IsoDate, // the branch's local day
+  server_time: IsoDateTime,
+  items: z.array(DeviceTodayItem), // newest first, at most 200
+  totals: z.object({ redemptions: z.number().int(), stamps: z.number().int(), rewards: z.number().int() }),
+});
+export type DeviceTodayRes = z.infer<typeof DeviceTodayRes>;

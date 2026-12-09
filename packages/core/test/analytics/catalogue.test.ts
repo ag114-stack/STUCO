@@ -2,26 +2,37 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   ANALYTICS_EVENTS,
+  ANALYTICS_EVENT_COUNTS,
   DISTANCE_BANDS,
   EVENT_NAMES,
   type EventName,
   type EventProps,
   POSTHOG_BUILT_IN_EVENTS,
+  REDEMPTION_FAILURE_REASONS,
   SAFE_KEY_EXCEPTIONS,
+  formatEventCountSentence,
   forbiddenKeyReason,
   getEventSpec,
   isEventName,
 } from "../../src/analytics/index.ts";
 import type { EventSpec } from "../../src/analytics/spec.ts";
+import { isErrorCode } from "../../src/constants/index.ts";
+import { GEO_RESULT_VALUES } from "../../src/domain/checks.ts";
+import { PUBLIC_ENUMS, type PublicEnumName } from "../../src/domain/enums.ts";
 
 const specs = Object.entries(ANALYTICS_EVENTS) as [EventName, EventSpec][];
 
 describe("analytics catalogue: counts", () => {
-  // The dictionary header claims "148 events (139 original + 9 Stage C)". The §3.1–3.16 tables
-  // actually hold 182 names: 2 PostHog built-ins ($screen, $pageview) and 180 custom events, of
-  // which 9 are marked *new*. §3.17 adds 10 dormant P2 names. The header appears to count
-  // two-name rows once and to predate later additions, so we assert what the tables contain and
-  // report the mismatch as an open question.
+  // The §3.1–3.16 tables hold 182 names: 2 PostHog built-ins ($screen, $pageview) and 180 custom
+  // events, of which 9 are marked *new*. §3.17 adds 10 dormant P2 names. The dictionary header is
+  // generated from ANALYTICS_EVENT_COUNTS (D69 P7).
+  it("computes the counts the dictionary header is generated from", () => {
+    expect(ANALYTICS_EVENT_COUNTS).toEqual({ custom: 180, builtIn: 2, dormant: 10 });
+    expect(formatEventCountSentence(ANALYTICS_EVENT_COUNTS)).toBe(
+      "**180 custom events in §3.1–3.16 plus 2 PostHog built-ins, and 10 dormant P2 events in §3.17**",
+    );
+  });
+
   it("has 180 custom §3.1–3.16 events, 9 of them new", () => {
     const live = specs.filter(([, s]) => s.dormant !== true);
     expect(live).toHaveLength(180);
@@ -105,7 +116,7 @@ describe("analytics catalogue: naming rules (§1)", () => {
     expect(EVENT_NAMES.filter((n) => !SNAKE_OBJECT_ACTION.test(n))).toEqual([]);
   });
 
-  it("ends in a past-tense action, with phrasal exceptions and three violations", () => {
+  it("ends in a past-tense action, with phrasal exceptions and no violations (D69 P5)", () => {
     const phrasal: string[] = [];
     const violations: string[] = [];
     for (const name of EVENT_NAMES) {
@@ -122,14 +133,10 @@ describe("analytics catalogue: naming rules (§1)", () => {
       "offer_copied_to_branches",
       "offer_edited_by_stuco",
       "offer_sold_out",
+      "search_returned_empty",
       "subscription_downgraded_to_free",
     ]);
-    // No past-tense action at all: reported as open questions, kept as the doc names them.
-    expect(violations.sort()).toEqual([
-      "billing_mid_term_change",
-      "business_first_redemption",
-      "search_no_results",
-    ]);
+    expect(violations).toEqual([]);
   });
 
   it("uses snake_case property names and enum values", () => {
@@ -171,6 +178,124 @@ describe("analytics catalogue: privacy (§8)", () => {
   });
 });
 
+describe("analytics catalogue: founder decisions 2026-12-08 (D69)", () => {
+  it("gives S∅ system counters no identifiers (A9, P8)", () => {
+    for (const [name, spec] of specs.filter(([, s]) => s.src === "S∅")) {
+      for (const [key, prop] of Object.entries(spec.props)) {
+        expect(prop.type === "uuid" || prop.type === "uuid[]", `${name}.${key}`).toBe(false);
+        expect(key.endsWith("_id"), `${name}.${key}`).toBe(false);
+      }
+    }
+  });
+
+  it("closes enums against their DB enums (P3)", () => {
+    const table: [EventName, string, PublicEnumName][] = [
+      ["verification_completed", "method", "verification_method"],
+      ["tier_changed", "from", "user_tier"],
+      ["tier_changed", "to", "user_tier"],
+      ["offer_viewed", "audience", "audience"],
+      ["offer_viewed", "check_method", "check_method"],
+      ["offer_viewed", "redemption_mode", "redemption_mode"],
+      ["offer_viewed", "frequency", "use_frequency"],
+      ["redeem_tapped", "check_method", "check_method"],
+      ["redeem_tapped", "redemption_mode", "redemption_mode"],
+      ["redemption_confirmed", "method", "redemption_method"],
+      ["redemption_confirmed", "audience", "audience"],
+      ["redemption_confirmed", "frequency", "use_frequency"],
+      ["redemption_failed", "method", "redemption_method"],
+      ["confirmation_screen_closed", "method", "redemption_method"],
+      ["redemption_undone", "method", "redemption_method"],
+      ["offer_sold_out", "scope", "quantity_mode"],
+      ["stamp_corrected", "actor_role", "team_role"],
+      ["report_submitted", "reason", "case_reason"],
+      ["report_submitted", "priority", "case_priority"],
+      ["case_business_replied", "actor_role", "team_role"],
+      ["case_escalated", "case_priority", "case_priority"],
+      ["case_resolved", "outcome", "case_outcome"],
+      ["affiliate_link_clicked", "audience", "audience"],
+      ["partner_code_applied", "partner_type", "partner_type"],
+      ["partner_application_submitted", "partner_type", "partner_type"],
+      ["partner_approved", "partner_type", "partner_type"],
+      ["business_check_method_chosen", "redemption_mode", "redemption_mode"],
+      ["business_signup_submitted", "plan_chosen", "plan_code"],
+      ["branch_added", "plan", "plan_code"],
+      ["business_closed", "plan", "plan_code"],
+      ["offer_submitted", "audience", "audience"],
+      ["offer_submitted", "check_method", "check_method"],
+      ["offer_submitted", "redemption_mode", "redemption_mode"],
+      ["offer_submitted", "frequency", "use_frequency"],
+      ["offer_submitted", "quantity_mode", "quantity_mode"],
+      ["offer_submitted", "actor_role", "team_role"],
+      ["plan_limit_hit", "plan", "plan_code"],
+      ["punch_card_template_submitted", "audience", "audience"],
+      ["staff_device_revoked", "actor_role", "team_role"],
+      ["subscription_renewed", "plan", "plan_code"],
+    ];
+    for (const [event, prop, dbEnum] of table) {
+      const spec = (ANALYTICS_EVENTS[event] as EventSpec).props[prop];
+      expect(spec?.values, `${event}.${prop}`).toEqual([...PUBLIC_ENUMS[dbEnum]]);
+    }
+    for (const event of [
+      "redemption_confirmed",
+      "redemption_failed",
+      "confirmation_screen_closed",
+    ] as const) {
+      expect((ANALYTICS_EVENTS[event] as EventSpec).props["geo_result"]?.values).toEqual([
+        ...GEO_RESULT_VALUES,
+      ]);
+    }
+  });
+
+  it("uses API error codes as outcome values (P1)", () => {
+    const table: [EventName, string, readonly string[]][] = [
+      ["signup_blocked", "reason", []],
+      ["verification_failed", "reason", ["wrong_code"]],
+      ["scan_performed", "result", ["ok"]],
+      ["fp_checkout_blocked", "reason", []],
+      ["partner_application_blocked", "reason", []],
+      ["partner_code_rejected", "reason", []],
+      ["redemption_failed", "reason", []],
+    ];
+    for (const [event, prop, outcomes] of table) {
+      const values = (ANALYTICS_EVENTS[event] as EventSpec).props[prop]?.values ?? [];
+      expect(values.length, `${event}.${prop}`).toBeGreaterThan(0);
+      for (const value of values) {
+        if (outcomes.includes(value)) continue;
+        expect(isErrorCode(value), `${event}.${prop}=${value}`).toBe(true);
+      }
+    }
+    expect(REDEMPTION_FAILURE_REASONS.every((code) => isErrorCode(code))).toBe(true);
+    expect(ANALYTICS_EVENTS.redemption_failed.props.reason.values).toEqual(REDEMPTION_FAILURE_REASONS);
+  });
+
+  it("uses one name per concept (P4)", () => {
+    expect(Object.keys(ANALYTICS_EVENTS.clock_skew_warning_shown.props)).toEqual(["clock_offset_band"]);
+    expect(ANALYTICS_EVENTS.clock_skew_warning_shown.props.clock_offset_band.values).toEqual(
+      ANALYTICS_EVENTS.digital_id_opened.props.clock_offset_band.values,
+    );
+    for (const event of [
+      "business_approved",
+      "offer_paused",
+      "offer_resumed",
+      "staff_device_revoked",
+    ] as const) {
+      expect((ANALYTICS_EVENTS[event] as EventSpec).props["actor"]?.values, event).toEqual([
+        "business",
+        "stuco",
+        "system",
+      ]);
+    }
+    expect(ANALYTICS_EVENTS.offer_viewed.props.branch_id.nullable).toBe(true);
+  });
+
+  it("owns each event's props after the paired rows were split (P2)", () => {
+    expect(ANALYTICS_EVENTS.app_rating_prompt_shown.props).toEqual({});
+    expect(ANALYTICS_EVENTS.join_brand_requested.props).toEqual({});
+    expect(ANALYTICS_EVENTS.owner_invite_sent.props).toEqual({});
+    expect(Object.keys(ANALYTICS_EVENTS.brand_page_viewed.props)).toEqual(["business_id", "entry"]);
+  });
+});
+
 describe("analytics catalogue: compile-time types", () => {
   it("derives property types from the runtime catalogue", () => {
     expectTypeOf<EventProps<"signup_started">>().toEqualTypeOf<{
@@ -186,8 +311,9 @@ describe("analytics catalogue: compile-time types", () => {
     expectTypeOf<EventProps<"offer_viewed">["distance_band"]>().toEqualTypeOf<
       "0_15m" | "15_50m" | "50_200m" | "200m_1km" | "1_5km" | "5km_plus"
     >();
+    expectTypeOf<EventProps<"login_completed">>().toEqualTypeOf<{ method: "apple" | "google" | "email" }>();
     // Open enum (no listed values) is a plain string.
-    expectTypeOf<EventProps<"login_completed">>().toEqualTypeOf<{ method: string }>();
+    expectTypeOf<EventProps<"support_contact_submitted">["topic"]>().toEqualTypeOf<string>();
     expectTypeOf<EventProps<"interests_set">["category_ids"]>().toEqualTypeOf<readonly string[]>();
     expectTypeOf<EventProps<"data_export_requested">>().toEqualTypeOf<Record<never, never>>();
     expectTypeOf<"not_an_event">().not.toExtend<EventName>();

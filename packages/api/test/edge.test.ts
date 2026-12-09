@@ -1,4 +1,9 @@
-import { API_VERSION, IDEMPOTENCY_KEY_MAX_LENGTH } from "@stuco/core/constants";
+import {
+  API_VERSION,
+  IDEMPOTENCY_IN_PROGRESS_RETRY_DELAYS_MS,
+  IDEMPOTENCY_KEY_MAX_LENGTH,
+  STILL_WORKING_MESSAGE,
+} from "@stuco/core/constants";
 import { describe, expect, it, vi } from "vitest";
 import {
   createEdgeClient,
@@ -66,6 +71,14 @@ describe("request shape (API Part 1 §1.3)", () => {
     const { edge, fetch } = setup([success({})]);
     await edge.invoke("report-create", { body: {} });
     expect(fetch.calls[0]!.headers.has("X-Stuco-Installation")).toBe(false);
+  });
+
+  it("sends X-Stuco-Installation to waitlist-join when available, and omits it otherwise (R26)", async () => {
+    const { edge, fetch } = setup([success({}), success({})]);
+    await edge.invoke("waitlist-join", { body: {}, accessToken: null });
+    expect(fetch.calls[0]!.headers.get("X-Stuco-Installation")).toBe("install-1234");
+    await edge.invoke("waitlist-join", { body: {}, accessToken: null, installationId: null });
+    expect(fetch.calls[1]!.headers.has("X-Stuco-Installation")).toBe(false);
   });
 
   it("omits Authorization for anonymous calls and keeps a caller's request ID", async () => {
@@ -453,5 +466,152 @@ describe("default backoff sleep", () => {
     await expect(edge.invoke("scan", { body: {}, requestId: "bad id" })).rejects.toThrow(TypeError);
     expect(edge.idempotencyKeyHolder("caller-chosen-key-0001").key).toBe("caller-chosen-key-0001");
     expect(edge.newIdempotencyKey()).toMatch(UUID_V4_PATTERN);
+  });
+});
+
+describe("in-progress retry (API Part 1 §1.6, D75)", () => {
+  const inProgress = () =>
+    failure(
+      409,
+      { code: "idempotency_conflict", message: "Still running", details: { in_progress: true } },
+      { "Retry-After": "2" },
+    );
+
+  it("retries an in-progress 409 after 1 s with the same key and request ID", async () => {
+    const { edge, fetch, sleep } = setup([inProgress(), success({ redemption_id: "r1" })]);
+    const result = await edge.invoke<{ redemption_id: string }>("redeem-swipe", { body: { offer_id: "o1" } });
+    expect(result.data.redemption_id).toBe("r1");
+    expect(fetch.calls).toHaveLength(2);
+    expect(new Set(fetch.calls.map((c) => c.headers.get("Idempotency-Key"))).size).toBe(1);
+    expect(new Set(fetch.calls.map((c) => c.headers.get("X-Request-Id"))).size).toBe(1);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([1000]);
+  });
+
+  it("waits 1 s, 2 s and 4 s (ignoring Retry-After) before giving up", async () => {
+    const { edge, sleep } = setup([inProgress(), inProgress(), inProgress(), success({ ok: true })]);
+    await edge.invoke("redeem-swipe", { body: {} });
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual(IDEMPOTENCY_IN_PROGRESS_RETRY_DELAYS_MS);
+  });
+
+  it("returns the in_progress outcome after three retries and keeps the holder's key", async () => {
+    const { edge, fetch } = setup([inProgress(), inProgress(), inProgress(), inProgress()]);
+    const holder = edge.idempotencyKeyHolder();
+    const err = await rejection(edge.invoke("reveal-code", { body: {}, idempotencyKey: holder }));
+    expect(fetch.calls).toHaveLength(4);
+    expect(err.kind).toBe("in_progress");
+    expect(err.code).toBe("idempotency_conflict");
+    expect(err.message).toBe(STILL_WORKING_MESSAGE);
+    expect(err.status).toBe(409);
+    expect(err.inProgress).toBe(true);
+    expect(err.final).toBe(false);
+    expect(err.transient).toBe(true);
+    expect(err.details).toEqual({ in_progress: true });
+    expect(holder.peek()).toBe(err.idempotencyKey);
+    expect(holder.peek()).not.toBeNull();
+  });
+
+  it("treats an idempotency_conflict without in_progress as final (no retry)", async () => {
+    const { edge, fetch, sleep } = setup([
+      failure(409, { code: "idempotency_conflict", message: "Different body" }),
+    ]);
+    const holder = edge.idempotencyKeyHolder();
+    const err = await rejection(edge.invoke("redeem-swipe", { body: {}, idempotencyKey: holder }));
+    expect(fetch.calls).toHaveLength(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect([err.kind, err.inProgress, err.final]).toEqual(["api", false, true]);
+    expect(holder.peek()).toBeNull();
+  });
+
+  it("retry: false skips the waits but still maps the outcome", async () => {
+    const { edge, fetch, sleep } = setup([inProgress()]);
+    const err = await rejection(edge.invoke("redeem-swipe", { body: {}, retry: false }));
+    expect(fetch.calls).toHaveLength(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect([err.kind, err.message]).toEqual(["in_progress", STILL_WORKING_MESSAGE]);
+  });
+
+  it("does not use up maxRetries (503, in progress, 503, then success with maxRetries 2)", async () => {
+    const { edge, fetch, sleep } = setup([
+      failure(503, { code: "dependency_unavailable", message: "busy" }),
+      inProgress(),
+      failure(503, { code: "dependency_unavailable", message: "busy" }),
+      success({ ok: true }),
+    ]);
+    await edge.invoke("redeem-swipe", { body: {}, retry: { maxRetries: 2 } });
+    expect(fetch.calls).toHaveLength(4);
+    expect(sleep.mock.calls.map(([ms]) => ms)[1]).toBe(1000);
+  });
+
+  it("rethrows the caller's reason when aborted during a wait", async () => {
+    const controller = new AbortController();
+    const fetch = fakeFetch(() => {
+      setTimeout(() => controller.abort(new Error("left the screen")), 0);
+      return inProgress();
+    });
+    const edge = createEdgeClient({
+      supabaseUrl: URL_BASE,
+      publishableKey: PUBLISHABLE,
+      client: "student-ios/1.0.3",
+      fetch,
+    });
+    await expect(edge.invoke("redeem-swipe", { body: {}, signal: controller.signal })).rejects.toThrow(
+      "left the screen",
+    );
+    expect(fetch.calls).toHaveLength(1);
+  });
+
+  it("waits on real (fake) timers for 1 s, 2 s and 4 s with the default sleep", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetch = fakeFetch(inProgress(), inProgress(), inProgress(), success({ ok: true }));
+      const edge = createEdgeClient({
+        supabaseUrl: URL_BASE,
+        publishableKey: PUBLISHABLE,
+        client: "student-ios/1.0.3",
+        fetch,
+      });
+      const pending = edge.invoke("redeem-swipe", { body: {} });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(fetch.calls).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetch.calls).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(fetch.calls).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetch.calls).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(3999);
+      expect(fetch.calls).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toMatchObject({ data: { ok: true } });
+      expect(fetch.calls).toHaveLength(4);
+      expect(new Set(fetch.calls.map((c) => c.headers.get("Idempotency-Key"))).size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("2026-12-08 error mapping", () => {
+  it("maps a bare 413 to payload_too_large with catalogue copy", async () => {
+    const { edge } = setup([new Response("Payload Too Large", { status: 413 })]);
+    const err = await rejection(edge.invoke("media-sign", { body: {} }));
+    expect([err.code, err.status, err.final]).toEqual(["payload_too_large", 413, true]);
+    expect(err.message).toBe("That's too much to send in one go. Try a smaller file or shorter text.");
+  });
+
+  it("fills placeholders from details when the server sends no message", async () => {
+    const { edge } = setup([failure(422, { code: "under_minimum_age", details: { min_age: 16 } })]);
+    const err = await rejection(edge.invoke("profile-bootstrap", { body: {} }));
+    expect(err.message).toBe("You need to be 16 or over to use STUCO.");
+  });
+
+  it("maps reauth_required to 403 copy", async () => {
+    const { edge } = setup([failure(403, { code: "reauth_required" })]);
+    const err = await rejection(edge.invoke("account-delete", { body: {} }));
+    expect([err.code, err.final, err.message]).toEqual([
+      "reauth_required",
+      true,
+      "For your security, please sign in again to continue.",
+    ]);
   });
 });

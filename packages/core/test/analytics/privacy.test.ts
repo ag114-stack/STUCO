@@ -11,7 +11,7 @@ import {
   scanProperties,
 } from "../../src/analytics/index.ts";
 
-const client: CaptureContext = { runtime: "client", analyticsOptIn: true, dev: true };
+const client: CaptureContext = { runtime: "client", subject: "student", analyticsOptIn: true, dev: true };
 
 function loose(props: Record<string, unknown>): never {
   return props as never;
@@ -186,6 +186,7 @@ describe("UUIDs are not personal data", () => {
   it("never drops redemption_confirmed for its random IDs", () => {
     const ctx: CaptureContext = {
       runtime: "server",
+      subject: "student",
       analyticsOptIn: true,
       distinctId: analyticsIdFromColumn(crypto.randomUUID()),
       dev: true,

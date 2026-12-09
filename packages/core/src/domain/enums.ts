@@ -1,9 +1,12 @@
 /**
  * Every public Postgres enum, mirrored as `as const` arrays plus union types.
  *
- * Source of truth: supabase/migrations/0001_extensions_enums.sql (the "Enums" block).
- * Values are copied exactly, in declaration order. test/domain/enums.test.ts parses the SQL
- * file and fails if anything here drifts from it, so never edit a value without a migration.
+ * Source of truth: supabase/migrations/0001_extensions_enums.sql (the "Enums" block), plus enums
+ * created by later migrations, appended in migration order (0022: `redemption_mode`). Values are
+ * copied exactly, in declaration order. test/domain/enums.test.ts parses every migration and
+ * fails if anything here drifts, so never edit a value without a migration. Public enums are
+ * created, never altered (`ALTER TYPE … ADD VALUE` cannot be used in the migration that then uses
+ * the value: SQLSTATE 55P04).
  *
  * Naming: `<SQL_NAME>_VALUES` for the array, PascalCase of the SQL name for the type.
  */
@@ -190,8 +193,15 @@ export const CHANGE_SOURCE_VALUES = ["business", "admin", "system"] as const;
 export type ChangeSource = (typeof CHANGE_SOURCE_VALUES)[number];
 
 /**
+ * public.redemption_mode (0022; D11, ADR-019). The product-level redemption method of an offer
+ * (and of a business as its default); `check_method` keeps the detail (which code, which scan).
+ */
+export const REDEMPTION_MODE_VALUES = ["swipe", "staff_scan", "both", "code"] as const;
+export type RedemptionMode = (typeof REDEMPTION_MODE_VALUES)[number];
+
+/**
  * Every public enum keyed by its Postgres type name (without the `public.` prefix), in the
- * order 0001 declares them. Used by the drift test and handy for generic tooling.
+ * order the migrations declare them. Used by the drift test and handy for generic tooling.
  */
 export const PUBLIC_ENUMS = {
   user_tier: USER_TIER_VALUES,
@@ -227,6 +237,7 @@ export const PUBLIC_ENUMS = {
   event_badge: EVENT_BADGE_VALUES,
   lead_stage: LEAD_STAGE_VALUES,
   change_source: CHANGE_SOURCE_VALUES,
+  redemption_mode: REDEMPTION_MODE_VALUES,
 } as const;
 
 export type PublicEnumName = keyof typeof PUBLIC_ENUMS;

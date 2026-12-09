@@ -12,12 +12,14 @@
     "./schemas": "./src/schemas/index.ts",
     "./analytics": "./src/analytics/index.ts",
     "./flags": "./src/flags/index.ts",
-    "./qr": "./src/qr/index.ts"
+    "./qr": "./src/qr/index.ts",
+    "./time": "./src/time/index.ts"
   },
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
-    "test": "vitest run --coverage"
+    "test": "vitest run --coverage",
+    "docs:event-count": "node test/tools/sync-event-count.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

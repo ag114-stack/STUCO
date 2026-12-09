@@ -3,7 +3,8 @@
 // Calls `{SUPABASE_URL}/functions/v1/{name}` with plain fetch (API Part 1 §1.1) and applies the
 // transport conventions of API Part 1:
 //   §1.3  headers: Authorization, apikey, X-Request-Id, X-Stuco-Client, X-Stuco-Api,
-//         X-Stuco-Installation (only for the functions that require it), Idempotency-Key.
+//         X-Stuco-Installation (only for the functions that require or accept it),
+//         Idempotency-Key.
 //   §1.5  success envelope `{ data, meta }` and error envelope `{ error: { … } }`.
 //   §1.4  unknown error codes → `internal_error` with the server's message.
 //   §1.6  one Idempotency-Key per logical action, reused across retries.
@@ -14,11 +15,22 @@
 // `maintenance`) are retried, and only for GET calls or calls that carry an Idempotency-Key —
 // those are the calls the server guarantees are safe to repeat. 4xx responses are never
 // retried, except 429 when the caller opts in and the server's `Retry-After` is short.
+//
+// In-progress rule (§1.6, D75; founder decisions 2026-12-08 §3.2): a 409 `idempotency_conflict`
+// with `details.in_progress` means the first request with this key is still running. It is
+// retried up to 3 times, after 1 s, 2 s and 4 s (IDEMPOTENCY_IN_PROGRESS_RETRY_DELAYS_MS), with
+// the SAME Idempotency-Key and X-Request-Id, ignoring the server's `Retry-After`; these waits do
+// not use up `maxRetries`. If it is still running, the call fails with kind `in_progress` and
+// STILL_WORKING_MESSAGE, and the key is kept (never discarded) so a later retry replays the
+// stored result. `retry: false` skips the waits but still maps the outcome.
 
 import {
   API_VERSION,
   HEADERS,
+  IDEMPOTENCY_IN_PROGRESS_RETRY_DELAYS_MS,
   INSTALLATION_HEADER_FUNCTIONS,
+  INSTALLATION_HEADER_OPTIONAL_FUNCTIONS,
+  STILL_WORKING_MESSAGE,
   normaliseErrorCode,
   type ApiMeta,
 } from "@stuco/core/constants";
@@ -26,7 +38,7 @@ import { assertNoReservedHeaders, stucoHeaders } from "../internal/headers.ts";
 import { assertPublishableKey } from "../internal/key-guard.ts";
 import { uuidV4, type RandomBytes } from "../internal/uuid.ts";
 import { normaliseSupabaseUrl } from "../internal/url.ts";
-import { catalogueMessage, codeForBareStatus, kindFor, StucoApiError } from "./error.ts";
+import { codeForBareStatus, fallbackMessage, kindFor, StucoApiError } from "./error.ts";
 import {
   assertIdempotencyKey,
   createIdempotencyKeyHolder,
@@ -145,7 +157,15 @@ const FUNCTION_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Caller-supplied request IDs: 8–128 URL-safe characters. */
 const REQUEST_ID = /^[A-Za-z0-9._-]{8,128}$/;
 
-const INSTALLATION_FUNCTIONS: ReadonlySet<string> = new Set(INSTALLATION_HEADER_FUNCTIONS);
+/**
+ * Functions that get `X-Stuco-Installation` when an installation ID is available: the ones that
+ * require it, plus guest endpoints that accept it (`waitlist-join`, R26; §1.3), where it scopes
+ * the guest Idempotency-Key and the installation rate limit.
+ */
+const INSTALLATION_FUNCTIONS: ReadonlySet<string> = new Set([
+  ...INSTALLATION_HEADER_FUNCTIONS,
+  ...INSTALLATION_HEADER_OPTIONAL_FUNCTIONS,
+]);
 
 /** Creates an Edge Function client bound to one project, key and app identity. */
 export function createEdgeClient(config: EdgeClientConfig): EdgeClient {
@@ -285,7 +305,9 @@ async function invokeWith<T>(
   const url = buildUrl(config.baseUrl, name, options.query);
   const body = options.body === undefined ? undefined : JSON.stringify(options.body);
 
-  for (let attempt = 0; ; attempt++) {
+  let transientRetries = 0;
+  let inProgressRetries = 0;
+  for (;;) {
     if (options.signal?.aborted) throw abortReason(options.signal);
     const headers = await buildHeaders(config, name, options, {
       requestId,
@@ -309,14 +331,43 @@ async function invokeWith<T>(
       return outcome.result;
     }
     const { error } = outcome;
-    if (retrySafe && outcome.retryDelayMs !== null && attempt < policy.maxRetries) {
-      const delay = outcome.retryDelayMs >= 0 ? outcome.retryDelayMs : backoffMs(policy, attempt, random);
+    if (error.inProgress && idempotencyKey !== null) {
+      // §1.6: still running on the server. Wait 1 s, 2 s, 4 s with the same key; the key is
+      // never discarded here, so a later retry gets the stored result.
+      const delay = IDEMPOTENCY_IN_PROGRESS_RETRY_DELAYS_MS[inProgressRetries];
+      if (options.retry !== false && delay !== undefined) {
+        inProgressRetries++;
+        await sleep(delay, options.signal);
+        continue;
+      }
+      throw stillWorking(error);
+    }
+    if (retrySafe && outcome.retryDelayMs !== null && transientRetries < policy.maxRetries) {
+      const delay =
+        outcome.retryDelayMs >= 0 ? outcome.retryDelayMs : backoffMs(policy, transientRetries, random);
+      transientRetries++;
       await sleep(delay, options.signal);
       continue;
     }
     if (error.final) holder?.reset(); // final business error: discard the key (§1.6)
     throw error;
   }
+}
+
+/** The `in_progress` outcome shown after the waits run out (§1.6, D75). */
+function stillWorking(error: StucoApiError): StucoApiError {
+  return new StucoApiError({
+    kind: "in_progress",
+    code: "idempotency_conflict",
+    rawCode: error.rawCode,
+    message: STILL_WORKING_MESSAGE,
+    status: error.status,
+    details: error.details,
+    retryAfter: error.retryAfter,
+    requestId: error.requestId,
+    idempotencyKey: error.idempotencyKey,
+    cause: error,
+  });
 }
 
 async function buildHeaders(
@@ -507,10 +558,11 @@ function parseFailure<T>(
   const envelope = isRecord(json) && isRecord(json["error"]) ? json["error"] : null;
   const rawCode = envelope && typeof envelope["code"] === "string" ? envelope["code"] : null;
   const code = rawCode === null ? codeForBareStatus(status) : normaliseErrorCode(rawCode);
-  // §1.4: unknown codes are shown with the server's message.
+  // §1.4: unknown codes are shown with the server's message. Without one, the catalogue copy is
+  // used with its placeholders filled from `details` (e.g. `{min_age}`).
   const serverMessage = envelope && typeof envelope["message"] === "string" ? envelope["message"] : null;
-  const message = serverMessage ?? catalogueMessage(code);
   const details = envelope && isRecord(envelope["details"]) ? envelope["details"] : undefined;
+  const message = serverMessage ?? fallbackMessage(code, details);
   const bodyRetryAfter =
     envelope && typeof envelope["retry_after"] === "number" && envelope["retry_after"] >= 0
       ? envelope["retry_after"]

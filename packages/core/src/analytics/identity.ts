@@ -5,9 +5,11 @@
 //   docs/architecture/analytics-events.md §0 A1, §2 `distinct_id`, §8 ("identify() is never
 //   called with the Supabase ID or an email"); docs/decisions/product-decisions.md D59.
 // - supabase/migrations/0018_analytics_ids.sql: `analytics_id uuid` on `profiles`,
-//   `business_users` and `partner_users`; staff devices use `'staff_' || staff_devices.id`.
+//   `business_users` and `partner_users`. Staff devices never send analytics (D59; founder
+//   decisions 2026-12-08 §2.8), so there is no staff-device identity.
 // - A8 / D57 / D59: strict opt-in everywhere, default Off. The server reads
-//   `profiles.analytics_opt_in` (0003_people.sql, default false) and never trusts a client flag.
+//   `profiles.analytics_opt_in` (0003_people.sql), `business_users.analytics_opt_in` and
+//   `partner_users.analytics_opt_in` (0022), all default false, and never trusts a client flag.
 //
 // NEVER build an AnalyticsId from `auth.users.id`, `profiles.id`, `business_users.user_id` or any
 // other database key. The two are both UUIDs, so this cannot be checked at runtime: the brand
@@ -15,7 +17,7 @@
 
 declare const analyticsIdBrand: unique symbol;
 
-/** A PostHog distinct ID: an `analytics_id` column value or a staff device ID. */
+/** A PostHog distinct ID: an `analytics_id` column value (0018). Typed `string` (D69 P6). */
 export type AnalyticsId = string & { readonly [analyticsIdBrand]: "AnalyticsId" };
 
 /** `distinct_id` for personless `S∅` events. Source: analytics-events.md §1 "Sources". */
@@ -37,23 +39,12 @@ export function analyticsIdFromColumn(analyticsIdColumnValue: string): Analytics
   return analyticsIdColumnValue.toLowerCase() as AnalyticsId;
 }
 
-/**
- * Distinct ID for a staff device: `staff_{device_id}`, the device and not the staff member.
- * Sources: 0018_analytics_ids.sql comment; analytics-events.md §8.
- */
-export function staffDeviceAnalyticsId(staffDeviceId: string): AnalyticsId {
-  if (!UUID_RE.test(staffDeviceId)) {
-    throw new TypeError("staff device id must be a UUID (staff_devices.id)");
-  }
-  return `staff_${staffDeviceId.toLowerCase()}` as AnalyticsId;
-}
-
 export interface ConsentState {
   /**
-   * The person's stored analytics opt-in: `profiles.analytics_opt_in` on the server, or the
-   * consent the client has just recorded. Business and partner users have no stored opt-in yet,
-   * so callers pass `false` for them and their `S` events are dropped (analytics-events.md §1
-   * "Consent gate", §8 "Server events").
+   * The person's stored analytics opt-in: `profiles.analytics_opt_in`,
+   * `business_users.analytics_opt_in` or `partner_users.analytics_opt_in` (0022) on the server,
+   * or the consent the client has just recorded. Missing or false drops their `S` events
+   * (analytics-events.md §1 "Consent gate", §8 "Server events").
    */
   readonly analyticsOptIn?: boolean | null;
 }

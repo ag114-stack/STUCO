@@ -5,6 +5,17 @@ import { readRepoFile } from "./sources.ts";
 
 const rules = Object.entries(RATE_LIMITS) as [keyof typeof RATE_LIMITS, RateLimitRule][];
 
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Lines of the API Part 1 §1.10 rate-limit table. */
+function partOneTableLines(): string[] {
+  const md = readRepoFile("docs/api/edge-functions-part-1.md");
+  return md
+    .slice(md.indexOf("### 1.10 Rate limits"), md.indexOf("### 1.11"))
+    .split("\n")
+    .filter((line) => line.startsWith("| "));
+}
+
 /** Spec documents a `source` may cite, by the label used in the source string. */
 const SPEC_FILES: Record<string, string> = {
   "API Part 1": "docs/api/edge-functions-part-1.md",
@@ -36,11 +47,40 @@ describe("rate limits (API Part 1 §1.10 and per-endpoint rows)", () => {
       const label = Object.keys(SPEC_FILES).find((l) => rule.source.startsWith(l));
       expect(label, id).toBeDefined();
       const md = readRepoFile(SPEC_FILES[label as string] as string);
-      const at = md.indexOf(`### \`${rule.fn}\``);
-      expect(at, `${id}: heading for ${rule.fn}`).toBeGreaterThan(-1);
-      const section = md.slice(at, md.indexOf("\n### ", at + 4));
+      const heading = new RegExp(`^#{3,4} (?:\\d+(?:\\.\\d+)*[a-z]? )?\`${escapeRegExp(rule.fn)}\``, "m");
+      const match = heading.exec(md);
+      expect(match, `${id}: heading for ${rule.fn}`).not.toBeNull();
+      const start = match?.index ?? 0;
+      const rest = md.slice(start + 4);
+      const end = rest.search(/^#{2,3} /m);
+      const section = end === -1 ? rest : rest.slice(0, end);
       expect(section, id).toMatch(/Rate limit/);
       if (rule.provisional === true) expect(section, id).toContain("To set");
+      else expect(section, id).not.toMatch(/⚠️\s*To set/);
+    }
+  });
+
+  it("marks provisional §1.10 rules with To set in the §1.10 table", () => {
+    const lines = partOneTableLines();
+    for (const [id, rule] of rules.filter(([, r]) => r.provisional === true && r.source.includes("§1.10"))) {
+      const rows = lines.filter((line) => line.includes(`\`${rule.fn}\``));
+      expect(
+        rows.some((line) => line.includes("To set")),
+        `${id}: no §1.10 row for ${rule.fn} says To set`,
+      ).toBe(true);
+    }
+  });
+
+  it("names the open question on every provisional rule", () => {
+    for (const [id, rule] of rules.filter(([, r]) => r.provisional === true)) {
+      expect(rule.note ?? "", id).toMatch(/OQ-[A-Z]+-[\w-]+/);
+    }
+  });
+
+  it("sends screen copy over the privacy-complaint limits (never silently blocked, D76)", () => {
+    for (const id of ["privacy-complaint-submit.user", "privacy-complaint-submit.ip"] as const) {
+      const rule: RateLimitRule = RATE_LIMITS[id];
+      expect(rule.overLimitMessage, id).toContain("privacy@stuco.app");
     }
   });
 
@@ -71,6 +111,49 @@ describe("rate limits (API Part 1 §1.10 and per-endpoint rows)", () => {
     expect(RATE_LIMITS["invite-send"]).toMatchObject({ max: 20, windowS: 3600, basis: "business" });
     expect(RATE_LIMITS["business-signup.check.ip"]).toMatchObject({ max: 30, windowS: 3600, basis: "ip" });
     expect(RATE_LIMITS["device-link-create.refresh"]).toMatchObject({ max: 13, windowS: 600 });
+    expect(RATE_LIMITS["appeal-submit"]).toMatchObject({ max: 3, windowS: 86400 });
+    for (const id of [
+      "appeal-submit",
+      "privacy-complaint-submit.user",
+      "privacy-complaint-submit.ip",
+      "business-signup.check.ip",
+      "business-signup.check.user",
+      "device-link-create.refresh",
+    ] as const) {
+      const rule: RateLimitRule = RATE_LIMITS[id];
+      expect(rule.provisional, id).toBeUndefined();
+    }
+    expect(RATE_LIMITS["stamp-correct"]).toMatchObject({ max: 30, windowS: 3600, basis: "user" });
+    expect(RATE_LIMITS["team-remove"]).toMatchObject({ max: 30, windowS: 3600, basis: "business" });
+    expect(RATE_LIMITS["branch-set-status"]).toMatchObject({ max: 20, windowS: 3600, basis: "business" });
+    expect(RATE_LIMITS["student-device-revoke"]).toMatchObject({ max: 20, windowS: 3600, basis: "user" });
+    expect(RATE_LIMITS["admin-business-import"]).toMatchObject({
+      max: 5,
+      windowS: 86400,
+      basis: "admin_user",
+    });
+    expect(RATE_LIMITS["data-export"]).toMatchObject({ max: 1, windowS: 86400, enforcedIn: "sql" });
+    expect(RATE_LIMITS.duplicate_offer).toMatchObject({
+      max: 30,
+      windowS: 3600,
+      enforcedIn: "sql",
+      provisional: true,
+    });
+    expect(RATE_LIMITS["waitlist-join.user"]).toMatchObject({ max: 20, windowS: 3600, provisional: true });
+    expect(RATE_LIMITS["waitlist-join.ip"]).toMatchObject({ max: 30, windowS: 3600, provisional: true });
+    expect(RATE_LIMITS["waitlist-join.installation"]).toMatchObject({
+      max: 10,
+      windowS: 3600,
+      basis: "installation_hash",
+      provisional: true,
+    });
+    expect(RATE_LIMITS["referral-attach"]).toMatchObject({ max: 5, windowS: 3600, provisional: true });
+    expect(RATE_LIMITS["places-proxy.ip"]).toMatchObject({
+      max: 120,
+      windowS: 3600,
+      basis: "ip",
+      provisional: true,
+    });
   });
 
   it("builds limiter keys like the documented redeem example", () => {
@@ -80,5 +163,7 @@ describe("rate limits (API Part 1 §1.10 and per-endpoint rows)", () => {
     expect(rateLimitKey("scan.backup.student", "u1")).toBe("scan-backup-student:user:u1");
     expect(rateLimitKey("business-signup.check.user", "u1")).toBe("business-signup-check:user:u1");
     expect(rateLimitKey("device-link-create.refresh", "h1")).toBe("device-link-create-refresh:opening:h1");
+    expect(rateLimitKey("waitlist-join.installation", "h1")).toBe("waitlist-join:installation_hash:h1");
+    expect(rateLimitKey("admin-business-import", "a1")).toBe("admin-business-import:admin_user:a1");
   });
 });

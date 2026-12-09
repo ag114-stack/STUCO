@@ -30,18 +30,22 @@ function seededFlags(): Array<{ key: string; enabled: boolean; description: stri
   return rows;
 }
 
-describe("feature flags mirror the migration seeds (0019 + 0021)", () => {
+describe("feature flags mirror the migration seeds (0019 + 0021 + 0022)", () => {
   const seed = seededFlags();
 
-  it("finds the 17 seeded flags", () => {
-    expect(seed).toHaveLength(17);
+  it("finds the 20 seeded flags (17 before 0022; needs 0022_stage_g_support.sql)", () => {
+    expect(seed).toHaveLength(20);
   });
 
-  it("has exactly the seeded keys, in seed order", () => {
+  it("lists 20 flags", () => {
+    expect(FEATURE_FLAGS).toHaveLength(20);
+  });
+
+  it("has exactly the seeded keys, in seed order (needs 0022)", () => {
     expect([...FLAG_KEYS]).toEqual(seed.map((row) => row.key));
   });
 
-  it("matches each seeded default and description verbatim", () => {
+  it("matches each seeded default and description verbatim (needs 0022)", () => {
     expect(
       FEATURE_FLAGS.map(({ key, seededDefault, description }) => ({
         key,
@@ -96,6 +100,9 @@ describe("P1_LAUNCH_DEFAULTS", () => {
       "verify_reminders",
       "partner_dashboard",
       "owner_approval",
+      "location_billing_auto",
+      "partner_budget_expiry",
+      "guarantee_automation",
     ]);
     for (const key of flagKeysForPhase("P1b")) expect(P1_LAUNCH_DEFAULTS[key]).toBe(false);
   });

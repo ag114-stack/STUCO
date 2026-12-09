@@ -4,6 +4,7 @@ import {
   CHECK_METHOD_VALUES,
   CONTENT_STATUS_VALUES,
   REDEMPTION_METHOD_VALUES,
+  REDEMPTION_MODE_VALUES,
   USE_FREQUENCY_VALUES,
   USER_TIER_VALUES,
 } from "../domain/enums.ts";
@@ -26,6 +27,13 @@ export const Uuid = z.uuid();
  */
 export const IsoDateTime = z.iso.datetime({ offset: true });
 
+/**
+ * ISO 8601 timestamp in UTC `Z` form only: what Edge Functions send after the shared
+ * normalisation (`normaliseTimestamps` in @stuco/core/time; D75, Part 1 §1.8). Use it to assert
+ * Edge output; direct PostgREST reads keep `IsoDateTime`.
+ */
+export const IsoDateTimeZ = z.iso.datetime();
+
 /** Calendar date `YYYY-MM-DD` (Part 1 §1.8 local dates; `z.string().date()` in zod 3). */
 export const IsoDate = z.iso.date();
 
@@ -41,6 +49,8 @@ export const Tier = z.enum(USER_TIER_VALUES);
 export const Audience = z.enum(AUDIENCE_VALUES);
 /** `public.check_method` (0001). */
 export const CheckMethod = z.enum(CHECK_METHOD_VALUES);
+/** `public.redemption_mode` (0022; D11, ADR-019): swipe, staff_scan, both or code. */
+export const RedemptionMode = z.enum(REDEMPTION_MODE_VALUES);
 /** `public.use_frequency` (0001). Named `Frequency` in §3. */
 export const Frequency = z.enum(USE_FREQUENCY_VALUES);
 /** `public.content_status` (0001). */
@@ -81,6 +91,11 @@ export const OfferCard = z.object({
   image_url: HttpUrl.nullable(),
   audience: Audience,
   check_method: CheckMethod,
+  /**
+   * Product redemption mode (0022). Optional until the read RPCs (`compute_feed`,
+   * `get_offer_detail`, page loaders) return it; display only, the server decides.
+   */
+  redemption_mode: RedemptionMode.optional(),
   frequency: Frequency,
   starts_at: IsoDateTime,
   ends_at: IsoDateTime.nullable(),

@@ -4,7 +4,7 @@ import { IsoDate, IsoDateTime, Tier, Uuid } from "./shared.ts";
 
 /**
  * Student account schemas: API Part 1 §4.2 (profile-bootstrap), §4.5 (verify-uni-start),
- * §4.6 (verify-uni-confirm) and §4.7 (device-register).
+ * §4.6 (verify-uni-confirm), §4.7 (device-register) and §4.8 (student-device-revoke).
  */
 
 /** Stable part of the backup code (`profiles.member_code`, 0003_people.sql:25-26; C8). */
@@ -35,8 +35,8 @@ export const ProfileBootstrapReq = z.object({
   partner_code: PartnerCode.optional(),
   consents: z.object({
     terms_version: z.string().min(1), // e.g. "student-terms-1.0"
-    // §4.2 sends a separate privacy version; svc_profile_bootstrap records privacy consent
-    // with p_terms_version (0017:234-237). Kept per spec; see open questions.
+    // §4.2: recorded as the `privacy` consent row's version (svc_profile_bootstrap
+    // p_privacy_version, 0022; OQ-GAP-30).
     privacy_version: z.string().min(1),
     marketing_opt_in: z.boolean(), // unticked by default
   }),
@@ -54,6 +54,28 @@ export const ProfileBootstrapRes = z.object({
   partner_applied: z.boolean(),
 });
 export type ProfileBootstrapRes = z.infer<typeof ProfileBootstrapRes>;
+
+// ---------- referral-attach → svc_attach_referral (0022; Appendix A §A11; D38a) ----------
+
+/**
+ * Founder decisions 2026-12-08 §2.4 (D38a; STU-05): a student with no recorded referral may add
+ * a partner code once, within `referral.attach_window_days` (7) of signing up; a recorded code
+ * is never changed. The window, the once-only rule and the code itself are decided in SQL.
+ * `code_source` is used for analytics only (`partner_code_applied`).
+ */
+export const ReferralAttachReq = z.object({
+  partner_code: PartnerCode, // 4–12 letters or digits; the server upper-cases it
+  code_source: z.enum(["link", "typed", "pasted"]).default("typed"),
+});
+export type ReferralAttachReq = z.infer<typeof ReferralAttachReq>;
+
+/** `already_attached`: the same code was already recorded (a safe retry). */
+export const ReferralAttachRes = z.object({
+  partner_applied: z.literal(true),
+  already_attached: z.boolean(),
+  recorded_at: IsoDateTime,
+});
+export type ReferralAttachRes = z.infer<typeof ReferralAttachRes>;
 
 // ---------- §4.5 verify-uni-start → svc_start_uni_verification (0017_service_rpcs.sql:263) ----------
 
@@ -118,3 +140,13 @@ export const DeviceRegisterRes = z.object({
   qr: z.object({ window_s: z.literal(30), tolerance: z.literal(1) }), // D10
 });
 export type DeviceRegisterRes = z.infer<typeof DeviceRegisterRes>;
+
+// ---------- §4.8 student-device-revoke → svc_revoke_student_device (0022; Appendix A4) ----------
+
+/** One of the caller's own devices; anything else is `not_found` (SQL decides). */
+export const StudentDeviceRevokeReq = z.object({ device_id: Uuid });
+export type StudentDeviceRevokeReq = z.infer<typeof StudentDeviceRevokeReq>;
+
+/** A repeat (already revoked) succeeds with the original `revoked_at` (Appendix A4). */
+export const StudentDeviceRevokeRes = z.object({ device_id: Uuid, revoked_at: IsoDateTime });
+export type StudentDeviceRevokeRes = z.infer<typeof StudentDeviceRevokeRes>;

@@ -48,6 +48,30 @@ describe("publishable-key guard (CLAUDE.md §3)", () => {
     }
   });
 
+  it("refuses anything that is not sb_publishable_… or a legacy anon JWT, without echoing it", () => {
+    const keys = [
+      "random-key",
+      "sb_publishable_",
+      "sb_publishable_short",
+      "sb_publishable_abc def ghi",
+      fakeJwt({ iss: "supabase" }),
+      fakeJwt({ role: "authenticated" }),
+      fakeJwt({ role: PRIVILEGED_ROLE }),
+      "a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0",
+      "header.payload.signature",
+    ];
+    for (const key of keys) {
+      let message = "";
+      try {
+        assertPublishableKey(key);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message, key).toMatch(/publishable keys only/);
+      expect(message).not.toContain(key);
+    }
+  });
+
   it("refuses empty keys", () => {
     expect(() => assertPublishableKey("")).toThrow(TypeError);
     expect(() => assertPublishableKey(undefined)).toThrow(TypeError);

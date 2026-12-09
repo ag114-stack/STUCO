@@ -1,5 +1,7 @@
 // Global (super) properties and person properties.
-// Source: docs/architecture/analytics-events.md §2.
+// Source: docs/architecture/analytics-events.md §2 (globals marked by surface, D69 P6).
+
+import type { PlanCode } from "../domain/enums.ts";
 
 /** `app` values. Source: §2 global properties. */
 export const ANALYTICS_APPS = [
@@ -24,9 +26,20 @@ export type AnalyticsPlatform = (typeof ANALYTICS_PLATFORMS)[number];
 export const ANALYTICS_TIERS = ["guest", "member", "verified_student", "alumni"] as const;
 export type AnalyticsTier = (typeof ANALYTICS_TIERS)[number];
 
-/** `role` values (business app and portal). Source: §2. */
-export const ANALYTICS_ROLES = ["owner", "manager", "staff_device"] as const;
+/**
+ * `role` values (business app and portal). Source: §2. Staff devices send no events (D59), so
+ * `staff_device` is not a role here.
+ */
+export const ANALYTICS_ROLES = ["owner", "manager"] as const;
 export type AnalyticsRole = (typeof ANALYTICS_ROLES)[number];
+
+/** `env` values. Source: §2 (staging uses a separate PostHog project). */
+export const ANALYTICS_ENVS = ["development", "staging", "production"] as const;
+export type AnalyticsEnv = (typeof ANALYTICS_ENVS)[number];
+
+/** `market` values. Source: §2 (F33). */
+export const ANALYTICS_MARKETS = ["GB"] as const;
+export type AnalyticsMarket = (typeof ANALYTICS_MARKETS)[number];
 
 /** `source` values. Source: §2. */
 export const ANALYTICS_SOURCES = ["client", "server"] as const;
@@ -40,18 +53,17 @@ export type AnalyticsSourceValue = (typeof ANALYTICS_SOURCES)[number];
  * is student app only; `role`, `business_id`, `plan` are business context only; `branch_id`
  * "where relevant"; `app_version` / `ota_update_id` are native only). Those are optional here.
  *
- * `env`, `market` and `plan` are enums with no listed values in §2, so they are typed `string`
- * (examples: `production`, `GB`, `founding_partner`).
+ * `env` and `market` use the §2 value lists; `plan` is `public.plan_code`.
  */
 export interface SuperProperties {
   readonly app: AnalyticsApp;
   readonly platform: AnalyticsPlatform;
-  readonly env: string;
+  readonly env: AnalyticsEnv;
   readonly source: AnalyticsSourceValue;
   readonly is_internal: boolean;
   readonly app_version?: string;
   readonly ota_update_id?: string;
-  readonly market?: string;
+  readonly market?: AnalyticsMarket;
   /** Home city or chosen city. Never from GPS (§2, A5). */
   readonly city_slug?: string;
   readonly tier?: AnalyticsTier;
@@ -59,8 +71,50 @@ export interface SuperProperties {
   readonly role?: AnalyticsRole;
   readonly business_id?: string;
   readonly branch_id?: string;
-  readonly plan?: string;
+  readonly plan?: PlanCode;
   readonly locale?: string;
+}
+
+/**
+ * Where each §2 global is required (the "Surface" column, D69 P6):
+ * `all` every event; `native` native apps only; `all_where_known` every event when known;
+ * `student` student app only; `business` business app and portal only; `client` client only.
+ * `distinct_id` is the event identity, not a property (identity.ts).
+ */
+export const GLOBAL_PROPERTY_SURFACES = {
+  app: "all",
+  platform: "all",
+  app_version: "native",
+  ota_update_id: "native",
+  env: "all",
+  market: "all",
+  city_slug: "all_where_known",
+  tier: "student",
+  student_intent: "student",
+  role: "business",
+  business_id: "business",
+  branch_id: "business",
+  plan: "business",
+  locale: "client",
+  source: "all",
+  is_internal: "all",
+} as const satisfies Record<
+  keyof SuperProperties,
+  "all" | "native" | "all_where_known" | "student" | "business" | "client"
+>;
+export type GlobalPropertySurface = (typeof GLOBAL_PROPERTY_SURFACES)[keyof typeof GLOBAL_PROPERTY_SURFACES];
+
+/** The only globals an `S∅` system counter carries (§2; A9: no person or business identifier). */
+export const SYSTEM_EVENT_GLOBALS = ["app", "platform", "env", "market", "source", "city_slug"] as const;
+export type SystemSuperProperties = Pick<SuperProperties, (typeof SYSTEM_EVENT_GLOBALS)[number]>;
+
+/** Keeps only the globals allowed on an `S∅` system counter. */
+export function pickSystemGlobals(globals: Partial<SuperProperties>): Partial<SystemSuperProperties> {
+  const out: Record<string, unknown> = {};
+  for (const key of SYSTEM_EVENT_GLOBALS) {
+    if (globals[key] !== undefined) out[key] = globals[key];
+  }
+  return out as Partial<SystemSuperProperties>;
 }
 
 /**

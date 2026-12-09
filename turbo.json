@@ -27,10 +27,15 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/supabase/migrations/**",
+        "$TURBO_ROOT$/supabase/functions/**",
         "$TURBO_ROOT$/docs/api/**",
         "$TURBO_ROOT$/docs/architecture/analytics-events.md",
         "$TURBO_ROOT$/docs/product/glossary.md"
       ],
+      "outputs": []
+    },
+    "@stuco/api#test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/architecture/mobile.md"],
       "outputs": []
     },
     "@stuco/config#test": {

@@ -7,8 +7,16 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { ANALYTICS_EVENTS, DISTANCE_BANDS, POSTHOG_BUILT_IN_EVENTS } from "../../src/analytics/index.ts";
+import {
+  ANALYTICS_EVENTS,
+  ANALYTICS_EVENT_COUNTS,
+  DISTANCE_BANDS,
+  GLOBAL_PROPERTY_SURFACES,
+  POSTHOG_BUILT_IN_EVENTS,
+  formatEventCountSentence,
+} from "../../src/analytics/index.ts";
 import type { EventSpec } from "../../src/analytics/spec.ts";
+import { readGeneratedEventCount, replaceGeneratedEventCount } from "../tools/event-count.ts";
 import { parseDormant, parseSectionTables, splitRow } from "./doc-parser.ts";
 
 const DOC = fileURLToPath(new URL("../../../../docs/architecture/analytics-events.md", import.meta.url));
@@ -23,10 +31,66 @@ describe("doc parser", () => {
     expect(splitRow("| `a` | `x:enum=b|c` | S |")).toEqual(["`a`", "`x:enum=b|c`", "S"]);
   });
 
-  it("finds 182 table names: 180 custom and 2 built-ins", () => {
-    expect(parsed).toHaveLength(182);
+  it("finds every table name: the custom events and the built-ins", () => {
+    const total = ANALYTICS_EVENT_COUNTS.custom + ANALYTICS_EVENT_COUNTS.builtIn;
+    expect(parsed).toHaveLength(total);
     expect(parsed.filter((e) => e.name.startsWith("$")).map((e) => e.name)).toEqual(["$screen", "$pageview"]);
-    expect(new Set(parsed.map((e) => e.name)).size).toBe(182);
+    expect(new Set(parsed.map((e) => e.name)).size).toBe(total);
+  });
+
+  it("finds one event name per row (paired rows are split, D69 P2)", () => {
+    const section3 = markdown.slice(markdown.indexOf("## 3. Event catalogue"), markdown.indexOf("### 3.17"));
+    const rows = section3.split("\n").filter((line) => /^\| `[a-z$]/.test(line));
+    for (const row of rows) expect([...(splitRow(row)[0] ?? "").matchAll(/`[^`]+`/g)], row).toHaveLength(1);
+  });
+});
+
+describe("generated event count (D69 P7)", () => {
+  it("matches the catalogue (run `pnpm --filter @stuco/core docs:event-count`)", () => {
+    expect(readGeneratedEventCount(markdown)).toBe(formatEventCountSentence(ANALYTICS_EVENT_COUNTS));
+  });
+
+  it("rewrites only the text between the markers", () => {
+    const doc = "a <!-- generated:event-count -->old<!-- /generated:event-count --> b";
+    expect(replaceGeneratedEventCount(doc, "new")).toBe(
+      "a <!-- generated:event-count -->new<!-- /generated:event-count --> b",
+    );
+    expect(readGeneratedEventCount("no markers")).toBeUndefined();
+    expect(() => replaceGeneratedEventCount("no markers", "x")).toThrow(/markers/);
+  });
+});
+
+describe("§2 global properties (D69 P6)", () => {
+  const section = markdown.slice(
+    markdown.indexOf("## 2. Global properties"),
+    markdown.indexOf("## 3. Event catalogue"),
+  );
+  const rows = section
+    .split("\n")
+    .filter((line) => line.startsWith("| `"))
+    .map(splitRow);
+  const LABELS: Record<string, RegExp> = {
+    all: /^all$/,
+    native: /^native only$/,
+    all_where_known: /^all where known$/,
+    student: /^student only$/,
+    business: /^business only/,
+    client: /^client$/,
+  };
+
+  it("lists distinct_id plus exactly the typed globals", () => {
+    const names = rows.map((cells) => /`([^`]+)`/.exec(cells[0] ?? "")?.[1]);
+    expect(names[0]).toBe("distinct_id");
+    expect(names.slice(1).sort()).toEqual(Object.keys(GLOBAL_PROPERTY_SURFACES).sort());
+    expect(rows[0]?.[1]).toBe("str");
+  });
+
+  it("marks each global with its surface", () => {
+    for (const cells of rows.slice(1)) {
+      const name = /`([^`]+)`/.exec(cells[0] ?? "")?.[1] as keyof typeof GLOBAL_PROPERTY_SURFACES;
+      const surface = GLOBAL_PROPERTY_SURFACES[name];
+      expect(cells[3] ?? "", name).toMatch(LABELS[surface] as RegExp);
+    }
   });
 });
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   BACKUP_WINDOW_SECONDS,
+  BACKUP_WINDOW_TOLERANCE,
   CROCKFORD_ALPHABET,
   buildBackupCode,
   canonicalBackupCode,
@@ -132,6 +133,13 @@ describe("verifyBackupSuffix", () => {
     // Server one window behind (phone clock slightly fast).
     expect(at(startMs(BW - 1))).toEqual({ ok: true, windowOffset: 1, backupWindow: BW });
     expect(at(startMs(BW) - 1)).toEqual({ ok: true, windowOffset: 1, backupWindow: BW });
+  });
+
+  it("accepts exactly BACKUP_WINDOW_TOLERANCE windows either side", () => {
+    expect(BACKUP_WINDOW_TOLERANCE).toBe(1);
+    expect(at(startMs(BW + BACKUP_WINDOW_TOLERANCE))).toMatchObject({ ok: true, windowOffset: -1 });
+    expect(at(startMs(BW - BACKUP_WINDOW_TOLERANCE))).toMatchObject({ ok: true, windowOffset: 1 });
+    expect(at(startMs(BW + BACKUP_WINDOW_TOLERANCE + 1))).toEqual({ ok: false });
   });
 
   it("rejects ±2 windows at the exact boundaries", () => {
