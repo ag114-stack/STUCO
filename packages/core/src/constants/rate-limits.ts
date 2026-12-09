@@ -7,7 +7,9 @@
 // appeal-submit 3 per day; the Stage F provisional numbers confirmed). §1.10 and this table agree
 // (drift-tested, OQ-GAP-83 closed). Only rows with a numeric limit *and* a window are included;
 // `provisional: true` marks a number the spec leaves "⚠️ To set", chosen here so the endpoint is
-// not unlimited until a decision replaces it; its `note` names the open question.
+// not unlimited until a decision replaces it; its `note` names the open question. None is
+// provisional now: D82 confirmed and locked the Stage G numbers (OQ-GAP-94 closed). The marker
+// stays for a future endpoint that needs a stop-gap.
 // Rows left out on purpose:
 //   - Email OTP send: a Supabase Auth dashboard setting (~5 per hour), not an Edge limit.
 //   - `verify-uni-confirm` (5 attempts per code): enforced per verification in SQL by
@@ -254,8 +256,7 @@ export const RATE_LIMITS = {
     windowS: HOUR,
     enforcedIn: "edge",
     source: "API Part 1 §1.10; API Part 2 §9.2",
-    provisional: true,
-    note: "Anonymous callers only (sign-up wizard step 1, OQ-GAP-99), on top of the per-user limit. ⚠️ To set (OQ-GAP-94)",
+    note: "Anonymous callers only (sign-up wizard step 1, OQ-GAP-99), on top of the per-user limit. Confirmed (D82, OQ-GAP-94)",
   },
   "media-sign": {
     fn: "media-sign",
@@ -386,8 +387,7 @@ export const RATE_LIMITS = {
     windowS: HOUR,
     enforcedIn: "sql",
     source: "API Part 1 §1.10; API Part 2 §9.11",
-    provisional: true,
-    note: "Counted inside the RPC (svc_hit_rate_limit). ⚠️ To set (OQ-GAP-94)",
+    note: "Counted inside the RPC (svc_hit_rate_limit). Confirmed (D82, OQ-GAP-94)",
   },
   "waitlist-join.user": {
     fn: "waitlist-join",
@@ -396,8 +396,7 @@ export const RATE_LIMITS = {
     windowS: HOUR,
     enforcedIn: "edge",
     source: "API Part 1 §1.10; API Appendix A11 (waitlist-join)",
-    provisional: true,
-    note: "Signed-in callers. ⚠️ To set (OQ-GAP-94)",
+    note: "Signed-in callers. Confirmed (D82, OQ-GAP-94)",
   },
   "waitlist-join.ip": {
     fn: "waitlist-join",
@@ -406,8 +405,7 @@ export const RATE_LIMITS = {
     windowS: HOUR,
     enforcedIn: "edge",
     source: "API Part 1 §1.10; API Appendix A11 (waitlist-join)",
-    provisional: true,
-    note: "Guests, plus CAPTCHA; campus NAT makes a lower number unsafe. Kept alongside the installation rule until TRUSTED_PROXY_HOPS is verified (D76). ⚠️ To set (OQ-GAP-94)",
+    note: "Guests, plus CAPTCHA; campus NAT makes a lower number unsafe. Kept alongside the installation rule until TRUSTED_PROXY_HOPS is verified (D76). Confirmed (D82, OQ-GAP-94)",
   },
   "waitlist-join.installation": {
     fn: "waitlist-join",
@@ -416,8 +414,7 @@ export const RATE_LIMITS = {
     windowS: HOUR,
     enforcedIn: "edge",
     source: "API Part 1 §1.10; API Appendix A11 (waitlist-join)",
-    provisional: true,
-    note: "Guests whose X-Stuco-Installation header is valid; subject = hash of the header (session ID on the web), never the raw value. ⚠️ To set (OQ-GAP-94)",
+    note: "Guests whose X-Stuco-Installation header is valid; subject = hash of the header (session ID on the web), never the raw value. Confirmed (D82, OQ-GAP-94)",
   },
   "referral-attach": {
     fn: "referral-attach",
@@ -426,8 +423,7 @@ export const RATE_LIMITS = {
     windowS: HOUR,
     enforcedIn: "edge",
     source: "API Part 1 §1.10; API Appendix A11 (referral-attach)",
-    provisional: true,
-    note: "SQL allows one attach; the limit stops partner-code probing. ⚠️ To set (OQ-GAP-94)",
+    note: "SQL allows one attach; the limit stops partner-code probing. Confirmed (D82, OQ-GAP-94)",
   },
   admin: {
     fn: "admin-*",

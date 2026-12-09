@@ -8,6 +8,100 @@ first deployed version. Detail lives in the files linked; this log only points a
 
 Nothing yet.
 
+## [Sign-off follow-up] – 2026-12-09
+
+The founder's five follow-up rulings on the questions the backend sign-off raised, and the fixes from
+an independent security and correctness audit of Stage G and `0023`, in migration
+`0024_security_fixes.sql` (forward-only; `0001`–`0023` untouched). No UI was built.
+
+### Changed
+
+- **18+ offers** are hidden from `v_public_offers` (and so `v_public_offer_branches`) for anyone who is
+  not a signed-in adult, so public web pages never advertise them to under-18s (D80 amended, CAP Code
+  D60, OQ-GAP-117). App feeds for verified adults are unchanged.
+- **Guest waitlist retention:** an unconverted guest entry with no known city, or for a city with no
+  launch date, is deleted 365 days after sign-up unless opted in to general updates; new setting
+  `retention.waitlist_guest_days_no_launch` (365, a ceiling enforced by a CHECK) (D78 amended,
+  OQ-LEG-14). `@stuco/core` has 134 settings.
+- **`waitlist-join`** accepts an optional `general_updates_opt_in` (boolean, default `false`) and
+  `svc_waitlist_join` records it (OQ-GAP-115).
+- API Appendix A6 `admin-set-plan` roles aligned with Part 3: `super_admin` and `finance` (OQ-GAP-116).
+- The domain-approval "You can verify now" message is **P1b**; the founder emails requesters by hand at
+  launch (OQ-GAP-114).
+- PRQ v11.3: STU-34 moves to In Progress; STU-34, STU-36, ADM-24, ADM-37, ADM-41, BP-07 and PTR-16
+  acceptance text amended. D47, D77, D78, D80 and D81 amended. OQ-GAP-114–117 and OQ-LEG-14 closed.
+- pgTAP `18_security_fixes.test.sql` (54 tests; 19 files and 1,974 tests in all);
+  `17_backend_signoff.test.sql` updated for the new view and purge result.
+
+### Security
+
+Audit of auth, RLS and grants, QR and redemption counting, webhooks and billing, consent and privacy,
+and deletion and retention ([migrations README §8 (0024)](../supabase/migrations/README.md)). Five
+defects found, all in `0023` functions, each fixed with a pgTAP regression test that fails on the
+`0023` schema:
+
+- **SF-1** `admin_set_user_status`: a support admin could lift a ban the founder imposed, and could
+  suspend (and so sign out) an admin account, including the founder's. Both now need `super_admin`.
+- **SF-2** `svc_admin_user_signout`: a support admin could end any admin's sessions. Now `super_admin`
+  only for admin accounts.
+- **SF-3** `admin_set_plan`: withdrawing a Free business's plan exception left its extra offers live
+  with no plan to pay for them. The Free limits are now applied at once.
+- **SF-4** partners audit trigger: the D79 erasure wrote the partner's old name into the append-only
+  audit log. `name` and `expected_reach` are now redacted like `contact_email` and `social_links`.
+- **SF-5** `branch_address_lock`: `address_line2`, `town` and `country_code` of a verified address
+  could still be changed by owners and managers. Now locked (D77 widened).
+
+Flagged for the second AI review: the `v_public_offers` age predicate, `job_waitlist_guest_purge`,
+`svc_waitlist_join`, `admin_set_user_status`, `svc_admin_user_signout`, `admin_set_plan`, the partners
+audit trigger and `tg_branch_address_lock`.
+
+## [Backend sign-off] – 2026-12-09
+
+The six Stage G founder decisions applied and the P1 admin endpoints Stages F and G left out, in
+migration `0023_backend_signoff.sql` (forward-only; `0001`–`0022` untouched). Decisions:
+**D77–D82** in [product-decisions.md](decisions/product-decisions.md). No UI was built.
+
+### Added
+
+- **`0023_backend_signoff.sql`** ([migrations README §8 (0023)](../supabase/migrations/README.md)).
+  - Verified branch addresses are locked for owners and managers: trigger `branch_address_lock`,
+    error `branch_address_locked` (403) (D77, OQ-GAP-112).
+  - Guest waitlist retention: daily job `waitlist_guest_purge` (03:50 UTC) deletes unconverted guest
+    entries 90 days after the requested city launches unless the guest opted in to general updates;
+    columns `waitlist.general_updates_opt_in_at` / `general_updates_withdrawn_at`; setting
+    `retention.waitlist_guest_days_after_launch` (D78, OQ-LEG-13).
+  - `svc_erase_partner_account` for the manual partner-only deletion, with the new
+    [runbook](runbooks/partner-account-deletion.md) and PRQ **PTR-16** (D79, OQ-GAP-111).
+  - 18+ offers stay in `v_public_offers` with their flag; age is enforced at redemption (D80,
+    OQ-GAP-113; a view comment only).
+  - P1 admin RPCs (D81, OQ-SCOPE-25): `admin_get_queue`, `admin_get_cases`, `admin_search_students`,
+    `admin_set_user_status`, `admin_set_verification`, `admin_resolve_domain_request`,
+    `admin_platform_stats`, `admin_city_progress`, `admin_set_plan`, `get_billing_summary`,
+    `mark_all_notifications_read`, and `svc_admin_user_signout`.
+- **Edge Function `admin-user-signout`** (ADM-24) with Deno tests; `config.jsonc` entry
+  (`verify_jwt: false`, caller checked in the function, ADR-020 §8).
+- pgTAP `17_backend_signoff.test.sql` (162 tests; 18 files and 1,920 tests in all).
+- `@stuco/core`: error `branch_address_locked` (158 codes), setting `retention.waitlist_guest_days_after_launch`
+  (133), schema `AdminUserSignoutReq` / `AdminUserSignoutRes`.
+
+### Changed
+
+- Rate limits confirmed and locked (D82, OQ-GAP-94): `provisional` removed from the six Stage G rules
+  and the "⚠️ To set" markers removed from API Parts 1–2 and Appendix A.
+- API Part 3 §10.6, §11, §13.4, §14 and §16.1 and Appendix A6 mark what is built and what is P1b:
+  the `admin-moderate`, `admin-edit`, `partner-payout-export`, `affiliate-import`, `admin-partner-decide`
+  and Edge `admin-set-plan` wrappers, `admin_finance_stats`, and `mark_alumni`.
+- PRQ v11.2: PTR-16 added (424 rows); ADM-02, 18, 24, 32, 37, 41, 57, BP-58, BP-69 and NTF-08 move to
+  In Progress; STU-34, STU-36, BP-07 and ADM-41 acceptance text amended.
+- D05, D50 and D60 point at D79, D78 and D80. Open questions OQ-GAP-94, 111, 112, 113, OQ-LEG-13 and
+  OQ-SCOPE-25 are closed; OQ-LEG-14 and OQ-GAP-114–117 are raised.
+
+### Security
+
+Touches RLS-adjacent triggers, consent and deletion, and admin writes: each ships with pgTAP or Deno
+tests and is flagged for the second AI review (the address-lock trigger, `job_waitlist_guest_purge`,
+`svc_erase_partner_account`, `admin_set_user_status`, `admin_set_plan`, `svc_admin_user_signout`).
+
 ## [Stage G] – 2026-12-09: backend completion
 
 The Stage G backend from [founder decisions](decisions/2026-12-08-founder-decisions.md) §4 and §6:

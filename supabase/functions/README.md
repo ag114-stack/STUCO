@@ -50,7 +50,7 @@ the server steps in order; the built-endpoint index is API Part 3 §16.1.
 | Redemption and stamps | `redeem-swipe`, `reveal-code`, `scan`, `scan-action` | `undo`, `stamp-correct`, `affiliate-click` |
 | Business | `business-signup`, `business-submit`, `invite-send`, `invite-accept`, `branch-create`, `device-link-create`, `device-link-claim`, `device-revoke`, `report-create` | `team-remove`, `branch-set-status`, `offer-live-edit`, `places-proxy`, `media-sign` |
 | Billing | `stripe-checkout`, `stripe-webhook`, `billing-loyalty-toggle`, `business-close` | (the launch-date schedule shift runs in `admin-city-launch-date` and `cron-dispatch`) |
-| Admin | `appeal-decide` | `admin-business-create`, `admin-business-import`, `admin-city-launch-date`, `admin-restore`, `admin-owner-recovery` |
+| Admin | `appeal-decide` | `admin-business-create`, `admin-business-import`, `admin-city-launch-date`, `admin-restore`, `admin-owner-recovery`; backend sign-off: `admin-user-signout` |
 | Partner and trust | `partner-apply`, `appeal-submit`, `privacy-complaint-submit` | `partner-payout-details` |
 | Internal and providers | `health`, `notify`, `cron-dispatch` | `revalidate-web` (shared secret), `resend-webhook` (Svix) |
 

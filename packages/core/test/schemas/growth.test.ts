@@ -14,7 +14,16 @@ describe("WaitlistJoinReq (Appendix A §A11 waitlist-join)", () => {
       city_name: "Exeter",
       email: "sam@example.org",
       launch_alert_opt_in: false,
+      general_updates_opt_in: false,
     });
+  });
+
+  it("join: the general-updates box is optional, unticked by default and boolean only (OQ-GAP-115)", () => {
+    const parsed = WaitlistJoinReq.parse({ action: "join", city_name: "Bath", general_updates_opt_in: true });
+    expect(parsed.action === "join" && parsed.general_updates_opt_in).toBe(true);
+    expect(
+      WaitlistJoinReq.safeParse({ action: "join", city_name: "Bath", general_updates_opt_in: "yes" }).success,
+    ).toBe(false);
   });
 
   it("join: accepts a known city id with the box ticked and a wording version", () => {

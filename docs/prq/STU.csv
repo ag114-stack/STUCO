@@ -32,9 +32,9 @@ STU-30,"F02, F03",Discovery,Offers shown by tier,App+Web,Must,P1,Not Started,"�
 STU-31,F03,Discovery,Ranking,App+Web,Should,P1,Not Started,• Weightings as in F03
 STU-32,F03,Discovery,Discover rows,App,Must,P1,Not Started,• Order as in F03 • Empty rows hidden
 STU-33,F27,Discovery,Sponsored offers in the feed,App+Web,Must,P2,Not Started,• As in D44
-STU-34,F03,Discovery,18+ offers,App+Web,Must,P1,Not Started,• Hidden from under-18s
+STU-34,F03,Discovery,18+ offers,App+Web,Must,P1,In Progress,"• Hidden from guests and under-18s in the feed, search, deal page and the public catalogue view `v_public_offers` (signed-in adults only, D80 as amended by OQ-GAP-117, `0024`); redemption refused with `age_restricted` from the server-held date of birth"
 STU-35,F29,Discovery,Hometown offers,App+Web,Should,P2,Not Started,• Row shown during holidays
-STU-36,F29,Discovery,Waitlist,App+Web,Should,P1,In Progress,• As in D51 • Launch-alert email needs an explicit unticked opt-in • Opt-in logged in consent_records (waitlist)
+STU-36,F29,Discovery,Waitlist,App+Web,Should,P1,In Progress,• As in D51 • Launch-alert email needs an explicit unticked opt-in • Opt-in logged in consent_records (waitlist) • Unconverted guest entries deleted 90 days after the city launches, or 365 days after sign-up when no launch reaches them, unless opted in to general updates (D78, OQ-LEG-14) • Optional unticked general-updates opt-in recorded (`general_updates_opt_in`, OQ-GAP-115)
 STU-37,F29,Discovery,Suggest a business,App+Web,Should,P1,In Progress,• Goes to the leads list
 STU-38,F16,Discovery,Brands & Online,App+Web,Must,P1,In Progress,"• Tracked links • Not shown on the map • Header shows ""Ad · Affiliate link — STUCO may earn a commission at no extra cost to you"" • Same disclosure above every online offer button"
 STU-39,F04,Deals,Deal page,App+Web,Must,P1,In Progress,"• Layout and button states as in F04 • Limited counts and countdowns show ""Live count — not reserved; first N to redeem in store"" upfront, never behind a tap • Online offers show the affiliate disclosure above the button • 18+ offers DOB-gated"

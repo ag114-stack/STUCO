@@ -2,7 +2,7 @@
 
 > **Status: Agreed (v2, 2026-12-08).** Written from §1 of the [founder decisions of 2026-12-08](../decisions/2026-12-08-founder-decisions.md), which win over earlier specs, PRQ text and open-question proposals where they conflict. This page is the **only scope authority for P1** (the scope gate, Rule 0 in `CLAUDE.md`). It replaces v1, the draft derived from the user flows, the feature-specification phase labels and the test plan (OQ-SCOPE-01 and OQ-MISS-04, closed).
 >
-> PRQ version: **v11.1** (423 rows, [../prq/README.md](../prq/README.md)). Decisions: D01–D76 + D38a ([../decisions/product-decisions.md](../decisions/product-decisions.md)). Engineering decisions behind Stage G: [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md).
+> PRQ version: **v11.3** (424 rows, [../prq/README.md](../prq/README.md)). Decisions: D01–D82 + D38a ([../decisions/product-decisions.md](../decisions/product-decisions.md)). Engineering decisions behind Stage G: [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md).
 
 ## Rule
 
@@ -87,8 +87,8 @@ All v3.1 legal items: consent records and the analytics opt-in (STU-83), the coo
 | 23 | Founding Partner checkout | F13 · BP-57 · BP-105 · ADM-75 · ADM-47 | IN · P1b refund tool and Guarantee automation | `stripe-checkout` reserves a place in `fp_reservations` under the city lock and opens a Stripe **Checkout Session** (API Part 3 §10.1), as built in Stage F; Year 1 is a one-off payment anchored to `cities.launch_at` with a renewal Subscription Schedule (D28). Delayed-launch refunds: window from `published_launch_at_purchase` + 60 days to `cities.launch_at` + 14 days, refunded by the founder from Stripe at launch (D28). Student Guarantee calculated by hand at the Guarantee Date (D29) |
 | 24 | Renewal and Loyalty toggle | F24 · BP-100, BP-101, BP-106 | P1b · IN Loyalty switch | The Loyalty switch freezes and unfreezes cards at launch (BP-100, D31). Renewal (BP-101) must be live before September 2028. Mid-term billing (BP-106, the billing part of BP-100) is manual at launch (OQ-SCOPE-24) |
 | 25 | Partner apply → earnings → payout | F14 · PTR-14, 15 · INF-47, 48 | IN (CSV statements) | Application with 18+ confirmation, codes, earning rules, partner appeals (D38, D47), the referral decoupling job (INF-47) and the monthly CSV statement. Budget-queue expiry (INF-48) and the partner dashboard are P1b |
-| 26 | Account deletion | F21, F30 | IN | "Download your data" is admin-run on request; self-service export is P1b. Last-owner block (`last_owner`) IN |
-| 27 | Waitlist and suggest a business | F29 · STU-36, 37 · ADM-29, 33 | IN | In the app, with an explicit unticked launch-email opt-in logged in `consent_records` (OQ-LEG-09, OQ-GAP-18). `waitlist-join` is built in Stage G |
+| 26 | Account deletion | F21, F30 · PTR-16 | IN | "Download your data" is admin-run on request; self-service export is P1b. Last-owner block (`last_owner`) IN. Partner-only accounts are deleted by hand from an email request (D79); self-service partner deletion is P1b |
+| 27 | Waitlist and suggest a business | F29 · STU-36, 37 · ADM-29, 33 | IN | In the app, with an explicit unticked launch-email opt-in logged in `consent_records` (OQ-LEG-09, OQ-GAP-18), and an optional unticked general-updates opt-in (OQ-GAP-115). `waitlist-join` is built in Stage G |
 
 ## PRQ row scope
 
@@ -341,7 +341,7 @@ Totals: **278 IN**, **2 IN with a P1b part**, **4 IN with an OUT part**, **53 P1
 | ADM-33 | Waitlists | Should | P1 | **IN** | Moved IN (Flow 27) |
 | ADM-35 | Universities | Must | P1 | **IN** |  |
 | ADM-36 | University email domains | Must | P1 | **IN** |  |
-| ADM-37 | Domain requests | Should | P1 | **IN** |  |
+| ADM-37 | Domain requests | Should | P1 | **IN** | The "You can verify now" message is P1b: the founder emails requesters by hand at launch (OQ-GAP-114) |
 | ADM-38 | Campus locations | Must | P1 | **IN** |  |
 | ADM-39 | Campus status | Should | P1 | **IN** |  |
 | ADM-40 | Internal notes | Could | P1 | **IN** |  |
@@ -446,6 +446,7 @@ Totals: **278 IN**, **2 IN with a P1b part**, **4 IN with an OUT part**, **53 P1
 | PTR-13 | Monthly statement | Must | P1 | **IN** |  |
 | PTR-14 | Partner 18+ age gate & ASA ad disclosure | Must | P1 | **IN** | v3.1 legal item; 18+ and "#ad" |
 | PTR-15 | Partner appeals | Must | P1 | **IN** | Appeals per D38 / D47 |
+| PTR-16 | Partner account deletion | Should | P1 | **IN** (manual) · P1b self-service | Added 2026-12-09 (D79): the founder erases a partner-only account by hand from an email request; self-service deletion is P1b |
 
 ### Notifications (NTF)
 

@@ -399,9 +399,10 @@ flowchart TD
 * **Partner referral:** the student's link to the partner is removed (if the nightly D38a job hasn't already cleared it). Earnings already made stay with the partner.
 * **Restored from backup later:** the deletion ledger re-deletes the account (runbook step).
 * **Request by email:** an admin checks identity, then triggers the same flow (admin variant of `account-delete`).
+* **Partner-only account** (a partner-portal user with no student profile or business): `account-delete` does not apply. In P1 the founder deletes it by hand from an email request after checking identity: `svc_erase_partner_account` removes the partner's personal data and bank details (refused while a payout is due), then the Auth user is deleted in the dashboard. Payout and earnings records stay for 6 years. Self-service partner deletion is **P1b** (D79; [runbook](../runbooks/partner-account-deletion.md)).
 * **Data export wanted first:** offer "Download your data" on the explanation screen. This is admin-run on request at launch (`data-export` admin mode, Stage G); self-service export is P1b.
 
-**Links:** F21, F30 · STU-22 · INF-20 · D05, D38a, D50 · API §4.9 · migrations 0015, 0016, 0017
+**Links:** F21, F30 · STU-22 · INF-20 · PTR-16 · D05, D38a, D50, D79 · API §4.9 · migrations 0015, 0016, 0017
 
 ---
 
@@ -454,8 +455,9 @@ flowchart TD
 * **Guest gives an email, signs up later with the same email:** link the waitlist entry to the new account.
 * **Launch email:** needs explicit consent. The box is unticked by default and is not needed to join the waitlist. Ticking it is logged as consent under PECR and UK GDPR Art. 6(1)(a): every opt-in or withdrawal, for email-only guests and signed-in users alike, is a `consent_records` row with document `waitlist` and the `waitlist_id` of the entry, so the entry (new or existing) is saved first and the consent row written after it. The email is sent once, only to people with that consent, with no other marketing included, and every email has an unsubscribe link that withdraws the consent.
 * **Coordinates:** never stored. Only the city name.
+* **Retention (D78):** an unconverted guest entry is deleted **90 days after the city it asked for launches**, unless the guest explicitly opted in to general STUCO updates (then until they unsubscribe). A daily job applies it. An entry for a city we do not serve, or for a city with no launch date, is deleted 365 days after sign-up (OQ-LEG-14), with the same general-updates exception.
 
-**Links:** F29 · STU-36, 37 · ADM-29, 33 · D51 · OQ-LEG-09, OQ-GAP-18 (closed)
+**Links:** F29 · STU-36, 37 · ADM-29, 33 · D51, D78 · OQ-LEG-09, OQ-GAP-18, OQ-LEG-13 (closed)
 
 ---
 

@@ -11,7 +11,7 @@
 //   1. requireUser (401). Anonymous sessions (staff devices, ADR-007) → 403 `forbidden`, before
 //      the idempotency layer so the refusal is never stored.
 //   2. withIdempotency `{ userId }`; a replay returns here.
-//   3. Rate limit `referral-attach` per user (5/hour, provisional, OQ-GAP-94): SQL allows one
+//   3. Rate limit `referral-attach` per user (5/hour, confirmed, D82): SQL allows one
 //      attach, the limit stops partner-code probing. Counted after the replay miss.
 //   4. parseBody(ReferralAttachReq) (422; the code shape is checked again in SQL).
 //   5. `public.svc_attach_referral(p_user, p_partner_code)` (0022, service role) decides

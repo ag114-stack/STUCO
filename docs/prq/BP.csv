@@ -5,7 +5,7 @@ BP-03,F22,Landing,Guidelines,Web,Must,P1,Not Started,"• Content rules • Chec
 BP-04,F30,Landing,Business terms,Portal,Must,P1,Not Started,• Version saved • STUCO may edit content • Material or adverse changes notified 30 days ahead (email + portal inbox); minor clarifications and urgent legal/security updates may apply immediately • Business warrants required licences and insurance (no document upload) • Branch move/merge right (§2.3A)
 BP-05,F09,Sign-up,Sign-up wizard,Portal,Must,P1,In Progress,• Under 5 min • Progress saved
 BP-06,F09,Sign-up,Find on Google Maps,Portal,Must,P1,In Progress,• Details filled in automatically
-BP-07,F09,Sign-up,Enter details by hand,Portal,Must,P1,In Progress,• Address located on the map • Flagged for admin
+BP-07,F09,Sign-up,Enter details by hand,Portal,Must,P1,In Progress,"• Address located on the map • Flagged for admin • Verified address locked for owners and managers, every address column and the map location (D77, `branch_address_locked`; `0024` SF-5)"
 BP-08,F09,Sign-up,Account details,Portal,Must,P1,Not Started,• Duplicate check • CAPTCHA
 BP-09,F09,Sign-up,Confirm email,Portal,Must,P1,Not Started,• Link valid 24 h
 BP-10,F09,Sign-up,Business type,Portal,Should,P1,Not Started,• Independent or chain
@@ -56,7 +56,7 @@ BP-54,F23,Analytics,CSV export,Portal,Could,P2,Not Started,• Any date range
 BP-55,F13,Billing,Free and Founding Partner plans,Portal+Backend,Must,P1,Not Started,• Limits as in D27–28 • Founding Partner Year 1 runs 12 months from the city's published launch date; setup before launch free • Launch delays shift Year 1 and the Guarantee Date
 BP-56,F13,Billing,City launch page,Web,Must,P1,Not Started,"• Places left • Student Guarantee • HESA student population and source shown, locked before Founding Partner sales open • Published launch date shown; changes recorded"
 BP-57,F13,Billing,Founding Partner checkout,Portal,Must,P1,Not Started,"• £99 + £49 per extra location • Card saved • One-off Stripe payment (mode payment, setup_future_usage off_session) • Records the launch date published at payment • Renewal schedule created to start 12 months after launch • Implemented as Stripe Checkout Session with fp_reservations (Stage F)"
-BP-58,F13,Billing,Student Guarantee tracker,Portal,Should,P1,Not Started,"• Progress shown against the locked HESA figure • Shows the Guarantee Date (moves if launch is delayed) • Applies only to active, paid-up Founding Partners in Good Standing on the Guarantee Date; never a cash refund"
+BP-58,F13,Billing,Student Guarantee tracker,Portal,Should,P1,In Progress,"• Progress shown against the locked HESA figure • Shows the Guarantee Date (moves if launch is delayed) • Applies only to active, paid-up Founding Partners in Good Standing on the Guarantee Date; never a cash refund • Backend built: `get_billing_summary` shows the Guarantee status (D81)"
 BP-59,F24,Billing,Free trial,Portal+Backend,Should,P2,Not Started,• No card needed
 BP-60,F24,Billing,Card and digital wallet payments,Portal,Must,P1,Not Started,• Stripe Checkout
 BP-61,F24,Billing,Monthly billing,Portal,Should,P2,Not Started,• Monthly or annual
@@ -67,7 +67,7 @@ BP-65,F13,Billing,Content over the plan limit,Backend,Must,P1,Not Started,"• P
 BP-66,F24,Billing,Invoices,Portal,Must,P1,Not Started,• Correct VAT • PDF
 BP-67,F24,Billing,Failed payments,Backend,Must,P1b,Not Started,• As in D33
 BP-68,F27,Billing,Pay for Boost,Portal+App,Should,P2,Not Started,• Prepaid or card
-BP-69,F13,Billing,Founding Partner badge and lifetime discount,Portal+App,Must,P1,Not Started,"• 30% off prevailing UK list prices (Pro, extra locations, Loyalty) at renewal • Kept while continuously on a paid plan, including the 14-day retry window • Ends permanently on downgrade to Free, account closure or non-payment after retries"
+BP-69,F13,Billing,Founding Partner badge and lifetime discount,Portal+App,Must,P1,In Progress,"• 30% off prevailing UK list prices (Pro, extra locations, Loyalty) at renewal • Kept while continuously on a paid plan, including the 14-day retry window • Ends permanently on downgrade to Free, account closure or non-payment after retries • Backend built: `get_billing_summary` shows the discount and next renewal price (D81)"
 BP-70,F24,Billing,Promo codes,Portal,Should,P2,Not Started,• Percentage or fixed amount
 BP-71,F28,Brands,Brand console,Portal,Should,P2,Not Started,• Publish to many branches
 BP-72,F22,Help,Help centre,Web,Must,P1,Not Started,• Includes troubleshooting

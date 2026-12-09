@@ -4,6 +4,7 @@ import { HttpUrl, IsoDateTime, Uuid } from "./shared.ts";
 /**
  * Admin and internal Edge Function contracts built in Stage G (cluster admin-city-ops):
  * `admin-city-launch-date` (ADM-31, D28), `admin-restore` (ADM-07, Appendix A6),
+ * `admin-user-signout` (ADM-24, backend sign-off 2026-12-09),
  * `admin-owner-recovery` (ADM-76, D66), `data-export` admin mode (INF-20, Part 1 §4.9,
  * Part 3 §11.4) and `revalidate-web` (Appendix A2).
  *
@@ -62,6 +63,21 @@ export type AdminRestoreReq = z.infer<typeof AdminRestoreReq>;
 /** A new version is created with the old content; history is never rewritten. */
 export const AdminRestoreRes = z.object({ version: z.number().int(), restored_from: z.number().int() });
 export type AdminRestoreRes = z.infer<typeof AdminRestoreRes>;
+
+// ---------- admin-user-signout (ADM-24, Appendix A6, Part 3 §11.4) ----------
+
+export const AdminUserSignoutReq = z.object({ user_id: Uuid, reason: AdminReason });
+export type AdminUserSignoutReq = z.infer<typeof AdminUserSignoutReq>;
+
+/**
+ * `sessions_revoked` is true once no session remains for the person (the SQL step deletes them
+ * all and a repeat is a safe no-op). Student devices are revoked and announced on `device:{id}`.
+ */
+export const AdminUserSignoutRes = z.object({
+  devices_revoked: z.number().int().min(0),
+  sessions_revoked: z.boolean(),
+});
+export type AdminUserSignoutRes = z.infer<typeof AdminUserSignoutRes>;
 
 // ---------- admin-owner-recovery (ADM-76, D66, runbook §9.8) ----------
 

@@ -738,6 +738,14 @@
       "verify_jwt": false,
       "import_map": "./functions/deno.json"
     },
+    "admin-user-signout": {
+      // aal2 admin (super_admin, support). Backend sign-off: API Part 3 §11.4, Appendix A6.
+      // The caller is verified inside the function (_shared/auth.ts requireAdmin); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
     "admin-owner-recovery": {
       // aal2 super_admin only. Stage G: API Part 3 §11.5 "Owner recovery", founder
       // decisions 2026-12-08 §2.10.

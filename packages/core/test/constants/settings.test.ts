@@ -16,8 +16,8 @@ import { seededSettings } from "./sources.ts";
 const def = (key: string): SettingDefinition => SETTINGS[key as keyof typeof SETTINGS];
 
 describe("settings catalogue", () => {
-  it("has all 132 seeded keys, 25 of them client-visible", () => {
-    expect(SETTING_KEYS).toHaveLength(132);
+  it("has all 134 seeded keys, 25 of them client-visible", () => {
+    expect(SETTING_KEYS).toHaveLength(134);
     expect(CLIENT_SETTING_KEYS).toHaveLength(25);
   });
 
@@ -36,9 +36,9 @@ describe("settings catalogue", () => {
     expect(def("staff_devices.cleanup_idle_hours")).toMatchObject({ seed: 24, decision: null });
   });
 
-  it("matches every settings seed in supabase/migrations exactly (0019 + 0021 + 0022; needs 0022)", () => {
+  it("matches every settings seed in supabase/migrations exactly (0019 + 0021 + 0022 + 0023 + 0024)", () => {
     const seeded = seededSettings();
-    expect(seeded).toHaveLength(132);
+    expect(seeded).toHaveLength(134);
     expect(seeded.filter((s) => s.clientVisible)).toHaveLength(25);
     expect(new Set(SETTING_KEYS)).toEqual(new Set(seeded.map((s) => s.key)));
     for (const s of seeded) {
