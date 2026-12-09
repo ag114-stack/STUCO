@@ -62,7 +62,7 @@ sequenceDiagram
     EF-->>App: unknown_domain
     App->>DB: insert domain_requests (university name)
   else Already verified on another account
-    EF-->>App: email_in_use (support link)
+    EF-->>App: university_email_in_use (support link)
   else OK
     EF->>DB: insert verifications (pending, code_hash = sha256(code + pepper), expires 10 min)
     EF->>RS: send 6-digit code to uni email
@@ -99,7 +99,7 @@ sequenceDiagram
   EF->>DB: idempotency lookup
   EF->>DB: device active and not revoked, rate limit 10/min
   EF->>DB: svc_geofence_result(branch, location, accuracy, mocked)
-  Note over EF,DB: confirmed if accuracy <= 50 m, not mocked and distance <= radius + min(accuracy, 20 m). Else unconfirmed if distance <= radius + min(accuracy, 200 m), null accuracy = 200 m. Else too_far
+  Note over EF,DB: confirmed if accuracy <= 50 m and distance <= radius + min(accuracy, 20 m). Else unconfirmed if distance <= radius + min(accuracy, 200 m), null accuracy = 200 m. Else too_far. A mocked fix is a fraud signal only (stored with the sample), never a block (0022)
   alt too_far, or unconfirmed and business disallows
     EF-->>App: refused (too_far or location_unconfirmed) with fallback hint "ask staff to scan"
   else confirmed or allowed unconfirmed
@@ -115,7 +115,7 @@ sequenceDiagram
 
 **Geofence example (OQ-IMP-05):** radius 15 m, 36 m away at 25 m accuracy → not confirmed (36 > 15 + 20 = 35) but within 15 + 25 = 40, so `unconfirmed`.
 
-**Errors returned by `redeem_offer`** (they map onto the button states in F04): `not_live`, `not_started`, `ended`, `tier_locked`, `age_restricted`, `outside_valid_times`, `already_used`, `cooldown`, `sold_out_branch`, `sold_out`, `daily_limit_branch`, `daily_limit`, `swipe_disabled`.
+**Errors returned by `redeem_offer`** (they map onto the button states in F04): `not_live`, `not_started`, `ended`, `tier_locked`, `age_restricted`, `outside_valid_times`, `already_used`, `cooldown`, `sold_out_branch`, `sold_out`, `daily_limit_branch`, `daily_limit`, `swipe_not_allowed` (a `staff_scan`-only offer; `swipe_disabled` was retired in `0022`). `daily_limit` and `daily_limit_branch` are also returned by `private.offer_block_reason` from `0022`, so the feed and deal page show the button state before the swipe (BP-32).
 
 ### 7.4 Method B: Offer QR scan
 

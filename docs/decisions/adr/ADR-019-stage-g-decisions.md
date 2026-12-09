@@ -27,16 +27,22 @@ We will apply the following rules.
 
 The method is set per business (the default) and can be overridden per offer: **`swipe`** (A) · **`staff_scan`** (B) · **`both`** (A+B, default and recommended) · **`code`** (C, till or online). For `staff_scan` and `both`, staff can scan the ID QR (and pick the offer), scan the Offer QR (offer pre-selected) or type the member code (D10, ADR-016). An offer set to `staff_scan` refuses a swipe with **`swipe_not_allowed`**. The portal suggests `staff_scan` only for high-value offers.
 
-The stored enum uses other names, so the decided names map to it as follows. Migration `0022` adds `both` and makes it the default; the open points are tracked in OQ-GAP-82.
+**Final mapping (Stage G, migration `0022`; closes OQ-GAP-82).** The decided names are stored as they are, in a **new enum `public.redemption_mode`** (`swipe`, `staff_scan`, `both`, `code`) on `offers.redemption_mode` (default `both`) and `businesses.default_redemption_mode` (default from the setting `redeem.default_redemption_mode`, seeded `"both"`). A new type is used, rather than `ALTER TYPE public.check_method ADD VALUE 'both'`, because a value added with `ALTER TYPE … ADD VALUE` cannot be used in the same migration file (SQLSTATE 55P04), and because `check_method` already means something narrower: **`check_method` is kept as the detail** (which code, which scan). The CHECK `offers_redemption_mode_consistent` keeps the columns in step:
 
-| Decided name | Letter | Stored today (`public.check_method`, `offers.allow_swipe`) | Behaviour today (`redeem_offer`, rule R1) | Target (Phase 2, `0022`) |
-| --- | --- | --- | --- | --- |
-| `swipe` | A | `swipe` with `allow_swipe = true` | Swipe accepted, **and staff scans are also accepted** | Whether A refuses staff scans is open (OQ-GAP-82 a) |
-| `staff_scan` | B | `offer_scan`, or `swipe` with `allow_swipe = false` | Staff scans accepted; swipe refused with `swipe_disabled` | Swipe refused with `swipe_not_allowed` (OQ-GAP-82 b) |
-| `both` | A+B | `swipe` with `allow_swipe = true` (the current default) | Swipe and staff scans accepted | New value `both`, the default for businesses and the `redeem.default_check_method` setting |
-| `code` | C | `till_code` in store; `online_link` and `online_code` online; `unique_code` P2 | Code reveal or link only | Unchanged |
+| `redemption_mode` | Letter | `check_method` (detail) | `allow_swipe` (superseded) | Student swipe | Staff scans (ID QR, Offer QR, typed member code) |
+| --- | --- | --- | --- | --- | --- |
+| `swipe` | A | `swipe` | true | Accepted | Accepted |
+| `staff_scan` | B | `offer_scan` | false | Refused with **`swipe_not_allowed`** | Accepted |
+| `both` | A+B | `swipe` | true | Accepted | Accepted |
+| `code` | C | `till_code`, `online_link`, `online_code` (`unique_code` P2) | false | Not offered (reveal or link only) | Not offered |
 
-`allow_swipe` overlaps with `both` and `staff_scan` once `both` exists (OQ-GAP-82 c). Analytics and the redemption record keep the per-redemption `redemption_method` values (`swipe`, `offer_scan`, `id_scan`, `till_code_reveal`, `online_click`, `online_code_reveal`). The letters A, B and C in `@stuco/core` (`CHECK_METHOD_LETTERS`) and the glossary keep their current meaning.
+- **Backfill:** `swipe` with `allow_swipe` → `both`; `swipe` without `allow_swipe` → `staff_scan`; `offer_scan` → `staff_scan`; the code methods → `code` (`redemptionModeFromLegacy` in `@stuco/core/domain`).
+- **`allow_swipe` is superseded**: kept for older readers, deprecated, and kept in sync by trigger (`redemption_mode in ('swipe', 'both')`). New code reads `redemption_mode`. A pre-0022 writer that sets `check_method` / `allow_swipe` without `redemption_mode` (a legacy live edit, an approved pending change, a restore of an old snapshot) gets the backfill mapping above on UPDATE as well as INSERT: `swipe` without `allow_swipe` always means `staff_scan` (fails closed), so turning swipe on through the legacy columns needs `allow_swipe: true` (Stage G review, 2026-12-09).
+- **Staff scans are accepted on `swipe`, `staff_scan` and `both`** (open point a: A does not refuse staff scans). On the server `swipe` and `both` therefore behave the same; the difference is presentation (the student app leads with the swipe on `swipe`).
+- **A self-swipe on a `staff_scan` offer** is refused with **`swipe_not_allowed`** (open point b). **`swipe_disabled` is retired**: older migrations still contain it in superseded function bodies, but no live function raises it (`RETIRED_SQL_ERROR_CODES` in `errors.ts`, pgTAP gate). Staff never receive `swipe_not_allowed`, so it has student copy only.
+- `@stuco/core` mirrors the enum (`REDEMPTION_MODE_VALUES`) and the rules as display helpers (`modeAllowsSwipe`, `modeAllowsStaffScan`, `isModeConsistentWithCheckMethod`, …); the server decides.
+
+Analytics and the redemption record keep the per-redemption `redemption_method` values (`swipe`, `offer_scan`, `id_scan`, `till_code_reveal`, `online_click`, `online_code_reveal`, `unique_code_reveal`). The letters A, B and C in `@stuco/core` (`CHECK_METHOD_LETTERS`) and the glossary keep their current meaning; the product letters per mode are `REDEMPTION_MODE_LETTERS`.
 
 ### 2. Delayed-launch refund window (§2.5, D28)
 
@@ -57,7 +63,7 @@ A Founding Partner's full Year 1 refund is available from **`subscriptions.publi
 - Anonymous **system counters** are allowed with `distinct_id = 'system'` and `$process_person_profile: false`. They carry **no user ID, business ID, email or other personal data**: counts and outcome labels only (closes OQ-DEC-26).
 - No Group Analytics add-on; IP capture and GeoIP are off. Kill switches are read from `public.feature_flags`, never PostHog.
 - F23 hides groups under 10 for **people-counts only**; redemption and stamp totals are always shown (D68).
-- A2–A7 are confirmed. Inferred property types are acceptable for P1; every P2 flag stays off until its events have explicit types. The dictionary's event count is generated from the `@stuco/core` catalogue, and the naming fixes (API error codes as values, split paired rows, enums closed against the DB, one name per concept, past-tense renames, globals marked by surface, `distinct_id` typed `string`) land with the catalogue in Phase 2 (D69).
+- A2–A7 are confirmed. Inferred property types are acceptable for P1; every P2 flag stays off until its events have explicit types. The dictionary's event count is generated from the `@stuco/core` catalogue, and the naming fixes (API error codes as values, split paired rows, enums closed against the DB, one name per concept, past-tense renames, globals marked by surface, `distinct_id` typed `string`) landed with the catalogue in Stage G (D69; analytics-events.md §9a). Staff devices never send: `buildEvent` returns nothing for a staff-device subject.
 
 ### 5. API conventions (§3.2, D75)
 
@@ -67,6 +73,7 @@ A Founding Partner's full Year 1 refund is available from **`subscriptions.publi
 | Idempotent replays | Keep the stored status and add `meta.replayed = true`; Part 1 §1.5 says so (closes OQ-DEC-18) |
 | Reused stamp action id | 409 `idempotency_conflict` when used on another card (confirms OQ-DEC-16) |
 | Guest idempotency scope | An installation or session ID header, falling back to a hashed IP; the body-hash check stays (closes OQ-DEC-17) |
+| Error statuses | `reauth_required` and `owner_unconfirmed` are **403**, not 422: they refuse an authenticated caller, like `mfa_required` (orchestrator, Stage G). `payload_too_large` is **413** |
 | In-flight duplicates | Wait **8 s**, then 409 `idempotency_conflict` with `details.in_progress`; a claim older than **5 min** is stale and taken over |
 | Client retry | `invokeEdge` (`packages/api`) retries `in_progress` up to **3 times** (1 s, 2 s, 4 s) with the **same key**, then shows "Still working, check back in a moment" (closes OQ-GAP-81) |
 | Broadcasts | Sent from the Edge Function after the RPC returns, never from SQL (closes OQ-ARCH-02) |
@@ -94,8 +101,8 @@ The constants live in `@stuco/core` (`rate-limits.ts`). Until `TRUSTED_PROXY_HOP
 - **Phase 2 and Stage G work this creates** (no new open question needed, the decision is explicit):
   - `0022`: `both` in the method enum and default; analytics opt-in columns; `p_privacy_version`; the CHECK-locked QR settings; UUID-only `x-request-id`; the invite channel; admin callers in `svc_add_branch`; `admin_set_city_launch_date`; `referral-attach` support; per-branch limits in the redeem RPC if missing; the OQ-GAP-37 RPCs; the weekly staff-user clean-up; the read-only fraud-flags view; pgTAP for each change.
   - Code: `rate-limits.ts` (appeal limit, drop `provisional` on the confirmed rules); `errors.ts` with the D74 codes, statuses and copy and API Part 1 §2 in the same change; the timestamp helper; guest idempotency scope; the `in_progress` retry in `invokeEdge`; the tighter `assertPublishableKey`; the cache values; the analytics catalogue renames with the dictionary; capture rules for business, partner and staff callers.
-- **Held back by drift tests (OQ-GAP-83).** API Part 1 §2.10, the analytics dictionary's pending list and the "To set" markers on rate limits record decided changes that cannot be written into the parsed tables until the code changes with them. Anyone reading those tables before Phase 2 must read the pending notes too.
-- **Behaviour already built that the scope moved to P1b.** The INF-48 and ADM-47 jobs and the automatic Year 1 extra-location charge stay as built; whether they run at launch is OQ-SCOPE-23 and OQ-SCOPE-24.
+- **Landed in Stage G (OQ-GAP-83 closed).** The decided catalogue changes are in API Part 1 §2.1–§2.9 and `errors.ts`, the analytics dictionary §3 matches the typed catalogue (§9a records what was applied), mobile.md §4.3 matches `STALE_TIME_MS`, and the rate-limit rows match `rate-limits.ts`; the drift tests check all of them, in both directions for the error catalogue.
+- **Behaviour already built that the scope moved to P1b.** The INF-48 and ADM-47 jobs and the automatic Year 1 extra-location charge stay as built. Stage G put each behind a P1b flag that defaults off (`partner_budget_expiry`, `guarantee_automation`, `location_billing_auto`; with the last one off, a new paid location goes to the admin queue for a manual invoice), closing OQ-SCOPE-23 and OQ-SCOPE-24 ([ADR-020](ADR-020-stage-g-backend-contracts.md) §3).
 - **Single-admin appeals are slower and more manual.** The checklist and `audit_log` record make a fresh review auditable, but a second reviewer is only guaranteed for permanent bans and partner rejections over £20.
 - **Analytics will be thinner.** Business and partner funnels (F-4 to F-7) depend on opt-in, and staff devices never contribute. System counters keep outcome totals visible without identifying anyone.
 - **A `staff_scan` offer cannot be redeemed by swipe** even when staff are busy; that is the point for high-value offers, and the portal explains it.
@@ -105,6 +112,10 @@ The constants live in `@stuco/core` (`rate-limits.ts`). Until `TRUSTED_PROXY_HOP
 ### Rename the stored `check_method` values to the decided names
 
 Renaming `offer_scan` to `staff_scan` and folding the online methods into `code` would touch every migration, RPC, test and generated type built in Stages B–F, and the per-redemption `redemption_method` values would still differ. Mapping the product names to the stored values, and adding only `both`, gives the same behaviour with a small migration.
+
+### Add `both` to `public.check_method`
+
+`ALTER TYPE public.check_method ADD VALUE 'both'` cannot be followed in the same migration by a default, CHECK or backfill that uses the new value (SQLSTATE 55P04), and it would mix the product-level mode with the stored detail (`offer_scan`, `till_code` …). A separate `public.redemption_mode` enum keeps `check_method` meaningful and lands in one migration.
 
 ### Keep `appeal-submit` at 10 a day
 

@@ -5,7 +5,7 @@ ADM-03,F12,Moderation,"Approve, edit or reject",Admin,Must,P1,Not Started,• Th
 ADM-04,F12,Moderation,Edit any content,Admin,Must,P1,Not Started,"• Any field, any status"
 ADM-05,F12,Moderation,Image tools,Admin,Must,P1,Not Started,"• Crop, rotate, replace"
 ADM-06,F12,Moderation,Text tools,Admin,Should,P1b,Not Started,"• Spell check, ready-made snippets"
-ADM-07,F12,Moderation,Version history,Admin,Must,P1,Not Started,• Restore any version
+ADM-07,F12,Moderation,Version history,Admin,Must,P1,In Progress,• Restore any version
 ADM-08,F12,Moderation,Tell businesses about edits,Admin,Must,P1,Not Started,• Straight away or daily summary
 ADM-09,F12,Moderation,Rejection reasons,Admin,Must,P1,Not Started,• Resubmissions linked to the original
 ADM-10,F12,Moderation,Automatic checks,Admin,Should,P1b,Not Started,• Flags before review
@@ -24,14 +24,14 @@ ADM-22,F08,Reports,Strikes,Admin+Backend,Should,P1b,Not Started,"• As in D47 �
 ADM-23,F08,Reports,Give the offer again,Admin,Should,P1,Not Started,• Logged
 ADM-24,F17,Users,Student accounts,Admin,Must,P1,Not Started,"• Search, suspend, export, delete • Manage linked logins and devices • Delete blocked with last_owner if the user is the last owner of an open business"
 ADM-25,F17,Users,Business accounts,Admin,Must,P1,Not Started,"• Team, branches, plan • Shows owner-confirmed status and marketing opt-out • Closing expires stamps and unclaimed rewards immediately"
-ADM-26,F09,Users,Create profiles and claim invites,Admin,Must,P1,Not Started,• Bulk import from a spreadsheet
-ADM-27,F09,Users,Ownership checks,Admin,Must,P1,Not Started,"• Phone, email domain or Google listing"
+ADM-26,F09,Users,Create profiles and claim invites,Admin,Must,P1,In Progress,• Bulk import from a spreadsheet
+ADM-27,F09,Users,Ownership checks,Admin,Must,P1,In Progress,"• Phone, email domain or Google listing"
 ADM-28,F17,Users,View as the user,Admin,Should,P1b,Not Started,• Read-only • Logged
-ADM-29,F29,Users,Leads list,Admin,Should,P1,Not Started,• Stages
+ADM-29,F29,Users,Leads list,Admin,Should,P1,In Progress,• Stages
 ADM-30,F33,Markets,Market settings,Admin,Must,P1,Not Started,• Price levels • Founding Partner prices
-ADM-31,F13,Markets,City status and Student Guarantee,Admin,Must,P1,Not Started,• Launch target as in D25 • HESA student population and source locked before Founding Partner sales open • Launch date changes recorded (shift Year 1 and the Guarantee Date)
+ADM-31,F13,Markets,City status and Student Guarantee,Admin,Must,P1,In Progress,• Launch target as in D25 • HESA student population and source locked before Founding Partner sales open • Launch date changes recorded (shift Year 1 and the Guarantee Date)
 ADM-32,F34,Markets,City progress,Admin,Should,P1,Not Started,• Guarantee progress
-ADM-33,F29,Markets,Waitlists,Admin,Should,P1,Not Started,• Notify on launch • Only those who explicitly opted in (consent_records waitlist)
+ADM-33,F29,Markets,Waitlists,Admin,Should,P1,In Progress,• Notify on launch • Only those who explicitly opted in (consent_records waitlist)
 ADM-34,F29,Markets,Holiday periods,Admin,Should,P2,Not Started,• As in D52
 ADM-35,F17,Markets,Universities,Admin,Must,P1,Not Started,• Campuses
 ADM-36,F17,Markets,University email domains,Admin,Must,P1,Not Started,• UK pre-loaded
@@ -45,7 +45,7 @@ ADM-43,F24,Billing,Promo codes,Admin,Should,P2,Not Started,• Usage limits
 ADM-44,F24,Billing,Billing problems,Admin,Should,P1b,Not Started,• Failed payments
 ADM-45,F13,Billing,Founding Partner settings,Admin,Must,P1,Not Started,"• Prices, places, discount • Launch-delay refund threshold (60 days)"
 ADM-46,"F13, F28",Billing,Brand invoices,Admin,Must,P1,Not Started,• Stripe Invoicing
-ADM-47,F13,Billing,Apply the Student Guarantee,Admin+Backend,Should,P1b,Not Started,"• Adds 6 months automatically • Only to active, paid-up Founding Partners in Good Standing on the Guarantee Date • Sole remedy; never a cash refund"
+ADM-47,F13,Billing,Apply the Student Guarantee,Admin+Backend,Should,P1b,In Progress,"• Adds 6 months automatically • Only to active, paid-up Founding Partners in Good Standing on the Guarantee Date • Sole remedy; never a cash refund"
 ADM-48,F14,Partners,Partner management,Admin,Must,P1,Not Started,• Approve or suspend • Only applicants who confirmed they are 18+ • Suspensions can be appealed within 14 days (PTR-15)
 ADM-49,F14,Partners,Rates and bonuses,Admin,Must,P1,Not Started,• As in D36–37
 ADM-50,F14,Partners,Payouts,Admin,Must,P1,Not Started,• As in D38 • Held or rejected earnings can be appealed within 14 days; reasoned written reply within 10 working days
@@ -64,14 +64,14 @@ ADM-62,F30,Content,Legal documents,Admin,Must,P1,Not Started,• Users re-accept
 ADM-63,F31,Security,Admin roles and activity log,Admin,Must,P1,Not Started,• Every action logged
 ADM-64,F31,Security,Two-step login,Admin,Must,P1,Not Started,• Required for all admins
 ADM-65,F06,Moderation,Launch schedule,Admin,Must,P1,Not Started,• Calendar of staggered offer start times for each city
-ADM-66,F16,Ads,Online offer manager,Admin,Must,P1,Not Started,• Matches affiliate commission to clicks • Affiliate disclosure shown on every online offer • Clicks anonymised after 36 months
+ADM-66,F16,Ads,Online offer manager,Admin,Must,P1,In Progress,• Matches affiliate commission to clicks • Affiliate disclosure shown on every online offer • Clicks anonymised after 36 months
 ADM-67,F17,Settings,Settings page,Admin,Must,P1,Not Started,• All of D01–D62 + D38a • Change history
 ADM-68,F18,Users,Ownership transfers,Admin,Should,P1b,Not Started,• Restore access
-ADM-69,F37,Users,Add branches,Admin,Must,P1,Not Started,• Owner notified
+ADM-69,F37,Users,Add branches,Admin,Must,P1,In Progress,• Owner notified
 ADM-70,F37,Users,Move or merge branches,Admin,Must,P1b,Not Started,• Everything moves • Can be undone within 30 days • Right set out in Business Terms §2.3A
 ADM-71,F05,Markets,Branch swipe radius,Admin,Should,P1,Not Started,• 10–50 m
 ADM-72,F37,Users,Accounts with unconfirmed owners,Admin,Should,P1b,Not Started,"• Reminder after 60 days • If ownership stays unconfirmed, admin may restrict features or suspend after review"
 ADM-73,F30,Privacy,Privacy complaints register & SLA tracking,Admin,Must,P1,In Progress,• s. 164A complaints • 30-day ack deadline • Day-21 alert • Outcome log
 ADM-74,"F08, F14",Appeals,Business strike & Partner earning appeals,Admin,Should,P1 / P1b,In Progress,• P1: email workflow + fresh-review checklist in audit_log; second reviewer for permanent bans / rejections > £20 • P1b: admin screen
 ADM-75,F13,Billing,Delayed-launch refund tool,Admin,Must,P1b,Not Started,• Checks >60-day eligibility • Refunds via Stripe • Cancels scheduled renewal • Window: published date + 60 days → actual launch + 14 days
-ADM-76,"F09, F31",Users,Locked-out owner recovery,Admin,Must,P1,Not Started,"• Runbook: two of photo ID, callback to listed phone, Companies House / proof of trading • Reset login methods, revoke sessions • Logged in audit_log"
+ADM-76,"F09, F31",Users,Locked-out owner recovery,Admin,Must,P1,In Progress,"• Runbook: two of photo ID, callback to listed phone, Companies House / proof of trading • Reset login methods, revoke sessions • Logged in audit_log"

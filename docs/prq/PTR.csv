@@ -1,6 +1,6 @@
 ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
 PTR-01,F14,Joining,Application,Web,Must,P1,In Progress,• Approved by an admin • Applicant confirms they are 18+; under-18s blocked • Error copy uses {min_age}
-PTR-02,"F14, F30",Joining,Terms and payout details,Web,Must,P1,Not Started,"• Bank, PayPal or Students' Union account • Terms version saved • Material or adverse changes notified 30 days ahead (email + inbox); minor clarifications and urgent legal/security updates may apply immediately"
+PTR-02,"F14, F30",Joining,Terms and payout details,Web,Must,P1,In Progress,"• Bank, PayPal or Students' Union account • Terms version saved • Material or adverse changes notified 30 days ahead (email + inbox); minor clarifications and urgent legal/security updates may apply immediately"
 PTR-03,F14,Codes,"Code, link and QR",Web+Backend,Must,P1,Not Started,• Can be paused • Link passes ?ref= into sign-up with no referral cookie
 PTR-04,F14,Earnings,Earning rules,Backend,Must,P1,Not Started,• 5p + 5p • Paid from city revenue • Second 5p only if the first redemption is within 12 months of sign-up • Budget-queued earnings still unpaid 12 months after hold_until lose cash eligibility (expired_converted) and convert to priority non-cash reward eligibility
 PTR-05,F14,Dashboard,Partner dashboard,Web,Must,P1b,Not Started,"• Sign-ups and earnings (aggregate counts kept after decoupling) • Held, rejected and expired_converted earnings shown with appeal option"

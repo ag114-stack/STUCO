@@ -8,6 +8,69 @@
 
 Every row is Not Started unless it is marked In Progress, Done or Cancelled. Cancelled rows are kept so IDs don't change. A row moves to In Progress, and later Done, inside the PR that implements it. **Done** is used only when every acceptance criterion is met by what is built and tested; a row whose backend is complete but whose app, portal or admin screen is not stays **In Progress**.
 
+Stage G (backend completion: `0022_stage_g_support.sql` and 20 Edge Functions, 2026-12-09; [ADR-020](../decisions/adr/ADR-020-stage-g-backend-contracts.md)). 4 rows set to **Done** and 45 to **In Progress**; INF-20 and INF-49 move from In Progress to Done.
+
+**Done** (pure backend rows, fully built and tested):
+
+| ID | Requirement | What is built |
+| ----- | ----- | ----- |
+| INF-49 | Error catalogue, shared Edge harness and health check | 157 codes in `errors.ts` and API Part 1 §2 (drift-tested both ways), copy or a presentation for every code (`{min_age}`, `{max}`, `{days}` filled from `details`), the founder decisions §3.1 codes, retired codes listed, 413 and 403 statuses; the `_shared` harness and `health` from Stages E–F. The founder reviews the copy before launch (OQ-GAP-39) |
+| INF-10 | Affiliate tracking | `affiliate-click`: `svc_affiliate_click` issues the click id; `svc_online_offer_click` for online offers; `kill_affiliate` switch |
+| INF-20 | Deletion and export | Deletion end to end (Stage F) plus the admin `data-export` (24-hour signed link, `exports` bucket, removed at expiry and on account deletion). Self-service export is P1b (OQ-SCOPE-20) |
+| BP-45 | 48-hour reply deadline | `job_case_deadlines`: reminders at 24 h and 4 h before the deadline, escalation with an audit row, `admin.case_escalated` emails and the `admin:queue` relay broadcast |
+
+**In Progress** (backend built and tested; screens or other parts still to build):
+
+| ID | Requirement | What is built | Still to do |
+| ----- | ----- | ----- | ----- |
+| STU-05 | Referral code | `referral-attach` (once, within 7 days, never changed); `profile-bootstrap` drops a badly formatted code instead of refusing sign-up | Web and app screens, attribution notice |
+| STU-36 | Waitlist | `waitlist-join` (guests with CAPTCHA, explicit unticked launch-alert opt-in logged in `consent_records`) | Web and app screens; guest retention (OQ-LEG-13) |
+| STU-37 | Suggest a business | `waitlist-join` `suggest`, merged by place id (`lead_suggestions`) | App and web screens |
+| STU-38 | Brands & Online | `affiliate-click` (tracked links) | Brands & Online screens and disclosures |
+| STU-39 | Deal page | Page loader `get_offer_detail` | App and web deal page |
+| STU-40 | Brand page, or combined page for one location | Page loader `get_brand_page` | App and web brand page |
+| STU-58 | Report an issue | `report-create` (Stage F); `media-sign` case photos into the private `case-attachments` bucket, orphan photos purged | App and web report screens |
+| STU-60 | My reports | `get_my_reports` | App screen |
+| STU-71 | Branch page | Page loader `get_branch_page` | App and web branch page |
+| STU-83 | In-app analytics opt-in control | `set_analytics_consent` (logged in `consent_records`; direct writes refused), consent-gated `_shared/analytics.ts` | Settings toggle, sign-up opt-in, PostHog start-up in the apps |
+| BP-06 | Find on Google Maps | `places-proxy` autocomplete and details (anonymous wizard sessions allowed) | Portal wizard step |
+| BP-07 | Enter details by hand | `places-proxy` for the map pin; `branch_location_required` for a branch without coordinates | Portal manual-entry form |
+| BP-17 | Profile filled in from Google | `places-proxy` details mapped to the branch fields | Portal pre-fill |
+| BP-18 | Brand profile editor | `media-sign` signed Cloudinary uploads (brand images owner only) | Portal editor and cropper |
+| BP-24 | Roles and which tool each uses | Manager invites, `team-remove`, manager scope on devices, content and appeals; staff devices refused by every new business function | Portal and app screens |
+| BP-25 | Invite managers | `invite-send` `manager` kind (all or chosen branches, 7 days), `invite-accept` | Portal team screens |
+| BP-27 | How staff check it | `redemption_mode` on offers and businesses (default `both`); `swipe_not_allowed` | Portal method picker |
+| BP-32 | Overall and per-branch limits | Per-branch daily limit pre-check in `offer_block_reason` (`daily_limit_branch`) on top of the enforcement in `redeem_offer` | Portal limit fields |
+| BP-39 | Editing a live offer | `offer-live-edit` (version check, review of text and image changes, `end_now`) | Portal and app screens |
+| BP-78 | Managers create content for their branches | Manager branch scope in the content RPCs; `team-remove` keeps their content | Portal and app branch picker |
+| BP-81 | Created by and edited by | `created_by` / `last_edited_by` recorded by the server and kept (set to null) when the person is deleted | "Created by me" filter in the portal |
+| BP-91 | Reuse and copy to other branches | `duplicate_offer` (within the caller's scope, `p_client_ref`) | Portal and app screens |
+| BP-95 | Manual stamp corrections | `stamp-correct` (reason required, audited) | Portal and app screens |
+| BA-14 | Undo | `undo` (`svc_undo`, within the undo window) | Business app button |
+| BA-16 | Today's activity | `get_device_today` (per device, or per branch for owner and manager phones) | Business app screen |
+| BA-18 | Training mode | Test QR in `scan` / `scan-action` (`svc_training_action`; never counted) | Business app screen |
+| BA-20 | Quick changes | `set_offer_paused`, `set_template_paused`, end through `offer-live-edit`; owner any branch, manager own branches, staff never | Business app screen |
+| BA-22 | Issues inbox | `get_business_cases` (the caller's branches) and `get_business_decisions` | Business app screen |
+| BA-29 | Correct stamps | `stamp-correct` | Business app screen |
+| BA-32 | Business app analytics opt-in | `business_users.analytics_opt_in`, `set_analytics_consent('business', …)` logged in `consent_records`; staff devices never send | Business app toggle |
+| ADM-07 | Version history | `admin-restore` (`admin_restore_version`) | Admin screen |
+| ADM-26 | Create profiles and claim invites | `admin-business-create`, `admin-business-import` (inline CSV, dry run) | Admin screens |
+| ADM-27 | Ownership checks | WhatsApp claim flag (`ownership_check_required`) and `admin_mark_owner_verified` | Admin screen |
+| ADM-29 | Leads list | `lead_suggestions` and suggestion counts on `leads` | Admin screen |
+| ADM-31 | City status and Student Guarantee | `admin-city-launch-date` and the hourly `billing_schedule_shift` job (Year 1 and the Guarantee Date shift) | Admin screen |
+| ADM-33 | Waitlists | `admin_send_waitlist_launch_alert` and the `waitlist.launch_alert` email (opted-in entries only) | Admin screen; notified only after delivery (OQ-GAP-105) |
+| ADM-47 | Apply the Student Guarantee (P1b) | Job and `guarantee_extend` built and tested, behind `guarantee_automation` (default off) | Switch on in P1b; manual at launch |
+| ADM-66 | Online offer manager | Click ids and online clicks recorded; clicks anonymised after 36 months (`0015`) | `affiliate-import` and the admin screen (OQ-SCOPE-25) |
+| ADM-69 | Add branches | Admin `branch-create` (aal2 super_admin or sales) and the `branch.added_by_stuco` email to owners | Admin screen |
+| ADM-76 | Locked-out owner recovery | `admin-owner-recovery` (super_admin, aal2; clears login methods and sessions, audited); runbook §9.8 | Admin screen; staging check (OQ-VER-38) |
+| INF-17 | Cookie banner | Business and partner analytics opt-in columns and `set_analytics_consent` (the consent store for the portal and partner pages) | The banner itself (web stage) |
+| INF-24 | Images | `media-sign`: signed Cloudinary uploads with server-chosen folder, id and preset | Image host check on saved URLs (OQ-GAP-98) |
+| INF-28 | Monitoring and backups | Sentry in `_shared` (zero-dependency, scrubbed, 5xx only) | Uptime monitoring, backups and alerts (D55); staging check (OQ-VER-39) |
+| INF-48 | Budget queue expiry (P1b) | Job built and tested, behind `partner_budget_expiry` (default off) | Switch on in P1b |
+| PTR-02 | Terms and payout details | `partner-payout-details` (encrypted; reads show `method` and `last4` only) | Partner web form, terms version |
+
+Already In Progress and still In Progress after Stage G, with more built: STU-49 (redemption modes), STU-82 (`student-device-revoke`), BA-03 (managers on device functions), BP-13 (admin business create), BP-21 (`branch-set-status`), BP-104 (decision list and appeal info, admin email), BP-106 (P1b: behind `location_billing_auto`, default off; manual invoice queue), INF-27 (launch-date schedule shift), INF-42 (server capture through `_shared/analytics.ts`). Not changed: ADM-50 (payout details are stored, but admin payouts and `partner-payout-export` are not built, OQ-SCOPE-25), STU-17 (P1b; `resend-webhook` logs university bounces only), STU-43 and BP-99 (screens and the sign-up choice only), and the NTF rows (the six new notification types extend the `notify` registry of NTF-03).
+
 Founder decisions 2026-12-08 (PRQ v11.1; [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)):
 
 - **New rows:** INF-49 Error catalogue, shared Edge harness and health check (**In Progress**: the harness, catalogue and `health` were built in Stages E–F; full user copy is outstanding) · BA-32 Business app analytics opt-in · ADM-76 Locked-out owner recovery.

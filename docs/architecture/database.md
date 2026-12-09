@@ -7,7 +7,7 @@
 | Topic | Decision |
 | ----- | ----- |
 | Auth | Supabase `auth.users`. Each person or device has a row in one of: `profiles` (students and members), `business_users` (owners and managers), `staff_devices` (anonymous auth users), `admin_users` or `partner_users`. One auth user can be both a student and a business user |
-| Staff devices | Each device signs in **anonymously** and is then linked to one branch with the 60 s single-use QR. RLS treats it as a staff device |
+| Staff devices | Each device signs in **anonymously** and is then linked to one branch with the 60 s single-use QR. RLS treats it as a staff device. Since `0022` (Stage G review 2) `staff_devices.auth_user_id` is nullable with `ON DELETE SET NULL`: revoking a device deletes its Auth user but keeps the device row (name, branch, `revoked_at`), and a trigger revokes any device whose Auth user goes, so redemptions, stamps and rewards stay attributable to the device |
 | Schemas | `public` is visible to the API and protected by RLS. `private` holds secrets and internal tables and is never exposed through the API: clients get `USAGE` only, with no table grants (C7). `extensions` holds PostGIS, pg_trgm and so on |
 | Keys | `uuid` with `gen_random_uuid()`. Short readable codes where people type them (member code, partner code) |
 | Money | Integer **minor units** (pence, rappen, paise) plus `currency char(3)` |
@@ -20,6 +20,10 @@
 | Adjustable values | `settings` (D01–D62 + D38a plus operational keys). `client_visible` marks the ones the apps can read (C13) |
 | Writes | Redemptions, stamps, cards, earnings, billing and cases are **written only by `SECURITY DEFINER` RPCs** called from Edge Functions. Clients have no write grants on them |
 | Permissions | RLS helpers check tables, not token claims, so removing someone takes effect immediately (ADR-006) |
+| Redemption method (`0022`) | `offers.redemption_mode` and `businesses.default_redemption_mode` (`swipe`, `staff_scan`, `both`, `code`; default `both`, D11) are the source of truth. `check_method` keeps the detail (`till_code`, `online_link`, `online_code` for `code`) and a CHECK keeps the two consistent. `allow_swipe` is deprecated and kept in sync by trigger for older readers (ADR-019, OQ-GAP-82) |
+| Broadcasts (`0022`) | No function (re)created in `0022` broadcasts from SQL: RPCs return `_broadcasts` for the Edge Function to send after commit, and pg_cron jobs use the relay to `cron-dispatch` (D75). Clients can only **receive** on private channels, through SELECT-only Realtime Authorization policies |
+| Consent columns (`0022`) | `analytics_opt_in` on `profiles`, `business_users` and `partner_users` can only be changed through `set_analytics_consent`, which also writes `consent_records`; a direct write fails (42501). Server-side capture reads them through `svc_analytics_identity` |
+| Foreign keys to `auth.users` (`0022`) | Every reference is `ON DELETE CASCADE` or `ON DELETE SET NULL` (none is NO ACTION or RESTRICT; a pgTAP drift guard enforces it), so account deletion and the weekly staff-user clean-up never fail on a foreign key |
 
 ## 2. ERD (P1 + P1b, all migrations)
 
@@ -215,6 +219,108 @@ erDiagram
   }
 ```
 
+## ERD additions (Stage G: migration 0022)
+
+New tables and new columns on existing tables. Only the new columns are shown. Private tables (`private.*`) are never exposed through the API.
+
+```mermaid
+erDiagram
+  LEADS ||--o{ LEAD_SUGGESTIONS : "merged suggestions"
+  AUTH_USERS ||--o{ LEAD_SUGGESTIONS : "suggests (null for guests)"
+  SUBSCRIPTIONS ||--o| FP_REFUND_ELIGIBILITY : "D28 refund flag"
+  BUSINESSES ||--o{ FP_REFUND_ELIGIBILITY : ""
+  CITIES ||--o{ FP_REFUND_ELIGIBILITY : ""
+  SUBSCRIPTIONS ||--o| BILLING_SCHEDULE_SHIFTS : "renewal schedule to move"
+  BRANCHES ||--o{ TRAINING_SESSIONS : "practice scans"
+  STAFF_DEVICES ||--o{ TRAINING_SESSIONS : ""
+  PARTNERS ||--o| PARTNER_PAYOUT_DETAILS : "encrypted"
+
+  LEAD_SUGGESTIONS {
+    uuid id PK
+    uuid lead_id FK
+    uuid user_id FK "cascade with the student; null for guests"
+    text reason "why you love it, 1 to 500 chars"
+    text source "student_app or web"
+  }
+  FP_REFUND_ELIGIBILITY {
+    uuid subscription_id PK
+    timestamptz published_launch_at_purchase
+    timestamptz launch_at "the move that made it eligible"
+    timestamptz window_opens_at "purchase date plus 60 days"
+    timestamptz window_closes_at "launch plus 14 days"
+    timestamptz cleared_at "a later move undid it"
+  }
+  BILLING_SCHEDULE_SHIFTS {
+    bigint id PK "private"
+    uuid subscription_id FK
+    text stripe_schedule_id
+    text status "pending, done, failed, skipped"
+    int generation "bumped on every re-queue"
+    text last_error_code "scrubbed code only"
+  }
+  DATA_EXPORTS {
+    uuid id PK "private"
+    uuid user_id "no FK on purpose"
+    text path "exports/data/user/id.json"
+    uuid requested_by "admin, no FK"
+    timestamptz ready_at
+    timestamptz expires_at "ready plus 24 h"
+  }
+  TRAINING_SESSIONS {
+    uuid id PK "private, never counted"
+    uuid scanner_auth_id FK
+    smallint actions_used
+    jsonb stamps "practice stamps only"
+    timestamptz expires_at
+  }
+  BUSINESS_IMPORT_JOBS {
+    uuid id PK "private"
+    uuid actor_id FK "set null"
+    text file_hash "SHA-256 of the parsed rows"
+    boolean dry_run
+    jsonb errors "row, field, message; never cell values"
+  }
+  RESEND_EVENTS {
+    text id PK "private, Svix message id"
+    text type
+    timestamptz processed_at
+    text error "scrubbed code only"
+  }
+  PARTNER_PAYOUT_DETAILS {
+    text method "bank, paypal, students_union"
+    text last4 "safe to show"
+  }
+  OFFERS {
+    redemption_mode redemption_mode "default both"
+  }
+  BUSINESSES {
+    redemption_mode default_redemption_mode "default both"
+    boolean ownership_check_required "WhatsApp claim flag (ADM-27)"
+    text ownership_check_reason
+    text client_ref "admin-business-create idempotency"
+  }
+  INVITES {
+    text channel "email or whatsapp_link (private)"
+    boolean email_mismatch
+  }
+  BUSINESS_USERS {
+    boolean analytics_opt_in "default false (D59)"
+    timestamptz analytics_opt_in_at
+  }
+  PARTNER_USERS {
+    boolean analytics_opt_in "default false (D59)"
+    timestamptz analytics_opt_in_at
+  }
+  PUNCH_CARD_TEMPLATES {
+    text paused_by "business, stuco or system"
+  }
+  LEADS {
+    int suggestion_count
+  }
+```
+
+Also new in `0022`: the read-only admin view `v_admin_fraud_flags` over `fraud.*` rows of `audit_log`; `v_public_offers` gains `redemption_mode`; `private.branch_billing_charges` accepts the `manual_invoice` claim (BP-106 flag off); `private.storage_deletions` accepts the `exports` bucket and the `export_expiry` reason; the private Storage buckets `case-attachments` and `exports` ([backend §6.7](backend-supabase.md#67-storage-buckets)). `private.resend_events` was planned for `0021` and lands in `0022`.
+
 ## How access works (summary)
 
 | Rule | Detail |
@@ -246,12 +352,16 @@ erDiagram
 | `cases`, `case_messages` | — | S (student-visible) | R | R B (issues) | — | ✅ | — |
 | Favourites, follows, mutes, preferences, interests | — | S ✅ | — | — | — | — | — |
 | Partners, referrals, earnings, payouts | — | — | — | — | — | R / finance ✅ | S |
+| Payout details (`private.partner_payout_details`) | — | — | — | — | — | RPC `get_partner_payout_details` (super, finance): method and last 4 only | RPC: the lead writes through `partner-payout-details`; members read method and last 4 only (`get_partner_payout_details`) |
 | Subscriptions, invoices | — | — | R | — | — | R (finance) | — |
 | `notifications` (inbox) | — | S (mark read) | S | S | — | — | — |
 | `audit_log` | — | — | — | — | — | super/finance R, others own actions | — |
 | `content_versions` | — | — | R | R | — | R | — |
 | `appeals` | — | — | R (own business) | R (with issues permission) | — | ✅ (super, moderator, support, sales) | R (own) |
 | `privacy_complaints` | — | RPC (submit only) | — | — | — | ✅ (super, support) | — |
+| `lead_suggestions` (`0022`) | — | RPC (`waitlist-join` only) | — | — | — | R and delete (super, sales) | — |
+| `fp_refund_eligibility` (`0022`) | — | — | — | — | — | R (super, finance, sales); written only by `admin_set_city_launch_date` | — |
+| Analytics opt-in columns (`0022`) | — | RPC `set_analytics_consent` | RPC | RPC | — | — | RPC |
 | `service_role` | Bypasses RLS (Edge Functions, cron) |  |  |  |  |  |  |
 
 ## Keeping and anonymising data (D50)
@@ -268,6 +378,16 @@ erDiagram
 | Punch cards and stamps | `punch_cards`, `stamps` | While the business exists | Account deletion sets `user_id` to null (C19) | No personal data once unlinked. Closing the business expires stamps and unclaimed rewards immediately (D31, `svc_close_business`) |
 | Closed cases, reports, messages | `cases` and children | **24 months after closing** | `job_retention`, after photos are removed | Account deletion blanks the student's comments and messages immediately |
 | Report photos | Storage `case-attachments` | With the case | `retention_storage` (cron-dispatch) | Deleted before the case row |
+| Orphan report photos (`0022`) | Storage `case-attachments` | **24 h** after upload if no report references them | `retention_storage` (`svc_queue_retention_storage` step 3) | A signed upload from `media-sign` that never became a report |
+| Admin data exports (`0022`) | Storage `exports`, `private.data_exports` | **24 h** after the file is ready (1 h if the export never finished), plus at most one daily `retention_storage` run | `retention_storage` (`svc_queue_retention_storage` step 2, reason `export_expiry`); account deletion queues them at once | The row has no foreign key to the person, so the file is still found and purged after the account is deleted |
+| Resend webhook ledger (`0022`) | `private.resend_events` | **30 days** after processing | Purged by `svc_claim_resend_event` on later deliveries (up to 500 rows per claim) | Svix message id and event type only, never an address |
+| Training sessions (`0022`) | `private.training_sessions` | **1 h** after expiry | Purged by `svc_open_training_session` | Practice scans with no student; never counted |
+| Launch-date schedule moves (`0022`) | `private.billing_schedule_shifts` | While the subscription exists | Cascade with the subscription | Ids, status and scrubbed error codes only |
+| Delayed-launch refund flags (`0022`) | `fp_refund_eligibility` | While the subscription exists | Cascade with the subscription | Ids and dates only (D28). The refund itself is manual at launch (ADM-75 P1b) |
+| Business import jobs (`0022`) | `private.business_import_jobs` | ⚠️ No period set | Not deleted automatically | Counts and `{row, field, message}` only: the CSV (with contact emails) is never stored. A retention period still needs deciding |
+| Partner payout details | `private.partner_payout_details` | While the partner exists | Removed by `svc_prepare_account_deletion` when the deleted person was a personal partner (individual or ambassador, or the only lead); the partner's contact email is then replaced and social links emptied (`0022`) | Encrypted with the Vault key `partner_details_key`; `method` and `last4` are kept in clear for reads. The partners audit trigger no longer copies `contact_email` or `social_links` |
+| Business suggestions (`0022`) | `lead_suggestions` | While the student account exists | Cascade with the student; admins may delete | The "why you love it" text lives here, not on `leads` |
+| Guest waitlist entries | `waitlist` (guest rows) | ⚠️ No period set | Not deleted automatically | Recorded as OQ-LEG-13 (founder decision); consent rows move to the student when a guest signs up. A guest entry under a student's own proven login email is exported with that student and deleted with their account (Stage G review 2) |
 | Rejected ID photos (P2) | Storage `id-photos` | **30 days** | `retention_storage` | Approved photos are kept until the account is deleted (STU-16) |
 | Verifications | `verifications` | While the account exists | Deleted with the account | One row per attempt |
 | Verification codes | `private.verification_codes` | Until used, or 1 day | Deleted when used, otherwise purged | Only a peppered hash is stored |
@@ -298,7 +418,7 @@ erDiagram
 1. **Request:** `account-delete` sets `status = 'pending_deletion'` and `deletion_requested_at = now()`. The account is hidden at once, because `is_student()` and the RLS helpers require `status = 'active'`.
 2. **Cancel window:** if the user logs in within 7 days, the access-token hook cancels the deletion through `svc_cancel_account_deletion`, which restores the status held before the request (`0021`); `account-delete-cancel` does the same from Settings.
 3. **Day 7:** `job_account_deletion_finalise` sends the ids to `cron-dispatch`, which for each user:
-   * calls `svc_prepare_account_deletion(user)`, which records the Storage objects in `private.storage_deletions` and the `analytics_id` in `private.analytics_deletions`, and deletes the objects it returns (a failure stays in the ledger for `retention_storage`)
+   * calls `svc_prepare_account_deletion(user)`, which records the Storage objects in `private.storage_deletions` and the `analytics_id` in `private.analytics_deletions`, deletes guest waitlist entries under the person's proven login email, and deletes the objects it returns (a failure stays in the ledger for `retention_storage`). An admin export still uploading at that moment is cancelled when it lands. A partner-only account (no profile, no business membership) cannot be deleted yet (OQ-GAP-111)
    * deletes the person in **PostHog** by `analytics_id` (person delete API) and confirms the ledger row (⚠️ check PostHog's deletion API; PostHog is never called at request time, ADR-018 decision E). **Sentry** is not called: Edge and app events never carry a user id or other personal data (CLAUDE.md rule 3), so nothing is linked to the person there
    * deletes the Auth user (`auth.admin.deleteUser`), and the foreign keys handle the rest
    * removes the address from Resend contacts or lists if any exist

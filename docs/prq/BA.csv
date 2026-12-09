@@ -12,22 +12,22 @@ BA-10,F11,Scan,Choose what to redeem (ID QR),Biz App,Must,P1,In Progress,• Una
 BA-11,F11,Scan,Record the redemption,Backend,Must,P1,Done,• Counted once only
 BA-12,F07,Scan,Add stamps,Biz App,Must,P1,In Progress,• Only devices linked to that branch
 BA-13,F07,Scan,Redeem a reward,Biz App,Must,P1,In Progress,• Staff scan only • Allowed on frozen reward_ready cards until reward_grace_until (30 days after Loyalty off) • Blocked on business closure
-BA-14,F07,Scan,Undo,Biz App,Should,P1,Not Started,• Within the owner's undo window
+BA-14,F07,Scan,Undo,Biz App,Should,P1,In Progress,• Within the owner's undo window
 BA-15,F11,Scan,Stamps while offline,Biz App,Could,P2,Not Started,• Synced later
-BA-16,F11,Scan,Today's activity,Biz App,Should,P1,Not Started,• Per device
+BA-16,F11,Scan,Today's activity,Biz App,Should,P1,In Progress,• Per device
 BA-17,F11,Scan,Error messages,Biz App,Must,P1,Not Started,• Table in F11
-BA-18,F11,Scan,Training mode,Biz App,Should,P1,Not Started,• Test scans not counted
+BA-18,F11,Scan,Training mode,Biz App,Should,P1,In Progress,• Test scans not counted
 BA-19,F28,Scan,Check unique codes,Biz App,Should,P2,Not Started,• Mark as redeemed
-BA-20,F10,Manage,Quick changes,Biz App,Should,P1,Not Started,"• Pause, resume or end • Owner: any branch • Manager: own branches • Staff: never"
+BA-20,F10,Manage,Quick changes,Biz App,Should,P1,In Progress,"• Pause, resume or end • Owner: any branch • Manager: own branches • Staff: never"
 BA-21,F15,Manage,Business inbox,Biz App,Must,P1,Not Started,"• Reports, edits, sold out"
-BA-22,F08,Manage,Issues inbox,Biz App,Must,P1,Not Started,• Their branches
+BA-22,F08,Manage,Issues inbox,Biz App,Must,P1,In Progress,• Their branches
 BA-23,F23,Manage,Stats,Biz App,Should,P1,Not Started,"• Day, week, month"
 BA-24,F25,Manage,Request a notification,Biz App,Could,P2,Not Started,• Rules as in F25
 BA-25,F27,Manage,Boost,Biz App,Could,P2,Not Started,• Same as BP-47
 BA-26,F22,Manage,Help,Biz App,Should,P1,Not Started,"• Articles, WhatsApp"
 BA-27,F36,Manage,Quick Create in the app,Biz App,Must,P1,Not Started,• Owner: any branch • Manager: their branches
 BA-28,F18,Manage,Tabs by role,Biz App,Must,P1,Not Started,• Scan / Offers / Issues / Stats / More
-BA-29,F07,Manage,Correct stamps,Biz App,Should,P1,Not Started,• Reason required • Logged
+BA-29,F07,Manage,Correct stamps,Biz App,Should,P1,In Progress,• Reason required • Logged
 BA-30,F35,Manage,Edit branch profile,Biz App,Must,P1,Not Started,• Within the person's permissions
 BA-31,F07,Scan,Several stamps per scan,Biz App,Must,P1,In Progress,"• +1/+2/+3, up to the owner's maximum"
-BA-32,"F11, F30",Privacy,Business app analytics opt-in,Biz App,Must,P1,Not Started,"• Owners/managers: toggle, default Off • Staff devices never send analytics • Logged in consent_records"
+BA-32,"F11, F30",Privacy,Business app analytics opt-in,Biz App,Must,P1,In Progress,"• Owners/managers: toggle, default Off • Staff devices never send analytics • Logged in consent_records"
