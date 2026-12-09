@@ -2,7 +2,7 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { RATE_LIMITS, rateLimitKey } from "@stuco/core/constants/index.ts";
-import { createTestHarness, sqlError, type TestHarness } from "../_shared/testing/mod.ts";
+import { broadcastCalls, createTestHarness, sqlError, type TestHarness } from "../_shared/testing/mod.ts";
 import { handler, options } from "./handler.ts";
 
 const BUSINESS = "5f4e0c4c-9b99-4a7d-8e96-5d5d6f2c4e05";
@@ -231,4 +231,75 @@ Deno.test("appeal-submit: an unexpected RPC shape is a 500", async () => {
   const res = await t.invoke(options, handler, { body: businessAppeal, user: owner });
   assertEquals(res.status, 500);
   assertEquals(res.error?.code, "internal_error");
+});
+
+// ---------- Admin queue broadcast from the Edge layer (D75; rulings R4/R5, SCC-C2) ----------
+
+function stubSubmitWithBroadcast(t: TestHarness) {
+  t.db.onRpc("svc_submit_appeal", () => ({
+    appeal_id: APPEAL,
+    status: "submitted",
+    reply_due_at: "2027-10-15T09:30:00.123456+00:00",
+    decision_at: "2027-09-30T12:00:00+00:00",
+    _broadcasts: [
+      {
+        topic: "admin:queue",
+        event: "queue_changed",
+        payload: { entity: "appeal", id: APPEAL },
+        private: true,
+      },
+    ],
+  }));
+}
+
+Deno.test("appeal-submit: _broadcasts is sent once after the RPC, never stored or returned", async () => {
+  using t = createTestHarness();
+  const owner = t.db.addUser();
+  stubSubmitWithBroadcast(t);
+  const key = crypto.randomUUID();
+  const res = await t.invoke(options, handler, { body: businessAppeal, user: owner, idempotencyKey: key });
+  assertEquals(res.status, 201);
+  assertEquals(res.data, {
+    appeal_id: APPEAL,
+    status: "submitted",
+    reply_due_at: "2027-10-15T09:30:00.123Z",
+  });
+  assertEquals(t.db.broadcasts, [
+    {
+      topic: "admin:queue",
+      event: "queue_changed",
+      payload: { entity: "appeal", id: APPEAL },
+      private: true,
+    },
+  ]);
+  assertEquals(broadcastCalls(t.net).length, 1);
+  assertEquals(t.db.broadcastRequests[0]?.role, "service");
+  const stored = JSON.stringify([...t.db.idempotency.values()]);
+  assert(!stored.includes("_broadcasts") && !stored.includes("queue_changed"));
+
+  const replay = await t.invoke(options, handler, { body: businessAppeal, user: owner, idempotencyKey: key });
+  assertEquals(replay.meta?.replayed, true);
+  assertEquals(broadcastCalls(t.net).length, 1); // no second broadcast on a replay
+  assertEquals(t.db.rpcCalls("svc_submit_appeal").length, 1);
+});
+
+Deno.test("appeal-submit: a Realtime outage never fails the appeal", async () => {
+  using t = createTestHarness();
+  const owner = t.db.addUser();
+  stubSubmitWithBroadcast(t);
+  t.db.setBroadcastFailure(503);
+  const res = await t.invoke(options, handler, { body: businessAppeal, user: owner });
+  assertEquals(res.status, 201);
+  assertEquals(t.db.broadcasts.length, 0);
+});
+
+Deno.test("appeal-submit: no broadcast when SQL refuses", async () => {
+  using t = createTestHarness();
+  const owner = t.db.addUser();
+  t.db.onRpc("svc_submit_appeal", () => {
+    throw sqlError("not_allowed");
+  });
+  const res = await t.invoke(options, handler, { body: businessAppeal, user: owner });
+  assertEquals(res.status, 403);
+  assertEquals(broadcastCalls(t.net).length, 0);
 });

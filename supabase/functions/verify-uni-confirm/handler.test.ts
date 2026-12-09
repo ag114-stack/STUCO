@@ -1,6 +1,7 @@
 // Unit tests for `verify-uni-confirm` (API Part 1 §4.6). RPCs and reads are stubbed by the fake.
 
 import { assert, assertEquals } from "@std/assert";
+import { toUtcZ } from "@stuco/core/time/index.ts";
 import { createTestHarness, sqlError, type TestHarness, type TestUser } from "../_shared/testing/mod.ts";
 import { handler, options } from "./handler.ts";
 
@@ -46,7 +47,7 @@ Deno.test(
     assertEquals(res.data, {
       ok: true,
       tier: "verified_student",
-      expires_at: EXPIRES,
+      expires_at: toUtcZ(EXPIRES),
       first_visit_offers_nearby: 2,
     });
     const confirm = t.db.rpcCalls("svc_confirm_uni_code")[0];
@@ -102,7 +103,7 @@ Deno.test("verify-uni-confirm: SQL refusals map to the §2.2 codes", async () =>
   const cases: [string, number][] = [
     ["code_expired", 422],
     ["too_many_attempts", 429],
-    ["email_in_use", 409],
+    ["university_email_in_use", 409],
     ["not_found", 404],
   ];
   for (const [code, status] of cases) {

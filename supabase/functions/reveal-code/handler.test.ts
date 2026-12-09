@@ -470,3 +470,81 @@ Deno.test("valid-times: formatting", () => {
   assertEquals(formatValidTimes([{ days: ["xyz"], from: "1", to: "2" }]), null);
   assertEquals(formatValidTimes(null), null);
 });
+
+// ---------- 0022: broadcasts from the Edge layer (D75; ruling R4) ----------
+
+const STOCK = {
+  topic: `stock:offer:${TILL}`,
+  event: "stock",
+  private: true,
+  payload: { branch_id: BRANCH, left_shared: 4, left_branch: null },
+};
+
+Deno.test(
+  "reveal-code: a counted reveal sends its stock broadcast once, never returned or stored",
+  async () => {
+    using t = harness();
+    const { student } = setUp(t);
+    t.db.onRpc("reveal_code", (args: Record<string, unknown>) => ({
+      ...revealed(args),
+      _broadcasts: [STOCK],
+    }));
+    const key = crypto.randomUUID();
+
+    const res = await t.invoke(options, handler, request(student, tillBody, { key }));
+
+    assertEquals(res.status, 200);
+    assertEquals(res.data, {
+      code: CODE,
+      counted: true,
+      redemption_id: REDEMPTION,
+      branch_name: "Branch A",
+      valid_times: "Mon–Thu 14:00–17:00",
+      copy_hint: "till",
+    });
+    assertEquals(t.db.broadcasts, [STOCK]);
+    assertEquals(t.db.broadcastRequests, [{ role: "service", count: 1 }]);
+    const stored = [...t.db.idempotency.values()][0];
+    assert(stored !== undefined && !JSON.stringify(stored.response).includes("_broadcasts"));
+
+    const replay = await t.invoke(options, handler, request(student, tillBody, { key }));
+    assertEquals(replay.meta?.replayed, true);
+    assertEquals(replay.data, res.data);
+    assertEquals(t.db.rpcCalls("reveal_code").length, 1);
+    assertEquals(t.db.broadcastRequests.length, 1);
+  },
+);
+
+Deno.test("reveal-code: a re-show (counted: false) or an SQL replay broadcasts nothing", async () => {
+  using t = harness();
+  const { student } = setUp(t);
+  t.db.onRpc("reveal_code", {
+    code: CODE,
+    counted: false,
+    redemption_id: EARLIER,
+    branch_name: "Branch A",
+    _broadcasts: [STOCK],
+  });
+  const reshow = await t.invoke(options, handler, request(student, tillBody));
+  assertEquals(reshow.status, 200);
+  assertEquals(t.db.broadcastRequests, []);
+
+  t.db.onRpc("reveal_code", (args: Record<string, unknown>) => ({
+    ...revealed(args),
+    replayed: true,
+    _broadcasts: [STOCK],
+  }));
+  const sqlReplay = await t.invoke(options, handler, request(student, tillBody));
+  assertEquals(sqlReplay.status, 200);
+  assertEquals(t.db.broadcastRequests, []);
+});
+
+Deno.test("reveal-code: a Realtime outage never fails the reveal", async () => {
+  using t = harness();
+  const { student } = setUp(t);
+  t.db.onRpc("reveal_code", (args: Record<string, unknown>) => ({ ...revealed(args), _broadcasts: [STOCK] }));
+  t.db.setBroadcastFailure("network");
+  const res = await t.invoke(options, handler, request(student, tillBody));
+  assertEquals(res.status, 200);
+  assertEquals((res.data as Record<string, unknown>)["code"], CODE);
+});

@@ -2,6 +2,7 @@
 // served by the harness fake (supabase/functions/README.md "Testing").
 
 import { assert, assertEquals, assertExists } from "@std/assert";
+import { normaliseTimestamps } from "@stuco/core/time/index.ts";
 import { createTestHarness, sqlError, type TestHarness, type TestUser } from "../_shared/testing/mod.ts";
 import { handler, options } from "./handler.ts";
 import { isStale } from "../_shared/location.ts";
@@ -93,7 +94,7 @@ Deno.test("redeem-swipe: happy path records the sample first, redeems, then link
   const res = await t.invoke(options, handler, request(student, { key }));
 
   assertEquals(res.status, 200);
-  assertEquals(res.data, payload());
+  assertEquals(res.data, normaliseTimestamps(payload()));
   assertEquals(res.meta?.replayed, undefined);
 
   const order = t.db.rpcNames().filter((n) => !n.startsWith("svc_idempotency") && n !== "svc_hit_rate_limit");
@@ -419,7 +420,7 @@ Deno.test("redeem-swipe: every other redeem_offer refusal passes through unchang
     "sold_out_branch",
     "daily_limit",
     "daily_limit_branch",
-    "swipe_disabled",
+    "swipe_not_allowed",
     "not_at_branch",
     "account_inactive",
     "not_found",
@@ -475,3 +476,68 @@ Deno.test("redeem-swipe: an unexpected RPC shape is 500 with no detail", async (
   assertEquals(res.error?.code, "internal_error");
   assertEquals(res.error?.details, undefined);
 });
+
+// ---------- 0022: broadcasts from the Edge layer (D75; ruling R4) ----------
+
+const STOCK_BROADCAST = {
+  topic: `stock:offer:${OFFER}`,
+  event: "stock",
+  private: true,
+  payload: { branch_id: BRANCH, left_shared: 9, left_branch: null },
+};
+
+Deno.test(
+  "redeem-swipe: _broadcasts is sent once after the commit and never returned or stored",
+  async () => {
+    using t = harness();
+    const { student } = setUp(t);
+    t.db.onRpc("redeem_offer", () => ({ ...payload(), _broadcasts: [STOCK_BROADCAST] }));
+    const key = crypto.randomUUID();
+    const body = { offer_id: OFFER, branch_id: BRANCH, location: location() }; // same body hash twice
+
+    const res = await t.invoke(options, handler, request(student, { key, body }));
+
+    assertEquals(res.status, 200);
+    assertEquals(res.data, normaliseTimestamps(payload()));
+    assertEquals(t.db.broadcasts, [STOCK_BROADCAST]);
+    assertEquals(t.db.broadcastRequests, [{ role: "service", count: 1 }]);
+    const call = t.net.calls.find((c) => c.url.endsWith("/realtime/v1/api/broadcast"));
+    assertExists(call?.headers.get("apikey"));
+    const stored = [...t.db.idempotency.values()][0];
+    assert(stored !== undefined && !JSON.stringify(stored.response).includes("_broadcasts"));
+
+    const replay = await t.invoke(options, handler, request(student, { key, body }));
+    assertEquals(replay.meta?.replayed, true);
+    assertEquals(replay.data, res.data);
+    assertEquals(t.db.broadcastRequests.length, 1);
+    assertEquals(t.db.rpcCalls("redeem_offer").length, 1);
+  },
+);
+
+Deno.test("redeem-swipe: a Realtime outage never fails the redemption", async () => {
+  for (const failure of [500, "network"] as const) {
+    using t = harness();
+    const { student } = setUp(t);
+    t.db.onRpc("redeem_offer", () => ({ ...payload(), _broadcasts: [STOCK_BROADCAST] }));
+    t.db.setBroadcastFailure(failure);
+    const res = await t.invoke(options, handler, request(student));
+    assertEquals(res.status, 200);
+    assertEquals(res.data, normaliseTimestamps(payload()));
+  }
+});
+
+Deno.test(
+  "redeem-swipe: swipe_not_allowed (staff_scan offer, 0022) passes through with no fallback",
+  async () => {
+    using t = harness();
+    const { student } = setUp(t);
+    t.db.onRpc("redeem_offer", () => {
+      throw sqlError("swipe_not_allowed");
+    });
+    const res = await t.invoke(options, handler, request(student));
+    assertEquals(res.status, 422);
+    assertEquals(res.error?.code, "swipe_not_allowed");
+    assertEquals(res.error?.details?.["fallback"], undefined);
+    assertEquals(t.db.broadcasts, []);
+  },
+);

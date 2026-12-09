@@ -1,6 +1,7 @@
 // Unit tests for `device-register` (API Part 1 §4.7). The RPC is stubbed by the harness fake.
 
 import { assert, assertEquals } from "@std/assert";
+import { normaliseTimestamps } from "@stuco/core/time/index.ts";
 import { createTestHarness, sqlError } from "../_shared/testing/mod.ts";
 import { handler, options } from "./handler.ts";
 
@@ -32,7 +33,7 @@ Deno.test(
     const res = await t.invoke(options, handler, { body, user, headers });
 
     assertEquals(res.status, 200);
-    assertEquals(res.data, { ...RESULT, qr: { window_s: 30, tolerance: 1 } });
+    assertEquals(res.data, normaliseTimestamps({ ...RESULT, qr: { window_s: 30, tolerance: 1 } }));
     assertEquals(res.headers.get("Cache-Control"), "no-store");
     const call = t.db.rpcCalls("svc_register_device")[0];
     assertEquals(call?.role, "service");

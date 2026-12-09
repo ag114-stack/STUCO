@@ -482,7 +482,7 @@ Deno.test("business-signup create: repeated slug races give up with slug_taken",
     throw sqlError("slug_taken");
   });
   const res = await t.invoke(options, handler, { body: createBody(), user: owner });
-  assertEquals(res.status, 422);
+  assertEquals(res.status, 409);
   assertEquals(res.error?.code, "slug_taken");
   assertEquals(t.db.rpcCalls("svc_business_signup").length, 4);
 });

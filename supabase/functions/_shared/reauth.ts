@@ -11,9 +11,11 @@
 //     the future beyond CLOCK_SKEW_S).
 // `iat` alone is NOT used: a refresh issues a new `iat` without anyone signing in. The claims are
 // read only from a token Auth has just verified, and only to refuse, never to grant.
-// Refusal: 422 `validation_failed` on `reauth_token` (no `reauth_*` code is catalogued yet;
-// recorded as an open question). Callers run this BEFORE withIdempotency, so a refusal is never
-// stored and the same key works once the user has signed in again.
+// Refusal: 403 `reauth_required` with the catalogue copy (D74; ADR-019 §5: a refusal of an
+// authenticated caller, so 403 rather than 422). Callers run this BEFORE withIdempotency, and
+// withIdempotency never stores `reauth_required` either, so the same key works once the user
+// has signed in again. A malformed `reauth_token` (not JWT-shaped) is still 422
+// `validation_failed` from the request schema.
 
 import { z } from "zod";
 import type { RequestContext } from "./context.ts";
@@ -36,9 +38,9 @@ export const ReauthToken = z
 const AmrEntry = z.object({ method: z.string(), timestamp: z.number() });
 const ReauthPayload = z.object({ sub: z.string(), amr: z.array(z.unknown()).optional() });
 
-/** 422 on `reauth_token` with a message naming the action ("deleting your account"). */
-export function reauthRefused(message: string): ApiError {
-  return new ApiError("validation_failed", { details: { fields: { reauth_token: message } } });
+/** 403 `reauth_required` (catalogue copy: "For your security, please sign in again to continue."). */
+export function reauthRefused(): ApiError {
+  return new ApiError("reauth_required");
 }
 
 /**
@@ -73,29 +75,28 @@ export function latestSignInAt(payload: unknown): number | null {
 }
 
 /**
- * Throws 422 (`refusal` as the field message) unless `token` is the caller's own fresh sign-in.
- * Auth being unreachable is 500, never a pass.
+ * Throws 403 `reauth_required` unless `token` is the caller's own fresh sign-in. Auth being
+ * unreachable is 500, never a pass.
  */
 export async function requireFreshReauth(
   ctx: RequestContext,
   userId: string,
   token: string | undefined,
-  refusal: string,
   nowMs = Date.now(),
 ): Promise<void> {
-  if (token === undefined) throw reauthRefused(refusal);
+  if (token === undefined) throw reauthRefused();
   const { data, error } = await serviceClient(ctx).auth.getUser(token);
   if (error) {
     const status = (error as { status?: unknown }).status;
-    if (typeof status === "number" && status >= 400 && status < 500) throw reauthRefused(refusal);
+    if (typeof status === "number" && status >= 400 && status < 500) throw reauthRefused();
     throw new ApiError("internal_error", { cause: "auth getUser (reauth)" });
   }
   const payload = decodeVerifiedJwtPayload(token);
   const sub = ReauthPayload.safeParse(payload);
-  if (data.user?.id !== userId || !sub.success || sub.data.sub !== userId) throw reauthRefused(refusal);
+  if (data.user?.id !== userId || !sub.success || sub.data.sub !== userId) throw reauthRefused();
   const signedInAt = latestSignInAt(payload);
   const nowS = nowMs / 1000;
   if (signedInAt === null || nowS - signedInAt > REAUTH_MAX_AGE_S || signedInAt - nowS > CLOCK_SKEW_S) {
-    throw reauthRefused(refusal);
+    throw reauthRefused();
   }
 }

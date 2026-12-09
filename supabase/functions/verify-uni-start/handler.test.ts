@@ -1,6 +1,7 @@
 // Unit tests for `verify-uni-start` (API Part 1 §4.5). The RPC is stubbed by the harness fake.
 
 import { assert, assertEquals } from "@std/assert";
+import { normaliseTimestamps } from "@stuco/core/time/index.ts";
 import { createTestHarness, sqlError } from "../_shared/testing/mod.ts";
 import { handler, options } from "./handler.ts";
 
@@ -25,7 +26,7 @@ Deno.test("verify-uni-start: sends a code and returns the §4.5 result, never th
   const res = await t.invoke(options, handler, { body: { uni_email: `  ${EMAIL.toUpperCase()} ` }, user });
 
   assertEquals(res.status, 200);
-  assertEquals(res.data, CODE_SENT);
+  assertEquals(res.data, normaliseTimestamps(CODE_SENT));
   const call = t.db.rpcCalls("svc_start_uni_verification")[0];
   assertEquals(call?.role, "service");
   assertEquals(call?.args, { p_user: user.id, p_email: EMAIL });
@@ -49,7 +50,7 @@ Deno.test("verify-uni-start: an unknown domain is a 200 result, not an error", a
 Deno.test("verify-uni-start: SQL refusals map to the §2.2 codes", async () => {
   const cases: [string, number][] = [
     ["staff_domain", 422],
-    ["email_in_use", 409],
+    ["university_email_in_use", 409],
     ["verification_pending", 409],
     ["account_inactive", 403],
     ["invalid_email", 422],
@@ -96,7 +97,7 @@ Deno.test("verify-uni-start: replays with the same key do not send another code"
   const replay = await t.invoke(options, handler, { body: { uni_email: EMAIL }, user, idempotencyKey: key });
   assertEquals(replay.status, 200);
   assertEquals(replay.meta?.replayed, true);
-  assertEquals(replay.data, CODE_SENT);
+  assertEquals(replay.data, normaliseTimestamps(CODE_SENT));
   assertEquals(t.db.rpcCalls("svc_start_uni_verification").length, 1);
 
   const missing = await t.invoke(options, handler, {

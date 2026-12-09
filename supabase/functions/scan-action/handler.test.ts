@@ -1,6 +1,7 @@
 // Unit tests for `scan-action` (API Part 2 §7.2, §8.1, §8.2). No database or network.
 
 import { assert, assertEquals } from "@std/assert";
+import { normaliseTimestamps } from "@stuco/core/time/index.ts";
 import { createTestHarness, sqlError, type TestHarness, type TestUser } from "../_shared/testing/mod.ts";
 import { handler, options } from "./handler.ts";
 
@@ -101,7 +102,7 @@ Deno.test("scan-action: redeem confirms through svc_scan_redeem with the undo wi
   assertEquals(res.status, 200);
   assertEquals(res.data, {
     type: "redeem",
-    redemption: redemption(),
+    redemption: normaliseTimestamps(redemption()),
     undo_until: new Date(Date.parse(REDEEMED_AT) + 120_000).toISOString(),
   });
   const call = t.db.rpcCalls("svc_scan_redeem")[0];
@@ -325,7 +326,7 @@ Deno.test("scan-action: a redeem replay rebuilds the payload read-only", async (
   assertEquals(data.undo_until, new Date(Date.parse(REDEEMED_AT) + 120_000).toISOString());
   const { server_time: _a, ...rebuilt } = data.redemption;
   const { server_time: _b, ...expected } = redemption({ replayed: true });
-  assertEquals(rebuilt, expected);
+  assertEquals(rebuilt, normaliseTimestamps(expected));
   assertEquals(t.db.rpcCalls("svc_scan_redeem").length, 1);
   const read = t.db.calls.find((c) => c.kind === "select" && c.name === "redemptions");
   assertEquals(read?.role, "service");
@@ -412,4 +413,254 @@ Deno.test("scan-action: an unknown offer is left to SQL (not_found)", async () =
   const res = await t.invoke(options, handler, req(scanner, redeem));
   assertEquals(res.status, 404);
   assertEquals(res.error?.code, "not_found");
+});
+
+// ---------- 0022: broadcasts from the Edge layer (D75; ruling R4) ----------
+
+const STUDENT = "4f4f4f4f-5a5a-4b6b-8c7c-8d8d8d8d8d8d";
+
+function walletMessage(event: string, payload: Record<string, unknown>) {
+  return { topic: `wallet:user:${STUDENT}`, event, private: true, payload };
+}
+
+const STOCK_MESSAGE = {
+  topic: `stock:offer:${OFFER}`,
+  event: "stock",
+  private: true,
+  payload: { branch_id: BRANCH, left_shared: null, left_branch: 4 },
+};
+
+Deno.test(
+  "scan-action: redeem sends redemption_confirmed (private) and stock; nothing stored or returned",
+  async () => {
+    using t = createTestHarness();
+    const { scanner } = setUp(t);
+    t.db.onRpc("svc_scan_redeem", () => ({
+      ...redemption(),
+      _broadcasts: [STOCK_MESSAGE, walletMessage("redemption_confirmed", redemption())],
+    }));
+    const key = crypto.randomUUID();
+
+    const res = await t.invoke(options, handler, req(scanner, redeem, key));
+
+    assertEquals(res.status, 200);
+    assertEquals((res.data as Record<string, unknown>)["redemption"], normaliseTimestamps(redemption()));
+    assertEquals(
+      t.db.broadcasts.map((b) => [b.topic, b.event, b.private]),
+      [
+        [`stock:offer:${OFFER}`, "stock", true],
+        [`wallet:user:${STUDENT}`, "redemption_confirmed", true],
+      ],
+    );
+    assert(!JSON.stringify(res.body).includes(STUDENT));
+    const stored = [...t.db.idempotency.values()][0];
+    const storedText = JSON.stringify(stored?.response);
+    assert(
+      !storedText.includes("_broadcasts") && !storedText.includes(STUDENT) && !storedText.includes("Samira"),
+    );
+    t.logs.assertNotContains(STUDENT, "Samira");
+
+    // Same key: rebuilt from the stored record, no second RPC and no second broadcast.
+    const replay = await t.invoke(options, handler, req(scanner, redeem, key));
+    assertEquals(replay.meta?.replayed, true);
+    assertEquals(t.db.rpcCalls("svc_scan_redeem").length, 1);
+    assertEquals(t.db.broadcastRequests.length, 1);
+  },
+);
+
+Deno.test(
+  "scan-action: stamp sends stamp_added; reward sends reward_redeemed; SQL replays send nothing",
+  async () => {
+    using t = createTestHarness();
+    const { scanner } = setUp(t);
+    t.db.onRpc("svc_scan_stamp", (args) => ({
+      replayed: false,
+      action_id: args["p_action_id"],
+      cards: [{ card_id: NEXT_CARD, status: "active", stamps: 2, required: 8, reward: "Free coffee" }],
+      _broadcasts: [walletMessage("stamp_added", { template_id: TEMPLATE, cards: [] })],
+    }));
+    t.db.onRpc("svc_scan_reward", () => ({
+      replayed: false,
+      card_id: CARD,
+      cards: [],
+      _broadcasts: [walletMessage("reward_redeemed", { card_id: CARD })],
+    }));
+
+    const stamped = await t.invoke(options, handler, req(scanner, stamp));
+    assertEquals(stamped.status, 200);
+    const rewarded = await t.invoke(options, handler, req(scanner, reward));
+    assertEquals(rewarded.status, 200);
+    assertEquals(rewarded.data, { type: "redeem_reward", card_id: CARD, new_card: null });
+    assertEquals(
+      t.db.broadcasts.map((b) => b.event),
+      ["stamp_added", "reward_redeemed"],
+    );
+
+    // SQL-level replays (an earlier call with the same action id / card): no broadcast.
+    t.db.onRpc("svc_scan_stamp", () => ({
+      replayed: true,
+      cards: [{ card_id: NEXT_CARD, status: "active", stamps: 2, required: 8, reward: "Free coffee" }],
+      _broadcasts: [walletMessage("stamp_added", { template_id: TEMPLATE, cards: [] })],
+    }));
+    t.db.onRpc("svc_scan_reward", () => ({
+      replayed: true,
+      card_id: CARD,
+      _broadcasts: [walletMessage("reward_redeemed", { card_id: CARD })],
+    }));
+    await t.invoke(options, handler, req(scanner, stamp));
+    await t.invoke(options, handler, req(scanner, reward));
+    assertEquals(t.db.broadcasts.length, 2);
+    t.logs.assertNotContains(STUDENT);
+  },
+);
+
+Deno.test("scan-action: a Realtime outage never fails the action", async () => {
+  using t = createTestHarness();
+  const { scanner } = setUp(t);
+  t.db.onRpc("svc_scan_redeem", () => ({ ...redemption(), _broadcasts: [STOCK_MESSAGE] }));
+  t.db.setBroadcastFailure(503);
+  const res = await t.invoke(options, handler, req(scanner, redeem));
+  assertEquals(res.status, 200);
+});
+
+// ---------- BA-18 training mode ----------
+
+const PRACTICE_CARD = "5b1d4c3e-2f6a-5b7c-8d9e-0f1a2b3c4d5e"; // UUIDv5, as svc_training_action makes
+
+function practiceRedeem(): Record<string, unknown> {
+  return {
+    type: "redeem",
+    training: true,
+    undo_until: null,
+    redemption: redemption({
+      method: "id_scan",
+      first_name: "Sam",
+      one_time_code: "0042",
+      left_branch: null,
+    }),
+  };
+}
+
+function trainingReq(user: TestUser, action: Record<string, unknown>, key?: string) {
+  return {
+    body: { session_id: SESSION, action, training: true },
+    user,
+    ...(key === undefined ? {} : { idempotencyKey: key }),
+    client: "business-ios/1.0.0",
+  };
+}
+
+Deno.test(
+  "scan-action: training only calls svc_training_action (nothing counted, no reads, no broadcast)",
+  async () => {
+    using t = createTestHarness();
+    const { scanner } = setUp(t);
+    t.db.onRpc("svc_training_action", (args) => {
+      const action = args["p_action"] as Record<string, unknown>;
+      if (action["type"] === "redeem") return practiceRedeem();
+      if (action["type"] === "stamp") {
+        return {
+          type: "stamp",
+          training: true,
+          action_id: crypto.randomUUID(),
+          cards: [{ card_id: PRACTICE_CARD, status: "active", stamps: 2, required: 8 }],
+          reward_ready: false,
+          undo_until: null,
+        };
+      }
+      return { type: "redeem_reward", training: true, card_id: PRACTICE_CARD, new_card: null };
+    });
+
+    for (const action of [redeem, stamp, reward]) {
+      const res = await t.invoke(options, handler, trainingReq(scanner, action));
+      assertEquals(res.status, 200, action.type);
+      const data = res.data as Record<string, unknown>;
+      assertEquals(data["type"], action.type);
+      assertEquals(data["training"], true);
+    }
+    const calls = t.db.rpcCalls("svc_training_action");
+    assertEquals(calls.length, 3);
+    assertEquals(calls[0]?.role, "service");
+    assertEquals(calls[0]?.args, { p_session: SESSION, p_scanner: scanner.id, p_action: redeem });
+    assertEquals(calls[1]?.args["p_action"], stamp);
+    for (const fn of ["svc_scan_redeem", "svc_scan_stamp", "svc_scan_reward"])
+      assertEquals(t.db.rpcCalls(fn), []);
+    assertEquals(
+      t.db.calls.filter((c) => c.kind === "select" && c.name !== "app_config"),
+      [],
+    );
+    assertEquals(t.db.broadcastRequests, []);
+    assertEquals(t.db.rateLimitHits.get(`scan-action:scanner:${scanner.id}`), 3);
+    assertEquals(t.db.unhandledRpcs, []);
+  },
+);
+
+Deno.test("scan-action: a training replay returns the stored practice result without SQL", async () => {
+  using t = createTestHarness();
+  const { scanner } = setUp(t);
+  t.db.onRpc("svc_training_action", () => practiceRedeem());
+  const key = crypto.randomUUID();
+  const first = await t.invoke(options, handler, trainingReq(scanner, redeem, key));
+  const second = await t.invoke(options, handler, trainingReq(scanner, redeem, key));
+  assertEquals(first.status, 200);
+  assertEquals(second.status, 200);
+  assertEquals(second.meta?.replayed, true);
+  assertEquals(second.data, first.data);
+  assertEquals(t.db.rpcCalls("svc_training_action").length, 1);
+  assertEquals(
+    t.db.calls.filter((c) => c.kind === "select" && c.name !== "app_config"),
+    [],
+  );
+});
+
+Deno.test("scan-action: training SQL refusals pass through", async () => {
+  using t = createTestHarness();
+  const { scanner } = setUp(t);
+  const cases: [string, number][] = [
+    ["session_expired", 422],
+    ["session_exhausted", 422],
+    ["not_allowed", 403],
+    ["device_not_linked", 403],
+    ["not_found", 404],
+    ["loyalty_off", 422],
+    ["no_reward", 422],
+    ["validation_failed", 422],
+  ];
+  for (const [code, status] of cases) {
+    t.db.onRpc("svc_training_action", () => {
+      throw sqlError(code);
+    });
+    const res = await t.invoke(options, handler, trainingReq(scanner, redeem));
+    assertEquals(res.status, status, code);
+    assertEquals(res.error?.code, code);
+  }
+  t.db.onRpc("svc_training_action", () => {
+    throw sqlError("too_many_stamps", { max: 3 });
+  });
+  const tooMany = await t.invoke(options, handler, trainingReq(scanner, stamp));
+  assertEquals(tooMany.error?.code, "too_many_stamps");
+  assertEquals(tooMany.error?.details?.["max"], 3);
+});
+
+Deno.test("scan-action: a training result without training: true (or of another type) is a 500", async () => {
+  using t = createTestHarness();
+  const { scanner } = setUp(t);
+  t.db.onRpc("svc_training_action", () => ({ ...practiceRedeem(), training: undefined }));
+  const missing = await t.invoke(options, handler, trainingReq(scanner, redeem));
+  assertEquals(missing.status, 500);
+  t.db.onRpc("svc_training_action", () => practiceRedeem());
+  const wrongType = await t.invoke(options, handler, trainingReq(scanner, stamp));
+  assertEquals(wrongType.status, 500);
+});
+
+Deno.test("scan-action: training: false (the default) never reaches svc_training_action", async () => {
+  using t = createTestHarness();
+  const { scanner } = setUp(t);
+  const res = await t.invoke(options, handler, {
+    ...req(scanner, redeem),
+    body: { session_id: SESSION, action: redeem, training: false },
+  });
+  assertEquals(res.status, 200);
+  assertEquals(t.db.rpcCalls("svc_training_action"), []);
+  assertEquals(t.db.rpcCalls("svc_scan_redeem").length, 1);
 });

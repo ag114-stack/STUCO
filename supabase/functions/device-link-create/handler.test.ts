@@ -1,4 +1,4 @@
-// Tests for `device-link-create` (API Part 2 §9.8), owner only in Bath Lite.
+// Tests for `device-link-create` (API Part 2 §9.8): owners, and managers within their scope (D63).
 
 import { assert, assertEquals, assertExists } from "@std/assert";
 import { createTestHarness, sqlError, type TestHarness, type TestUser } from "../_shared/testing/mod.ts";
@@ -65,23 +65,15 @@ Deno.test("device-link-create: 401 without a session; anonymous sessions refused
 });
 
 Deno.test(
-  "device-link-create: managers, removed owners, strangers and unknown branches are not_allowed",
+  "device-link-create: removed owners, pending invitees, strangers and unknown branches are not_allowed",
   async () => {
     using t = createTestHarness();
     const owner = setup(t);
-    const manager = t.db.addUser();
     const removed = t.db.addUser();
     const pending = t.db.addUser();
     const stranger = t.db.addUser();
     t.db.setTable("team_members", [
       ...t.db.table("team_members"),
-      {
-        business_id: BIZ,
-        user_id: manager.id,
-        role: "manager",
-        removed_at: null,
-        accepted_at: "2026-12-01T00:00:00Z",
-      },
       {
         business_id: BIZ,
         user_id: removed.id,
@@ -91,7 +83,7 @@ Deno.test(
       },
       { business_id: BIZ, user_id: pending.id, role: "owner", removed_at: null, accepted_at: null },
     ]);
-    for (const user of [manager, removed, pending, stranger]) {
+    for (const user of [removed, pending, stranger]) {
       const res = await t.invoke(options, handler, { body: body(), user });
       assertEquals([res.status, res.error?.code], [403, "not_allowed"]);
     }
@@ -272,3 +264,72 @@ Deno.test("device-link-create: SQL refusals keep their catalogue codes", async (
   const gone = await t.invoke(options, handler, { body: body(), user: owner });
   assertEquals([gone.status, gone.error?.code], [404, "not_found"]);
 });
+
+// ---------- Stage G: managers (D63, Flow 15 "owners, and managers for their own branches") ----------
+
+function addManager(t: TestHarness, scope: Record<string, unknown> = {}): TestUser {
+  const manager = t.db.addUser({ claim: { roles: ["business_user"] } });
+  t.db.setTable("team_members", [
+    ...t.db.table("team_members"),
+    {
+      business_id: BIZ,
+      user_id: manager.id,
+      role: "manager",
+      removed_at: null,
+      accepted_at: "2026-12-01T00:00:00Z",
+      all_branches: false,
+      can_manage_devices: true,
+      team_member_branches: [{ branch_id: BRANCH }],
+      ...scope,
+    },
+  ]);
+  return manager;
+}
+
+Deno.test("device-link-create: a manager of the branch gets a link; SQL decides the scope", async () => {
+  using t = createTestHarness();
+  setup(t);
+  const manager = addManager(t);
+  const res = await t.invoke(options, handler, { body: body(), user: manager });
+  assertEquals(res.status, 201);
+  assertEquals(t.db.rpcCalls("svc_create_device_link")[0]?.args["p_actor"], manager.id);
+  const all = addManager(t, { all_branches: true, team_member_branches: [] });
+  const other = await t.invoke(options, handler, { body: body({ branch_id: OTHER_BRANCH }), user: all });
+  assertEquals(other.status, 201);
+});
+
+Deno.test("device-link-create: SQL still refuses a manager the pre-filter lets through", async () => {
+  using t = createTestHarness();
+  setup(t);
+  const manager = addManager(t);
+  t.db.onRpc("svc_create_device_link", () => {
+    throw sqlError("not_allowed");
+  });
+  const res = await t.invoke(options, handler, { body: body(), user: manager });
+  assertEquals([res.status, res.error?.code], [403, "not_allowed"]);
+});
+
+Deno.test(
+  "device-link-create: a manager outside the devices scope → 403 before the rate limit, never stored",
+  async () => {
+    using t = createTestHarness();
+    const owner = setup(t);
+    const otherBranch = addManager(t);
+    const noSwitch = addManager(t, { all_branches: true, can_manage_devices: false });
+    // 15 refusals each with fresh keys (over the 10/h quota) must cost the business nothing.
+    for (const [user, branchId] of [
+      [otherBranch, OTHER_BRANCH],
+      [noSwitch, BRANCH],
+    ] as const) {
+      for (let i = 0; i < 15; i += 1) {
+        const res = await t.invoke(options, handler, { body: body({ branch_id: branchId }), user });
+        assertEquals([res.status, res.error?.code], [403, "not_allowed"]);
+      }
+    }
+    assertEquals(t.db.rateLimitHits.get(`device-link-create:business:${BIZ}`), undefined);
+    assertEquals(t.db.rpcCalls("svc_create_device_link").length, 0);
+    assertEquals(t.db.idempotency.size, 0);
+    const res = await t.invoke(options, handler, { body: body(), user: owner });
+    assertEquals(res.status, 201);
+  },
+);

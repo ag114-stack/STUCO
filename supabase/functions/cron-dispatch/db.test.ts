@@ -145,9 +145,13 @@ Deno.test({
       const business = await dispatch({ job: "business_user_delete", user_ids: [ids[0]] });
       assertEquals((business.data as { skipped: number }).skipped, 1);
 
-      // An unknown city never qualifies: svc_guarantee_targets returns nothing (fn_integ #21).
+      // guarantee_extend is gated by the P1b flag `guarantee_automation`, seeded off (Stage G,
+      // FLAG_GATED_JOBS): 403 `feature_disabled` and no heartbeat. The RPC contract is still
+      // checked above (svc_guarantee_targets); the flag is not switched on here because this
+      // test must not change real data.
       const guarantee = await dispatch({ job: "guarantee_extend", city_id: crypto.randomUUID() });
-      assertEquals(guarantee.data, { job: "guarantee_extend", processed: 0, failed: 0, skipped: 0 });
+      assertEquals(guarantee.status, 403);
+      assertEquals(guarantee.data, null);
 
       // retention_storage runs end to end (queue, sweep); a fresh local database has nothing due.
       const retention = await dispatch({ job: "retention_storage" });

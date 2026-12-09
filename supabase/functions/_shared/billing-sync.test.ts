@@ -107,6 +107,7 @@ function quote(overrides: Record<string, unknown> = {}) {
     subscription_id: "11111111-2222-4333-8444-555555555555",
     year1_start_at: "2027-09-20T00:00:00+00:00",
     year1_end_at: "2028-09-20T00:00:00+00:00",
+    claim_no: 1,
     ...overrides,
   };
 }
@@ -291,11 +292,11 @@ Deno.test(
     assertEquals(
       writes.map((w) => w.headers.get("Idempotency-Key")),
       [
-        `stuco:loc-invoice:${BRANCH}`,
-        `stuco:loc-item:${BRANCH}`,
-        `stuco:loc-finalize:${BRANCH}`,
-        `stuco:loc-pay:${BRANCH}`,
-        `stuco:loc-schedule:${SCHED}:${BRANCH}`,
+        `stuco:loc-invoice:${BRANCH}:c1`,
+        `stuco:loc-item:${BRANCH}:c1`,
+        `stuco:loc-finalize:${BRANCH}:c1`,
+        `stuco:loc-pay:${BRANCH}:c1`,
+        `stuco:loc-schedule:${SCHED}:${BRANCH}:c1`,
       ],
     );
     const invoice = stripeForm(writes[0]!);
@@ -367,6 +368,63 @@ for (const [label, response] of [
     );
   });
 }
+
+// Stage G review 2, finding 2: a re-opened claim for the same branch (a reactivated paid branch
+// whose slot was reused, or a re-claim after 'failed') must be a new Stripe charge. With
+// branch-only keys Stripe would replay the first claim's paid invoice and nothing would be taken.
+Deno.test("syncBranchBilling: two claims for one branch use different Stripe keys", async () => {
+  using t = harness();
+  stubPrices(t);
+  stubFpCharge(t);
+  stubSchedule(t, [["price_pro_first", 1]]);
+  let claim = 0;
+  t.db.onRpc("svc_branch_billing_quote", () => quote({ amount_minor: 4900, claim_no: ++claim }));
+  t.db.onRpc("svc_set_branch_billing", { branch_id: BRANCH, billing_pending: false });
+  await syncBranchBilling(t.context("branch-set-status"), BRANCH);
+  const firstKeys = stripeWrites(t).map((w) => w.headers.get("Idempotency-Key"));
+  await syncBranchBilling(t.context("branch-set-status"), BRANCH);
+  const secondKeys = stripeWrites(t)
+    .slice(firstKeys.length)
+    .map((w) => w.headers.get("Idempotency-Key"));
+  assertEquals(secondKeys, [
+    `stuco:loc-invoice:${BRANCH}:c2`,
+    `stuco:loc-item:${BRANCH}:c2`,
+    `stuco:loc-finalize:${BRANCH}:c2`,
+    `stuco:loc-pay:${BRANCH}:c2`,
+    `stuco:loc-schedule:${SCHED}:${BRANCH}:c2`,
+  ]);
+  for (const key of secondKeys) assert(!firstKeys.includes(key), `key ${key} reused across claims`);
+});
+
+Deno.test(
+  "syncBranchBilling: a charging quote without claim_no is refused before Stripe (failed)",
+  async () => {
+    for (const overrides of [
+      { claim_no: null },
+      { claim_no: undefined },
+      {
+        plan: "pro",
+        action: "subscription_quantity",
+        amount_minor: 0,
+        stripe_subscription_id: "sub_1",
+        claim_no: null,
+      },
+    ]) {
+      using t = harness();
+      stubPrices(t);
+      stubFpCharge(t);
+      t.net.on("GET", `${API}/subscriptions/sub_1`, () =>
+        jsonResponse(200, { id: "sub_1", object: "subscription", items: { object: "list", data: [] } }),
+      );
+      t.db.onRpc("svc_branch_billing_quote", quote(overrides));
+      t.db.onRpc("svc_set_branch_billing", { branch_id: BRANCH, billing_pending: true });
+      const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
+      assertEquals(result.billing_pending, true);
+      assertEquals(stripeWrites(t).length, 0);
+      assertEquals(t.db.rpcCalls("svc_set_branch_billing")[0]?.args["p_outcome"], "failed");
+    }
+  },
+);
 
 Deno.test("syncBranchBilling: a failure before payment is attempted is a definite failure", async () => {
   using t = harness();
@@ -485,7 +543,7 @@ Deno.test("syncBranchBilling: Pro raises the extra-location quantity with always
   const result = await syncBranchBilling(t.context("branch-create"), BRANCH);
   assertEquals(result, { billing_pending: false, action: "subscription_quantity", amount_minor: 0 });
   const write = stripeWrites(t)[0]!;
-  assertEquals(write.headers.get("Idempotency-Key"), `stuco:loc-sub-item:${BRANCH}`);
+  assertEquals(write.headers.get("Idempotency-Key"), `stuco:loc-sub-item:${BRANCH}:c1`);
   assertEquals(stripeForm(write).get("quantity"), "2");
   assertEquals(stripeForm(write).get("proration_behavior"), "always_invoice");
 });
@@ -577,7 +635,7 @@ Deno.test(
     );
     assertEquals(
       items.map((w) => w.headers.get("Idempotency-Key")).sort(),
-      [`stuco:loc-item:${BRANCH}`, `stuco:loc-item:${OTHER}`].sort(),
+      [`stuco:loc-item:${BRANCH}:c1`, `stuco:loc-item:${OTHER}:c1`].sort(),
     );
     // Neither records more than it knows was paid (no over-count that could skip a later charge).
     for (const call of t.db.rpcCalls("svc_set_branch_billing"))

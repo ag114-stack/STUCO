@@ -27,7 +27,13 @@
 //      (`not_at_branch`) and branch-only geofence rules, so a student 2 km away, suspended, or
 //      whose verification lapsed never sees the code again (review finding redeem-spec-2). The
 //      Edge copy of the geofence rule that used to run before reveal_code is gone.
-//   9. `svc_attach_location_sample` links a counted reveal, or records the refusal code.
+//   9. `_broadcasts` is taken off the result before it is parsed, returned or stored (D75;
+//      ruling R4). Only a counted reveal of a limited offer carries one (`stock:offer:{id}`).
+//  10. `svc_attach_location_sample` links a counted reveal, or records the refusal code.
+//  11. The broadcasts are sent after the commit, from here and never from SQL; best effort, and
+//      never on a replay or a re-show (`counted: false`).
+// Since 0022 `reveal_code` → `redeem_offer` also checks `offers.redemption_mode = 'code'`
+// (OQ-GAP-82); any other mode is `method_not_allowed`.
 // Refusals `too_far` / `location_unconfirmed` carry `details.fallback = "offer_qr"`.
 //
 // A re-show's `branch_name` comes from SQL: the branch stored on the earlier reveal, never the
@@ -47,6 +53,7 @@ import type { Handler, ServeOptions } from "../_shared/http.ts";
 import { requireIdempotencyKey, withIdempotency } from "../_shared/idempotency.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
 import { ok } from "../_shared/result.ts";
+import { sendBroadcasts, takeBroadcasts } from "../_shared/realtime.ts";
 import { parseBody } from "../_shared/validate.ts";
 import {
   attachSample,
@@ -82,6 +89,7 @@ const RevealPayload = z.object({
   counted: z.boolean(),
   redemption_id: z.uuid(),
   branch_name: z.string().nullable().optional(),
+  replayed: z.boolean().optional(), // redeem_offer's own replay (same key): never re-announced
 });
 
 async function readOffer(ctx: RequestContext, offerId: string): Promise<OfferRow | null> {
@@ -138,7 +146,9 @@ export const handler: Handler = async (ctx) => {
       throw withLocationFallback(error);
     }
 
-    const payload = RevealPayload.safeParse(raw);
+    // Committed. Strip the broadcasts before anything is parsed, returned or stored.
+    const { data, messages } = takeBroadcasts(raw);
+    const payload = RevealPayload.safeParse(data);
     if (!payload.success) throw new ApiError("internal_error", { cause: "reveal_code shape" });
     const p = payload.data;
     if (loc !== null && p.counted) {
@@ -155,6 +165,7 @@ export const handler: Handler = async (ctx) => {
       copy_hint: till ? "till" : "online",
     });
     if (!result.success) throw new ApiError("internal_error", { cause: "reveal-code response shape" });
+    if (p.counted && p.replayed !== true) await sendBroadcasts(ctx, messages);
     return ok(result.data);
   });
 };

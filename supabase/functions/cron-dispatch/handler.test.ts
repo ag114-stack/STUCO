@@ -223,6 +223,7 @@ Deno.test(
       using t = createTestHarness();
       customHeartbeat.add(t);
       t.db.onRpc("svc_job_heartbeat", null);
+      t.db.setFlag("guarantee_automation", true);
       t.db.onRpc("svc_guarantee_targets", () => {
         throw sqlError("internal_error");
       });
@@ -241,6 +242,7 @@ Deno.test(
       t.db.onRpc("svc_job_heartbeat", () => {
         throw sqlError("internal_error");
       });
+      t.db.setFlag("guarantee_automation", true);
       t.db.onRpc("svc_guarantee_targets", []);
       const res = await run(t, { job: "guarantee_extend", city_id: CITY });
       assertEquals(res.data, { job: "guarantee_extend", processed: 0, failed: 0, skipped: 0 });
@@ -609,6 +611,7 @@ function schedule(id: string, startIso: string, status = "not_started") {
 }
 
 function guaranteeSetup(t: TestHarness, targets: Record<string, unknown>[]) {
+  t.db.setFlag("guarantee_automation", true); // ADM-47 is P1b: FLAG_GATED_JOBS
   t.db.onRpc("svc_guarantee_targets", targets);
   t.db.onRpc("svc_mark_guarantee_extended", null);
 }
@@ -756,7 +759,7 @@ Deno.test("guarantee: SQL decides whether the city is due; an empty target list 
   assertEquals(t.db.rpcCalls("svc_mark_guarantee_extended").length, 0);
   assertEquals(t.net.callsTo("stripe").length, 0);
   assertEquals(
-    t.db.calls.filter((c) => c.kind === "select"),
+    t.db.calls.filter((c) => c.kind === "select" && c.name !== "feature_flags"),
     [],
   );
 });

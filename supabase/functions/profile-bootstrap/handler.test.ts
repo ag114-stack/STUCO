@@ -148,6 +148,7 @@ Deno.test("profile-bootstrap: creates the profile (201) with the server's values
     p_installation_hash: HASH.toLowerCase(),
     p_home_city: CITY,
     p_source: "student_app",
+    p_privacy_version: "privacy-1.0",
   });
   // The read-back goes through the caller's own client (RLS), not the service role.
   const read = t.db.calls.find((c) => c.kind === "select" && c.name === "profiles");
@@ -207,9 +208,6 @@ Deno.test("profile-bootstrap: validation failures are 422 with field paths, befo
   assertEquals(notHex.status, 422);
   assert("installation_hash" in (notHex.error?.details?.["fields"] as Record<string, string>));
 
-  const badCode = await t.invoke(options, handler, { body: body({ partner_code: "no!" }), user });
-  assertEquals(badCode.status, 422);
-
   assertEquals(t.db.rpcCalls("svc_profile_bootstrap").length, 0);
 });
 
@@ -261,7 +259,7 @@ Deno.test("profile-bootstrap: SQL refusals map to the §2.2 codes", async () => 
   const cases: [string, string, number][] = [
     ["under_age", "under_minimum_age", 422],
     ["device_signup_limit", "install_signup_limit", 429],
-    ["email_in_use", "email_in_use", 409],
+    ["login_email_in_use", "login_email_in_use", 409],
   ];
   for (const [sql, code, status] of cases) {
     using s = setup();
@@ -296,8 +294,41 @@ Deno.test(
     assertEquals((res.data as { partner_applied: boolean }).partner_applied, false);
     const calls = t.db.rpcCalls("svc_profile_bootstrap");
     assertEquals(calls.length, 2);
-    assertEquals(calls[0]?.args["p_partner_code"], "bath01");
+    // The code is trimmed and upper-cased before SQL sees it (SQL does the same).
+    assertEquals(calls[0]?.args["p_partner_code"], "BATH01");
     assertEquals(calls[1]?.args["p_partner_code"], null);
+    // The privacy version is recorded on both calls (OQ-GAP-30).
+    assertEquals(calls[0]?.args["p_privacy_version"], "privacy-1.0");
+    assertEquals(calls[1]?.args["p_privacy_version"], "privacy-1.0");
+  },
+);
+
+Deno.test(
+  "profile-bootstrap: a badly formatted partner code never blocks sign-up (founder decisions §2.4)",
+  async () => {
+    // STU-05: "Invalid code never blocks sign-up (partner_applied: false)". A pasted trailing
+    // space is tidied and applied; a hyphen, a too-short or an over-long code is dropped before
+    // SQL, the profile is still created and partner_applied is false.
+    const dropped = ["bath-ski", "AB1", "ABCDEFGHIJKLM", "x".repeat(500), "", "   "];
+    for (const code of dropped) {
+      using s = setup();
+      const { t, user } = s;
+      stubCreated(t, user);
+      const res = await t.invoke(options, handler, { body: body({ partner_code: code }), user });
+      assertEquals(res.status, 201, code);
+      assertEquals((res.data as { partner_applied: boolean }).partner_applied, false, code);
+      const calls = t.db.rpcCalls("svc_profile_bootstrap");
+      assertEquals(calls.length, 1, code);
+      assertEquals(calls[0]?.args["p_partner_code"], null, code);
+    }
+
+    using s = setup();
+    const { t, user } = s;
+    stubCreated(t, user);
+    const res = await t.invoke(options, handler, { body: body({ partner_code: " bathski " }), user });
+    assertEquals(res.status, 201);
+    assertEquals((res.data as { partner_applied: boolean }).partner_applied, true);
+    assertEquals(t.db.rpcCalls("svc_profile_bootstrap")[0]?.args["p_partner_code"], "BATHSKI");
   },
 );
 
@@ -410,4 +441,34 @@ Deno.test("profile-bootstrap: an unknown home_city_id is 422 on that field, befo
   const noCity = await t.invoke(options, handler, { body: body({ home_city_id: undefined }), user });
   assertEquals(noCity.status, 201);
   assertEquals(t.db.rpcCalls("svc_profile_bootstrap")[0]?.args["p_home_city"], null);
+});
+
+Deno.test("profile-bootstrap: under_age carries min_age into the copy and details (R18)", async () => {
+  using s = setup();
+  const { t, user } = s;
+  t.db.onRpc("svc_profile_bootstrap", () => {
+    throw sqlError("under_age", { min_age: 16 });
+  });
+  const res = await t.invoke(options, handler, { body: body(), user });
+  assertEquals(res.status, 422);
+  assertEquals(res.error?.code, "under_minimum_age");
+  assertEquals(res.error?.details, { min_age: 16 });
+  assertEquals(res.error?.message, "You need to be 16 or over to use STUCO.");
+});
+
+Deno.test("profile-bootstrap: a different privacy version is sent as p_privacy_version", async () => {
+  using s = setup();
+  const { t, user } = s;
+  stubCreated(t, user);
+  const consents = {
+    terms_version: "student-terms-1.0",
+    privacy_version: "privacy-2.0",
+    marketing_opt_in: true,
+  };
+  const res = await t.invoke(options, handler, { body: body({ consents }), user });
+  assertEquals(res.status, 201);
+  const args = t.db.rpcCalls("svc_profile_bootstrap")[0]?.args;
+  assertEquals(args?.["p_terms_version"], "student-terms-1.0");
+  assertEquals(args?.["p_privacy_version"], "privacy-2.0");
+  assertEquals(args?.["p_marketing"], true);
 });

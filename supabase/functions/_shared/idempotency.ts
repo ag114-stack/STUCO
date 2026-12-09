@@ -9,7 +9,7 @@
 //      p_endpoint, p_user, p_request_hash)` (0021 §20B) inserts a pending row for this function
 //      and caller, or returns the row that is already there:
 //        - same caller, same body hash, final row → the stored status and body, with
-//          meta.replayed = true;
+//          meta.replayed = true (stored errors too: same status, same body, plus meta);
 //        - another caller's key, or a different body → 409 `idempotency_conflict`;
 //        - same caller and body, still pending (an in-flight duplicate) → this request waits,
 //          re-claiming every IDEMPOTENCY_WAIT.stepMs, and answers with the first request's stored
@@ -19,11 +19,20 @@
 //          the SAME key. The action never runs twice in parallel for one key, whatever the
 //          SQL underneath does (most wrapped actions have no SQL-level key of their own).
 //   4. The action's final result completes the claim with `public.svc_idempotency_put(…)`:
-//      successes and 4xx business errors only. After a 5xx or a transport-level refusal (auth,
-//      rate limit, upgrade, maintenance, the idempotency errors themselves) the claim is
-//      released with `public.svc_idempotency_release(…)`, so a retry runs the action again.
-//      A claim left by a crashed worker goes stale after 5 minutes (0021 §20B) and is taken
-//      over by the next request with the key.
+//      successes and 4xx business errors only, with every timestamp normalised to UTC `Z`
+//      first (D75), so a replay is byte-for-byte the first answer. After a 5xx or a
+//      transport-level refusal (auth, re-authentication, rate limit, upgrade, maintenance,
+//      payload too large, the idempotency errors themselves) the claim is released with
+//      `public.svc_idempotency_release(…)`, so a retry runs the action again. A claim left by a
+//      crashed worker goes stale after IDEMPOTENCY_STALE_CLAIM_SECONDS (5 minutes, enforced in
+//      SQL, 0021 §20B) and is taken over by the next request with the key.
+//   5. Scope (D75; API Part 1 §1.6; integration ruling R9). Signed-in callers pass
+//      `{ userId }`: the key is stored against the verified caller. Guest endpoints pass
+//      `{ guest: true }`: the scope is an HMAC (RATE_LIMIT_IP_SALT) of the
+//      `X-Stuco-Installation` header when it is valid, otherwise of the salted IP hash, and the
+//      stored key is `"g1." + sha256(scope + "\n" + key)` with `p_user = null`. Two guests
+//      sending the same key are therefore isolated, and the raw installation id or IP address
+//      is never stored, logged or sent to SQL.
 // The SQL layer keeps its own idempotency (redemptions.idempotency_key per student,
 // stamps.action_id, offers.client_ref, branches.client_ref; §1.6 "two layers on purpose") for
 // retries after a lost store or a stale claim.
@@ -32,9 +41,17 @@
 // request id.
 
 import { z } from "zod";
-import { HEADERS, isValidIdempotencyKey, type ErrorCode } from "@stuco/core/constants/index.ts";
+import {
+  HEADERS,
+  IDEMPOTENCY_IN_FLIGHT_WAIT_MS,
+  IDEMPOTENCY_STALE_CLAIM_SECONDS,
+  isValidIdempotencyKey,
+  type ErrorCode,
+} from "@stuco/core/constants/index.ts";
+import { normaliseTimestamps } from "@stuco/core/time/index.ts";
 import type { RequestContext } from "./context.ts";
-import { sha256Hex } from "./crypto.ts";
+import { hmacSha256Hex, ipHash, sha256Hex } from "./crypto.ts";
+import { rateLimitIpSalt } from "./env.ts";
 import { rpc, serviceClient } from "./db.ts";
 import { ApiError, errorBody, isServerError, toApiError } from "./errors.ts";
 import type { Ok, SuccessStatus } from "./result.ts";
@@ -48,9 +65,11 @@ const NOT_STORED: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "idempotency_conflict",
   "unauthenticated",
   "mfa_required",
+  "reauth_required",
   "rate_limited",
   "upgrade_required",
   "maintenance",
+  "payload_too_large",
 ]);
 
 /** Reads and checks `Idempotency-Key`; throws 400 `idempotency_key_required`. */
@@ -105,8 +124,13 @@ const ClaimResult = z.union([
 
 type Existing = Extract<z.output<typeof ClaimResult>, { claimed: false }>;
 
-/** How long an in-flight duplicate waits for the first request (tests shorten it). */
-export const IDEMPOTENCY_WAIT = { totalMs: 8000, stepMs: 250 };
+/**
+ * How long an in-flight duplicate waits for the first request (D75: 8 s, @stuco/core). Kept as
+ * a mutable object so the test harness can shorten it.
+ */
+export const IDEMPOTENCY_WAIT = { totalMs: IDEMPOTENCY_IN_FLIGHT_WAIT_MS, stepMs: 250 };
+/** Age after which SQL lets the next request take over a pending claim (0021 §20B; D75). */
+export const IDEMPOTENCY_STALE_CLAIM_S = IDEMPOTENCY_STALE_CLAIM_SECONDS;
 /** Retry-After (seconds) on the in-progress refusal. */
 const IN_PROGRESS_RETRY_S = 2;
 
@@ -140,6 +164,8 @@ function replay(ctx: RequestContext, found: Existing): Ok {
   if ("error" in stored.data) {
     const e = stored.data.error;
     throw new ApiError(e.code, {
+      replayed: true,
+      status: found.status_code,
       message: e.message,
       ...(e.details === undefined ? {} : { details: e.details }),
       ...(e.retry_after === undefined || e.retry_after === null ? {} : { retryAfter: e.retry_after }),
@@ -216,9 +242,41 @@ async function release(ctx: RequestContext, key: string, userId: string | null, 
   }
 }
 
-export interface IdempotencyOptions {
-  /** The verified caller (`auth.users.id`), or null for service callers. */
-  readonly userId: string | null;
+/**
+ * `{ userId }`: the verified caller (`auth.users.id`), or null for service callers.
+ * `{ guest: true }`: a signed-out caller of a guest endpoint (scope from the installation
+ * header or the salted IP hash; see the module comment). A signed-in caller of a guest
+ * endpoint passes `{ userId }` instead (the handler decides with optionalUser).
+ */
+export type IdempotencyOptions = { readonly userId: string | null } | { readonly guest: true };
+
+/** Installation ids the apps send in `X-Stuco-Installation` (as device-register accepts them). */
+const INSTALLATION_ID = /^[A-Za-z0-9._:-]{8,128}$/;
+
+/**
+ * Opaque guest scope (64 hex): HMAC-SHA-256 under RATE_LIMIT_IP_SALT of the installation id
+ * when the header is valid, otherwise of the salted IP hash. A missing salt throws ConfigError
+ * (500); there is no unsalted fallback.
+ */
+export async function guestIdempotencyScope(ctx: RequestContext): Promise<string> {
+  const raw = ctx.req.headers.get(HEADERS.installation)?.trim() ?? "";
+  const basis = INSTALLATION_ID.test(raw) ? `inst:${raw}` : `ip:${await ipHash(ctx)}`;
+  return hmacSha256Hex(rateLimitIpSalt(), `idem-guest:v1:${basis}`);
+}
+
+/** The key as stored for a guest: `g1.` + 64 hex (67 characters, inside the 16–128 SQL check). */
+export async function guestStoredKey(scope: string, key: string): Promise<string> {
+  return `g1.${await sha256Hex(`${scope}\n${key}`)}`;
+}
+
+async function resolveScope(
+  ctx: RequestContext,
+  options: IdempotencyOptions,
+  key: string,
+): Promise<{ key: string; userId: string | null }> {
+  if ("guest" in options)
+    return { key: await guestStoredKey(await guestIdempotencyScope(ctx), key), userId: null };
+  return { key, userId: options.userId };
 }
 
 /**
@@ -231,10 +289,11 @@ export async function withIdempotency<T>(
   options: IdempotencyOptions,
   action: () => Promise<Ok<T>>,
 ): Promise<Ok<T | unknown>> {
-  const key = requireIdempotencyKey(ctx);
+  const rawKey = requireIdempotencyKey(ctx);
   const hash = await requestHash(await readJson(ctx));
+  const { key, userId } = await resolveScope(ctx, options, rawKey);
 
-  const replayed = await claimOrReplay(ctx, key, options.userId, hash);
+  const replayed = await claimOrReplay(ctx, key, userId, hash);
   if (replayed !== null) return replayed;
 
   let result: Ok<T>;
@@ -245,15 +304,15 @@ export async function withIdempotency<T>(
     if (!isServerError(error) && !NOT_STORED.has(error.code)) {
       const { status, body } = errorBody(error, ctx.requestId, ctx.audience);
       const { request_id: _omit, ...stored } = body.error;
-      await store(ctx, key, options.userId, hash, status, { error: stored });
+      await store(ctx, key, userId, hash, status, { error: stored });
     } else {
-      await release(ctx, key, options.userId, hash);
+      await release(ctx, key, userId, hash);
     }
     throw error;
   }
 
   // This request holds the claim, so its own result is the original (a false return means the
   // claim went stale and was taken over; this result is still the true answer for this request).
-  await store(ctx, key, options.userId, hash, result.status, { data: result.data ?? null });
+  await store(ctx, key, userId, hash, result.status, { data: normaliseTimestamps(result.data ?? null) });
   return result;
 }

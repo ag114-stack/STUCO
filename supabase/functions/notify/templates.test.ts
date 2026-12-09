@@ -36,9 +36,15 @@ const LAUNCH_TYPES = [
   "team.invite",
   "team.join_request",
   "team.join_decided",
+  "team.removed",
+  "team.member_removed",
+  "branch.added_by_stuco",
   "partner.statement",
   "legal.terms_change",
   "admin.privacy_complaint_ack_due",
+  "admin.case_escalated",
+  "admin.appeal_received",
+  "waitlist.launch_alert",
 ];
 
 /** A representative payload per type, matching what SQL enqueues. */
@@ -62,8 +68,23 @@ const PAYLOADS: Record<string, Record<string, unknown>> = {
   "team.invite": { email: "x@example.test", kind: "manager", expires_at: "2027-09-08T10:00:00Z" },
   "team.join_request": { branch_name: "Milsom Street", requester: "Sam Owner" },
   "team.join_decided": { approved: true },
+  "team.removed": { business_name: "Sally Lunn's" },
+  "team.member_removed": { team_member_id: "2e6f7a8b-9c0d-4e5f-9a6b-7c8d9e0f1a2b", role: "manager" },
+  "branch.added_by_stuco": {
+    branch_id: "2e6f7a8b-9c0d-4e5f-9a6b-7c8d9e0f1a2b",
+    branch_name: "Milsom Street",
+    business_name: "Bath Beans",
+  },
   "partner.statement": { amount_minor: 1250 },
   "admin.privacy_complaint_ack_due": { ack_due_at: "2027-10-21T09:00:00+00:00" },
+  "admin.case_escalated": { case_id: "2e6f7a8b-9c0d-4e5f-9a6b-7c8d9e0f1a2b", priority: "normal" },
+  "admin.appeal_received": {
+    appeal_id: "2e6f7a8b-9c0d-4e5f-9a6b-7c8d9e0f1a2b",
+    appellant_type: "business",
+    subject_type: "case",
+    reply_due_at: "2027-10-15T17:00:00+00:00",
+  },
+  "waitlist.launch_alert": { email: "guest@example.test", city_name: "Bath", city_slug: "bath" },
 };
 
 Deno.test("templates: every launch type renders in British English with text, HTML and inbox copy", () => {
@@ -237,3 +258,70 @@ Deno.test("providers: an odd provider id is not stored", async () => {
   });
   assertEquals(outcome, { kind: "sent", providerId: null });
 });
+
+Deno.test(
+  "templates: admin.case_escalated (BP-45) — ids-only payload, priority line, no case id in copy",
+  () => {
+    const caseId = "2e6f7a8b-9c0d-4e5f-9a6b-7c8d9e0f1a2b";
+    const normal = renderMessage("admin.case_escalated", { case_id: caseId, priority: "normal" }, OPTS);
+    assert(normal.ok);
+    assertEquals(normal.content.subject, "Customer report: business has not replied");
+    assert(
+      normal.content.text.startsWith("A business has not replied to a customer report within 48 hours."),
+    );
+    assertFalse(normal.content.text.includes("high priority"));
+    assertFalse(normal.content.text.includes(caseId));
+    const high = renderMessage("admin.case_escalated", { case_id: caseId, priority: "high" }, OPTS);
+    assert(high.ok);
+    assert(high.content.text.includes("It is marked high priority."));
+    assert(high.content.text.includes("pausing the offer"));
+    assertEquals(renderMessage("admin.case_escalated", {}, OPTS), { ok: false, reason: "bad_payload" });
+    assertEquals(renderMessage("admin.case_escalated", { case_id: "x", priority: "high" }, OPTS), {
+      ok: false,
+      reason: "bad_payload",
+    });
+  },
+);
+
+Deno.test("templates: team removal and admin-added branch copy (0022 business-team)", () => {
+  const removed = renderMessage("team.removed", { business_name: "Bath Beans" }, OPTS);
+  assert(removed.ok);
+  assertEquals(removed.content.subject, "You've been removed from Bath Beans on STUCO");
+  const noName = renderMessage("team.removed", {}, OPTS);
+  assert(noName.ok && noName.content.subject.includes("a business"));
+  const member = renderMessage("team.member_removed", { role: "owner" }, OPTS);
+  assert(member.ok && member.content.body.startsWith("An owner was removed"));
+  const added = renderMessage(
+    "branch.added_by_stuco",
+    { branch_name: "Milsom Street", business_name: "Bath Beans" },
+    OPTS,
+  );
+  assert(added.ok);
+  assertEquals(added.content.subject, "STUCO added Milsom Street to Bath Beans");
+  const bare = renderMessage("branch.added_by_stuco", {}, OPTS);
+  assert(bare.ok && bare.content.subject === "STUCO added a location to your business");
+});
+
+Deno.test(
+  "templates: admin.appeal_received (D47, BP-104) — ids-only payload, due date, no appeal id in copy",
+  () => {
+    const appealId = "2e6f7a8b-9c0d-4e5f-9a6b-7c8d9e0f1a2b";
+    const result = renderMessage("admin.appeal_received", PAYLOADS["admin.appeal_received"] ?? {}, OPTS);
+    assert(result.ok);
+    assert(result.content.text.includes("A business has appealed a decision."));
+    assertFalse(result.content.text.includes(appealId));
+    const partner = renderMessage(
+      "admin.appeal_received",
+      { appeal_id: appealId, appellant_type: "partner" },
+      OPTS,
+    );
+    assert(partner.ok);
+    assert(partner.content.text.includes("A partner has appealed a decision."));
+    assert(partner.content.text.includes("within 10 working days"));
+    assertEquals(renderMessage("admin.appeal_received", {}, OPTS), { ok: false, reason: "bad_payload" });
+    assertEquals(renderMessage("admin.appeal_received", { appeal_id: "x" }, OPTS), {
+      ok: false,
+      reason: "bad_payload",
+    });
+  },
+);

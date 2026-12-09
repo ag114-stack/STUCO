@@ -15,14 +15,18 @@
 //      anonymous session (a staff device) or an invalid/expired token is treated exactly like a
 //      signed-out caller: no user link, email and CAPTCHA required. Nothing is granted on the
 //      strength of an unverified token.
-//   2. withIdempotency (§1.6), keyed to the user (signed in) or to no user (signed out). A
+//   2. withIdempotency (§1.6), keyed to the user (signed in) or, signed out, to the guest scope
+//      (installation header or salted IP hash, D75; integration ruling R9), so two signed-out
+//      callers who happen to send the same key never see each other's result. A
 //      replay returns the stored result here, before the rate limit, so a retry after a dropped
 //      connection never spends an attempt or re-verifies the single-use CAPTCHA token.
 //   3. Rate limit (Appendix A10: "generous enough never to block a genuine complaint"; numbers
-//      provisional in RATE_LIMITS):
+//      confirmed in RATE_LIMITS, D76), counted only after a replay miss:
 //        - signed in: `privacy-complaint-submit.user`, per user;
 //        - signed out: `privacy-complaint-submit.ip`, keyed by the salted IP hash (ipHash), so
 //          no raw address is ever stored (CLAUDE.md rule 3; OQ-GAP-44).
+//      Never silently blocked (D76): both rules carry `overLimitMessage`, so the 429 tells the
+//      complainant to email privacy@stuco.app instead (_shared/rate-limit.ts).
 //   4. Validate the body (422 `validation_failed`). Signed out, `email` is required
 //      (PrivacyComplaintSubmitSignedOutReq). Which schema applies is decided here from the
 //      verified session, never from the client.
@@ -72,7 +76,7 @@ export const handler: Handler = async (ctx) => {
   const session = await optionalUser(ctx);
   const user = session !== null && !session.isAnonymous ? session : null;
 
-  return withIdempotency(ctx, { userId: user?.id ?? null }, async () => {
+  return withIdempotency(ctx, user === null ? { guest: true } : { userId: user.id }, async () => {
     if (user !== null) await enforceRateLimit(ctx, "privacy-complaint-submit.user", user.id);
     else await enforceRateLimit(ctx, "privacy-complaint-submit.ip", await ipHash(ctx));
     let body: z.output<typeof PrivacyComplaintSubmitReq>;

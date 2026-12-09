@@ -1,9 +1,9 @@
 // `scan-action` (API Part 2 §7.2, §8.1, §8.2; Part 1 §1.6, §1.10; BA-10, BA-11, BA-12, BA-13,
-// BA-31; D14, D17, D31; Stage F security corrections 2.4 and 5.3).
+// BA-18, BA-31; D14, D17, D31, D75; Stage F security corrections 2.4 and 5.3; Stage G 0022).
 //
 // POST, the scanner that opened the session with `scan` (staff device or owner/manager phone).
-// Request `ScanActionReq` { session_id, action: redeem | stamp | redeem_reward }; response
-// `ScanActionRes`, discriminated by `type`.
+// Request `ScanActionReq` { session_id, action: redeem | stamp | redeem_reward, training };
+// response `ScanActionRes`, discriminated by `type` (`training: true` on practice results).
 //
 // Server steps, in order:
 //   1. requireUser (401).
@@ -11,6 +11,16 @@
 //      replay miss: 60 per minute per scanner (the scanner's auth user: a staff device's own
 //      anonymous user, or the owner/manager; correction 2.4), so a replay never costs quota.
 //   3. Validate the body (422).
+//   3b. Training mode (BA-18; `training: true`, a session opened with the test QR):
+//      `svc_training_action(session, scanner, action)` only. It applies the same session rules
+//      (`session_expired`, `session_exhausted`, `not_allowed`, `device_not_linked`) and the
+//      action checks that make sense in practice (`not_found`, `loyalty_off`,
+//      `too_many_stamps`, `no_reward`), and writes only `private.training_sessions`: no
+//      redemption, stamp, card, counter, partner earning, audit row, broadcast or analytics.
+//      Training and real sessions live in separate tables, so a real session id with
+//      `training: true` (or a training id without it) is `session_expired`. The practice result
+//      (a made-up badge and code, `undo_until: null`) holds no personal data and is stored as it
+//      is. No undo-window read, no broadcast.
 //   4. The action, decided entirely in SQL; each wrapper first uses one action of the session
 //      (`private.use_scan_session`: `session_expired`, `session_exhausted` after 10 actions,
 //      `not_allowed` for another scanner, `device_not_linked` if the device was revoked
@@ -30,7 +40,12 @@
 //      (§7.2 "created_at + undo_window_minutes"): a redemption's `redeemed_at`; for stamps the
 //      first stamp's `created_at` when the action id was already used (an SQL-level replay),
 //      otherwise the time just before the call (never later than the real deadline).
-// SQL broadcasts `wallet:user:{id}` (redemption_confirmed, stamp_added, reward_redeemed).
+//   6. Broadcasts (D75; ruling R4; 0022): each RPC returns `_broadcasts`, which is taken off the
+//      raw result before any parse, response or store, then sent from here after the RPC has
+//      committed (inside the idempotent action, so never on a same-key replay; never for an
+//      SQL-level replay): `wallet:user:{id}` `redemption_confirmed` (the full payload, private)
+//      and `stock:offer:{id}` `stock`; `stamp_added`; `reward_redeemed`. SQL never broadcasts.
+//      Best effort: a Realtime failure never fails the action.
 //
 // Retry safety (review finding redeem-spec-1): everything that can fail is read BEFORE the
 // action RPC (the undo window, an earlier stamp time). Each `svc_scan_*` wrapper uses a session
@@ -58,6 +73,7 @@ import { ApiError, apiErrorFromPostgrest } from "../_shared/errors.ts";
 import type { Handler, ServeOptions } from "../_shared/http.ts";
 import { requireIdempotencyKey, withIdempotency } from "../_shared/idempotency.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
+import { sendBroadcasts, takeBroadcasts } from "../_shared/realtime.ts";
 import { ok, type Ok } from "../_shared/result.ts";
 import { parseBody } from "../_shared/validate.ts";
 
@@ -145,7 +161,11 @@ function undoUntil(fromMs: number, minutes: number | null): string | null {
 const UUID = z.uuid();
 
 /** The parts of redeem_offer's payload the stored record needs (checked after the commit). */
-const RedeemCore = z.object({ redemption_id: Uuid, redeemed_at: IsoDateTime });
+const RedeemCore = z.object({
+  redemption_id: Uuid,
+  redeemed_at: IsoDateTime,
+  replayed: z.boolean().optional(),
+});
 
 /** What the idempotency store keeps for a redemption: no student details (correction 2.5). */
 const StoredRedeem = z.object({
@@ -263,6 +283,19 @@ export const handler: Handler = async (ctx) => {
     ctx.log.entityId = body.session_id;
     const action = body.action;
 
+    if (body.training) {
+      const raw = await rpc(serviceClient(ctx), "svc_training_action", {
+        p_session: body.session_id,
+        p_scanner: user.id,
+        p_action: action,
+      });
+      const practice = ScanActionRes.safeParse(raw);
+      if (!practice.success || practice.data.training !== true || practice.data.type !== action.type) {
+        throw new ApiError("internal_error", { cause: "svc_training_action shape" });
+      }
+      return ok(practice.data);
+    }
+
     switch (action.type) {
       case "redeem": {
         const minutes = await undoWindowMinutes(ctx, "offers", action.offer_id);
@@ -272,15 +305,18 @@ export const handler: Handler = async (ctx) => {
           p_offer: action.offer_id,
           p_idem: key,
         });
-        // Committed: from here on nothing but the result's shape is checked.
-        const core = RedeemCore.safeParse(raw);
+        // Committed: from here on nothing but the result's shape is checked. The broadcasts are
+        // stripped first (they carry the student's wallet topic and full payload).
+        const { data: redeemed, messages } = takeBroadcasts(raw);
+        const core = RedeemCore.safeParse(redeemed);
         if (!core.success) throw new ApiError("internal_error", { cause: "svc_scan_redeem shape" });
         const stored: StoredRedeem = {
           type: "redeem",
           redemption_id: core.data.redemption_id,
           undo_until: undoUntil(Date.parse(core.data.redeemed_at), minutes),
         };
-        fullRedeem = raw;
+        fullRedeem = redeemed;
+        if (core.data.replayed !== true) await sendBroadcasts(ctx, messages);
         return ok(stored);
       }
       case "stamp": {
@@ -300,7 +336,8 @@ export const handler: Handler = async (ctx) => {
           p_action_id: key,
         });
         // Committed: from here on nothing but the result's shape is checked.
-        const stamped = StampResult.safeParse(raw);
+        const { data: stampedRaw, messages } = takeBroadcasts(raw);
+        const stamped = StampResult.safeParse(stampedRaw);
         if (!stamped.success) throw new ApiError("internal_error", { cause: "svc_scan_stamp shape" });
         const cards = stamped.data.cards;
         const data: ScanActionResult = {
@@ -315,6 +352,7 @@ export const handler: Handler = async (ctx) => {
           reward_ready: cards.some((c) => c.status === "reward_ready"),
           undo_until: undoUntil(earlier ?? startedAt, minutes),
         };
+        if (!stamped.data.replayed) await sendBroadcasts(ctx, messages);
         return ok(data);
       }
       case "redeem_reward": {
@@ -323,7 +361,8 @@ export const handler: Handler = async (ctx) => {
           p_scanner: user.id,
           p_card: action.card_id,
         });
-        const reward = RewardResult.safeParse(raw);
+        const { data: rewardRaw, messages } = takeBroadcasts(raw);
+        const reward = RewardResult.safeParse(rewardRaw);
         if (!reward.success) throw new ApiError("internal_error", { cause: "svc_scan_reward shape" });
         const next = (reward.data.cards ?? []).find((c) => c.status === "active") ?? null;
         const data: ScanActionResult = {
@@ -331,6 +370,7 @@ export const handler: Handler = async (ctx) => {
           card_id: reward.data.card_id,
           new_card: next === null ? null : { card_id: next.card_id, stamps: next.stamps },
         };
+        if (!reward.data.replayed) await sendBroadcasts(ctx, messages);
         return ok(data);
       }
     }

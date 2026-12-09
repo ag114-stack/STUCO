@@ -24,21 +24,26 @@
 //      the letter case of the same hash. `home_city_id`, when sent, must name an existing
 //      `public.cities` row (service client read): otherwise 422 `validation_failed` on
 //      `home_city_id`, rather than a foreign-key violation surfacing as 500 (auth-spec-04).
-//   5. `svc_profile_bootstrap` (0017_service_rpcs.sql:170, service role) decides everything:
-//      the minimum age (`account.min_age`, D01 → `under_minimum_age`), the sign-up limit per
+//   5. `svc_profile_bootstrap` (0022, replacing 0017_service_rpcs.sql:170; service role)
+//      decides everything: the minimum age (`account.min_age`, D01 → `under_minimum_age` with
+//      `details.min_age`, which fills the "{min_age}" copy), the sign-up limit per
 //      installation hash (`devices.new_accounts_per_install` / `_window_days`, D06 →
 //      `install_signup_limit`; this is the §1.10 "2 per 30 days" rule, counted in SQL), the
-//      partner code, consent rows and the single-use referral (D38a).
+//      partner code, a login email already used by another profile (`login_email_in_use`,
+//      D74), the consent rows (the `privacy` row records `consents.privacy_version`,
+//      OQ-GAP-30), the single-use referral (D38a) and linking guest waitlist entries for the
+//      proven login email (Flow 27).
 //   6. `partner_code_invalid`: §4.2 says the profile is still created with
 //      `partner_applied: false`, but the RPC raises before inserting (OQ-GAP-27). This function
 //      follows the spec: it calls the RPC once more without the code, inside the same request.
+//      A code that is badly formatted even after trimming and upper-casing (a hyphen, too short
+//      or too long) never blocks sign-up either (founder decisions 2026-12-08 §2.4, STU-05): it
+//      is dropped before the RPC and the result is the same `partner_applied: false`.
 //   7. An existing profile (`created: false`) is 409 `profile_exists` (§4.2 Errors, "app just
 //      continues"; OQ-GAP-29). A retry with the same Idempotency-Key replays the original 201.
 //   8. The profile is read back through the caller's own client (RLS `profiles_own_read`) so
 //      `tier` and `show_student_offers` are what the database stored, not echoes of the request.
 //
-// `consents.privacy_version` is validated but the RPC records the privacy consent with the
-// terms version (no `p_privacy_version`; OQ-GAP-30).
 // Nothing from the body (names, date of birth, partner code) is logged; the log line carries
 // the new profile id only.
 
@@ -60,12 +65,36 @@ export const options = {
   clientVersion: true,
 } as const satisfies ServeOptions;
 
-/** §4.2 request, with the installation hash normalised (see the module comment, step 3). */
+/** `partners.code` format (0008_partners_billing.sql:13), after trimming and upper-casing. */
+const PARTNER_CODE_SHAPE = /^[A-Z0-9]{4,12}$/;
+
+/**
+ * Lenient partner code (founder decisions 2026-12-08 §2.4, STU-05: "Invalid code never blocks
+ * sign-up"). Never fails for a string: it is trimmed and upper-cased (as SQL does), and a code
+ * that still does not fit the `partners.code` format becomes `null`, "sent but not usable",
+ * which the handler treats like an unknown code (`partner_applied: false`, the RPC is called
+ * without it). `undefined` means no code was sent. The strict `PartnerCode` in @stuco/core is
+ * unchanged, so `referral-attach` still refuses a malformed code.
+ */
+export const LenientPartnerCode = z
+  .string()
+  .optional()
+  .transform((value): string | null | undefined => {
+    if (value === undefined) return undefined;
+    const code = value.trim().toUpperCase();
+    return PARTNER_CODE_SHAPE.test(code) ? code : null;
+  });
+
+/**
+ * §4.2 request, with the installation hash normalised (see the module comment, step 4) and the
+ * partner code made lenient (step 6).
+ */
 export const BootstrapRequest = ProfileBootstrapReq.extend({
   installation_hash: z
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "Must be a 64-character hex SHA-256.")
     .transform((s) => s.toLowerCase()),
+  partner_code: LenientPartnerCode,
 });
 
 /** `svc_profile_bootstrap` result (0017_service_rpcs.sql:190, 248). */
@@ -156,12 +185,15 @@ export const handler: Handler = async (ctx) => {
         p_installation_hash: body.installation_hash,
         p_home_city: body.home_city_id ?? null,
         p_source: clientSource(ctx),
+        p_privacy_version: body.consents.privacy_version,
       });
 
     let raw: unknown;
-    let partnerApplied = body.partner_code !== undefined;
+    // A malformed code (null) is never sent to SQL: like an unknown code, partner_applied false.
+    const usableCode = body.partner_code ?? null;
+    let partnerApplied = usableCode !== null;
     try {
-      raw = await call(body.partner_code ?? null);
+      raw = await call(usableCode);
     } catch (thrown) {
       if (!(thrown instanceof ApiError) || thrown.code !== "partner_code_invalid" || !partnerApplied) {
         throw thrown;

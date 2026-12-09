@@ -28,7 +28,13 @@ function patchAuthUser(confirmed: boolean, metadata: Record<string, unknown> = {
 function setup(t: TestHarness, opts: { confirmed?: boolean; metadata?: Record<string, unknown> } = {}) {
   patchAuthUser(opts.confirmed ?? true, opts.metadata ?? { full_name: "Sally Owner" });
   const user = t.db.addUser();
-  t.db.onRpc("svc_accept_invite", { replayed: false, business_id: BIZ, kind: "claim_business" });
+  t.db.onRpc("svc_accept_invite", {
+    replayed: false,
+    business_id: BIZ,
+    kind: "claim_business",
+    channel: "email",
+    ownership_check: false,
+  });
   t.db.setTable("team_members", [
     {
       business_id: BIZ,
@@ -51,7 +57,13 @@ Deno.test("invite-accept: claim accepted; owner of every live branch", async () 
   const user = setup(t);
   const res = await t.invoke(options, handler, { body: { token: TOKEN }, user });
   assertEquals(res.status, 200);
-  assertEquals(res.data, { kind: "claim_business", business_id: BIZ, role: "owner", branch_ids: [BRANCH_A] });
+  assertEquals(res.data, {
+    kind: "claim_business",
+    business_id: BIZ,
+    role: "owner",
+    branch_ids: [BRANCH_A],
+    ownership_check: false,
+  });
   const call = t.db.rpcCalls("svc_accept_invite")[0];
   assertExists(call);
   assertEquals(call.role, "service");
@@ -68,7 +80,13 @@ Deno.test("invite-accept: claim accepted; owner of every live branch", async () 
 Deno.test("invite-accept: body full_name wins; manager scope comes from team_member_branches", async () => {
   using t = createTestHarness();
   const user = setup(t);
-  t.db.onRpc("svc_accept_invite", { replayed: false, business_id: BIZ, kind: "manager" });
+  t.db.onRpc("svc_accept_invite", {
+    replayed: false,
+    business_id: BIZ,
+    kind: "manager",
+    channel: "email",
+    ownership_check: false,
+  });
   t.db.setTable("team_members", [
     {
       business_id: BIZ,
@@ -80,17 +98,35 @@ Deno.test("invite-accept: body full_name wins; manager scope comes from team_mem
     },
   ]);
   const res = await t.invoke(options, handler, { body: { token: TOKEN, full_name: "Sam M" }, user });
-  assertEquals(res.data, { kind: "manager", business_id: BIZ, role: "manager", branch_ids: [BRANCH_A] });
+  assertEquals(res.data, {
+    kind: "manager",
+    business_id: BIZ,
+    role: "manager",
+    branch_ids: [BRANCH_A],
+    ownership_check: false,
+  });
   assertEquals(t.db.rpcCalls("svc_accept_invite")[0]?.args["p_full_name"], "Sam M");
 });
 
 Deno.test("invite-accept: a SQL replay returns the kind from SQL (fn_integ #4)", async () => {
   using t = createTestHarness();
   const user = setup(t, { metadata: {} });
-  t.db.onRpc("svc_accept_invite", { replayed: true, business_id: BIZ, kind: "owner_handover" });
+  t.db.onRpc("svc_accept_invite", {
+    replayed: true,
+    business_id: BIZ,
+    kind: "owner_handover",
+    channel: "email",
+    ownership_check: false,
+  });
   const res = await t.invoke(options, handler, { body: { token: TOKEN }, user });
   assertEquals(res.status, 200);
-  assertEquals(res.data, { kind: "owner_handover", business_id: BIZ, role: "owner", branch_ids: [BRANCH_A] });
+  assertEquals(res.data, {
+    kind: "owner_handover",
+    business_id: BIZ,
+    role: "owner",
+    branch_ids: [BRANCH_A],
+    ownership_check: false,
+  });
   assertEquals(t.db.rpcCalls("svc_accept_invite")[0]?.args["p_full_name"], null);
   // Nothing is read from the audit log any more.
   assertEquals(
@@ -110,7 +146,13 @@ Deno.test("invite-accept: an RPC result without kind is a contract break (500)",
 Deno.test("invite-accept: a SQL replay after the user was removed is 422 invite_used", async () => {
   using t = createTestHarness();
   const user = setup(t);
-  t.db.onRpc("svc_accept_invite", { replayed: true, business_id: BIZ, kind: "claim_business" });
+  t.db.onRpc("svc_accept_invite", {
+    replayed: true,
+    business_id: BIZ,
+    kind: "claim_business",
+    channel: "email",
+    ownership_check: false,
+  });
   t.db.setTable("team_members", []);
   const res = await t.invoke(options, handler, { body: { token: TOKEN }, user });
   assertEquals([res.status, res.error?.code], [422, "invite_used"]);
@@ -173,8 +215,8 @@ Deno.test("invite-accept: every SQL refusal keeps its catalogue code and status"
     ["invite_used", 422],
     ["invite_expired", 422],
     ["invite_email_mismatch", 422],
-    ["already_claimed", 422],
-    ["already_member", 422],
+    ["already_claimed", 409],
+    ["already_member", 409],
     ["invalid_kind", 422],
   ];
   for (const [code, status] of cases) {
@@ -195,3 +237,68 @@ Deno.test("invite-accept: a missing membership after accept is a 500", async () 
   const res = await t.invoke(options, handler, { body: { token: TOKEN }, user });
   assertEquals(res.status, 500);
 });
+
+// ---------- Stage G: WhatsApp claims and the ownership check (D64, ADM-27) ----------
+
+Deno.test(
+  "invite-accept: a WhatsApp claim with another email → 200 ownership_check and one admin queue broadcast",
+  async () => {
+    using t = createTestHarness();
+    const user = setup(t);
+    t.db.onRpc("svc_accept_invite", {
+      replayed: false,
+      business_id: BIZ,
+      kind: "claim_business",
+      channel: "whatsapp_link",
+      ownership_check: true,
+    });
+    const res = await t.invoke(options, handler, { body: { token: TOKEN }, user });
+    assertEquals(res.status, 200);
+    assertEquals((res.data as { ownership_check: boolean }).ownership_check, true);
+    assertEquals(t.db.broadcasts, [
+      {
+        topic: "admin:queue",
+        event: "queue_changed",
+        payload: { entity: "business", id: BIZ, reason: "ownership_check" },
+        private: true,
+      },
+    ]);
+    assertEquals(t.net.callsTo("/realtime/v1/api/broadcast").length, 1);
+    t.logs.assertNotContains(TOKEN);
+  },
+);
+
+Deno.test(
+  "invite-accept: an SQL replay of a flagged claim, or a same-key replay, sends no broadcast",
+  async () => {
+    using t = createTestHarness();
+    const user = setup(t);
+    t.db.onRpc("svc_accept_invite", {
+      replayed: true,
+      business_id: BIZ,
+      kind: "claim_business",
+      channel: "whatsapp_link",
+      ownership_check: true,
+    });
+    const key = crypto.randomUUID();
+    const first = await t.invoke(options, handler, { body: { token: TOKEN }, user, idempotencyKey: key });
+    assertEquals((first.data as { ownership_check: boolean }).ownership_check, true);
+    const again = await t.invoke(options, handler, { body: { token: TOKEN }, user, idempotencyKey: key });
+    assertEquals(again.meta?.replayed, true);
+    assertEquals(t.db.broadcastRequests, []);
+  },
+);
+
+Deno.test(
+  "invite-accept: an email-channel mismatch stays 422 invite_email_mismatch, nothing broadcast",
+  async () => {
+    using t = createTestHarness();
+    const user = setup(t);
+    t.db.onRpc("svc_accept_invite", () => {
+      throw sqlError("invite_email_mismatch");
+    });
+    const res = await t.invoke(options, handler, { body: { token: TOKEN }, user });
+    assertEquals([res.status, res.error?.code], [422, "invite_email_mismatch"]);
+    assertEquals(t.db.broadcastRequests, []);
+  },
+);

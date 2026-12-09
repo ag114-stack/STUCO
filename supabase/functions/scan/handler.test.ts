@@ -3,6 +3,7 @@
 // the harness fake.
 
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
+import { toUtcZ } from "@stuco/core/time/index.ts";
 import { buildBackupCode, buildToken, timeWindow } from "@stuco/core/qr/index.ts";
 import {
   createTestHarness,
@@ -151,7 +152,7 @@ Deno.test("scan: an ID QR opens a session; the scanner is checked before the tok
   assertEquals(data["student"], BADGE);
   assertEquals(data["options"], OPTIONS);
   // The expiry is SQL's, passed through unchanged; no setting is read to work one out.
-  assertEquals(data["expires_at"], SQL_EXPIRES);
+  assertEquals(data["expires_at"], toUtcZ(SQL_EXPIRES));
   assertEquals(t.db.calls.filter((c) => c.kind === "select" && c.name === "settings").length, 0);
 
   assertEquals(codeRpcs(t), [
@@ -636,12 +637,12 @@ Deno.test("scan: a first scan and its replay both return the session row's expir
   const token = idToken();
   const first = await t.invoke(options, handler, scanReq(scanner, qr(token), key));
   assertEquals(first.status, 200);
-  assertEquals((first.data as Record<string, unknown>)["expires_at"], SQL_EXPIRES);
+  assertEquals((first.data as Record<string, unknown>)["expires_at"], toUtcZ(SQL_EXPIRES));
   const stored = JSON.stringify([...t.db.idempotency.values()]);
-  assert(stored.includes(SQL_EXPIRES), "the stored record keeps SQL's expiry");
+  assert(stored.includes(toUtcZ(SQL_EXPIRES)), "the stored record keeps SQL's expiry, normalised to Z");
   const second = await t.invoke(options, handler, scanReq(scanner, qr(token), key));
   assertEquals(second.meta?.replayed, true);
-  assertEquals((second.data as Record<string, unknown>)["expires_at"], SQL_EXPIRES);
+  assertEquals((second.data as Record<string, unknown>)["expires_at"], toUtcZ(SQL_EXPIRES));
   assertEquals(t.db.rpcCalls("svc_open_scan_session").length, 1);
 });
 
@@ -652,4 +653,134 @@ Deno.test("scan: an svc_open_scan_session result without expires_at is a 500", a
   const res = await t.invoke(options, handler, scanReq(scanner, qr(idToken())));
   assertEquals(res.status, 500);
   assertEquals(res.error?.code, "internal_error");
+});
+
+// ---------- BA-18 training mode (0022) ----------
+
+const TRAINING_TOKEN = "STUCO-TRAINING-1"; // TRAINING_QR_TOKEN in @stuco/core/qr
+const TRAINING_SESSION = "f2f2f2f2-3a3a-4b4b-8c5c-6d6d6d6d6d6d";
+const PRACTICE_BADGE = { first_name: "Sam", tier: "verified_student", university: "STUCO training" };
+
+function setUpTraining(t: TestHarness): World {
+  const world = setUp(t);
+  t.db.setTable("branches", [{ id: BRANCH, business: { stamps_per_scan_max: 4 } }]);
+  const session = {
+    session_id: TRAINING_SESSION,
+    expires_at: SQL_EXPIRES,
+    training: true,
+    student: PRACTICE_BADGE,
+    options: OPTIONS,
+  };
+  t.db.onRpc("svc_open_training_session", () => session);
+  t.db.onRpc("svc_training_session_replay", () => ({ ...session, replayed: true }));
+  return world;
+}
+
+Deno.test("scan: the test QR opens a training session without touching any student or device", async () => {
+  using t = harness();
+  const { scanner } = setUpTraining(t);
+
+  const res = await t.invoke(options, handler, scanReq(scanner, qr(TRAINING_TOKEN), null));
+
+  assertEquals(res.status, 200);
+  assertEquals(res.data, {
+    session_id: TRAINING_SESSION,
+    expires_at: toUtcZ(SQL_EXPIRES),
+    token_type: "I",
+    student: PRACTICE_BADGE,
+    options: OPTIONS,
+    preselected_offer_id: null,
+    max_stamps_per_scan: 4,
+    training: true,
+  });
+  assertEquals(codeRpcs(t), ["svc_open_training_session"]);
+  const call = t.db.rpcCalls("svc_open_training_session")[0];
+  assertEquals(call?.role, "service");
+  assertEquals(call?.args, { p_scanner: scanner.id, p_branch: BRANCH });
+  assertEquals(t.db.rateLimitHits.get(`scan:scanner:${scanner.id}`), 1);
+  assertEquals(res.logLine?.["entity_id"], TRAINING_SESSION);
+  assertEquals(t.db.broadcastRequests, []);
+  assertEquals(t.db.unhandledRpcs, []);
+});
+
+Deno.test("scan: a real QR still takes the normal path and says training: false", async () => {
+  using t = harness();
+  const { scanner } = setUpTraining(t);
+  const res = await t.invoke(options, handler, scanReq(scanner, qr(idToken())));
+  assertEquals(res.status, 200);
+  assertEquals((res.data as Record<string, unknown>)["training"], false);
+  assertEquals(t.db.rpcCalls("svc_open_training_session"), []);
+  assertEquals(t.db.rpcCalls("svc_open_scan_session").length, 1);
+});
+
+Deno.test("scan: a training scan with a key replays through svc_training_session_replay", async () => {
+  using t = harness();
+  const { scanner } = setUpTraining(t);
+  const key = crypto.randomUUID();
+  const first = await t.invoke(options, handler, scanReq(scanner, qr(TRAINING_TOKEN), key));
+  const second = await t.invoke(options, handler, scanReq(scanner, qr(TRAINING_TOKEN), key));
+  assertEquals(first.status, 200);
+  assertEquals(second.status, 200);
+  assertEquals(second.meta?.replayed, true);
+  assertEquals(second.data, first.data);
+  assertEquals(t.db.rpcCalls("svc_open_training_session").length, 1);
+  assertEquals(t.db.rpcCalls("svc_training_session_replay")[0]?.args, {
+    p_session: TRAINING_SESSION,
+    p_scanner: scanner.id,
+  });
+  const stored = [...t.db.idempotency.values()][0];
+  assertEquals(stored?.response, {
+    data: {
+      session_id: TRAINING_SESSION,
+      expires_at: toUtcZ(SQL_EXPIRES),
+      token_type: "I",
+      preselected_offer_id: null,
+      training: true,
+    },
+  });
+  assertEquals(t.db.rateLimitHits.get(`scan:scanner:${scanner.id}`), 1);
+});
+
+Deno.test(
+  "scan: training scanner refusals from SQL pass through (counted against the scan limit)",
+  async () => {
+    using t = harness();
+    const { scanner } = setUpTraining(t);
+    for (const [code, status] of [
+      ["device_not_linked", 403],
+      ["not_allowed", 403],
+      ["not_at_branch", 422],
+    ] as const) {
+      t.db.onRpc("svc_open_training_session", () => {
+        throw sqlError(code);
+      });
+      const res = await t.invoke(options, handler, scanReq(scanner, qr(TRAINING_TOKEN), null));
+      assertEquals(res.status, status, code);
+      assertEquals(res.error?.code, code);
+    }
+    assertEquals(t.db.rateLimitHits.get(`scan:scanner:${scanner.id}`), 3);
+    assertEquals(t.db.rpcCalls("svc_assert_scanner"), []);
+  },
+);
+
+Deno.test("scan: training is rate limited with the shared scan counter", async () => {
+  using t = harness();
+  const { scanner } = setUpTraining(t);
+  t.db.rateLimitHits.set(`scan:scanner:${scanner.id}`, 60);
+  const res = await t.invoke(options, handler, scanReq(scanner, qr(TRAINING_TOKEN), null));
+  assertEquals(res.status, 429);
+  assertEquals(t.db.rpcCalls("svc_open_training_session"), []);
+});
+
+Deno.test("scan: a training result without training: true is a 500", async () => {
+  using t = harness();
+  const { scanner } = setUpTraining(t);
+  t.db.onRpc("svc_open_training_session", () => ({
+    session_id: TRAINING_SESSION,
+    expires_at: SQL_EXPIRES,
+    student: PRACTICE_BADGE,
+    options: OPTIONS,
+  }));
+  const res = await t.invoke(options, handler, scanReq(scanner, qr(TRAINING_TOKEN), null));
+  assertEquals(res.status, 500);
 });
