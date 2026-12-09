@@ -4,7 +4,8 @@
 // (126 rows: D01–D62 + D38a and operational keys) plus later additions (0021:
 // redeem.location_max_age_s, business.city_match_radius_km; 0022: redeem.default_redemption_mode,
 // fp.launch_delay_refund_close_days, referral.attach_window_days,
-// staff_devices.cleanup_idle_hours; 0023: retention.waitlist_guest_days_after_launch), 133 in total, 25 client-visible. `seed` is the value the migration inserts, `decision`
+// staff_devices.cleanup_idle_hours; 0023: retention.waitlist_guest_days_after_launch; 0024:
+// retention.waitlist_guest_days_no_launch), 134 in total, 25 client-visible. `seed` is the value the migration inserts, `decision`
 // is `decision_ref`, `clientVisible` is `client_visible`. The live values are whatever
 // `public.settings` holds today: admins edit them, so `seed` is a reference value, not the truth.
 // test/constants/settings.test.ts re-parses every migration and fails on any drift.
@@ -1002,6 +1003,16 @@ export const SETTINGS = {
     seed: 90,
     description:
       "Days after the requested city launches before an unconverted guest waitlist entry is deleted (unless opted in to general updates)",
+  },
+  // 0024 (OQ-LEG-14): a legal ceiling. A CHECK refuses any value above 365 and the job applies
+  // least(…, 365), so the setting may only shorten it.
+  "retention.waitlist_guest_days_no_launch": {
+    type: "integer",
+    clientVisible: false,
+    decision: "D78",
+    seed: 365,
+    description:
+      "Days after sign-up before an unconverted guest waitlist entry with no known or no scheduled city is deleted (unless opted in to general updates). At most 365 (OQ-LEG-14)",
   },
 } as const satisfies Record<string, SettingDefinition>;
 

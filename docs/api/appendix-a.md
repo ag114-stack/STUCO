@@ -326,7 +326,7 @@ export const AdminSetPlanRes = z.object({
 
 |  |  |
 | ----- | ----- |
-| **Roles** | `super_admin`, `sales` (plans on businesses they own) |
+| **Roles** | `super_admin`, `finance` (Part 3 §11.0 role matrix; sales is read-only for billing; OQ-GAP-116) |
 | **Rules** | Changing plan to Free with a live subscription goes through `billing-choose-free`'s logic and needs `reason`. Granting a plan without Stripe sets `plan_exception = true` so billing reconciliation ignores it |
 | **Side effects** | Updates the business, calls `svc_set_loyalty_state` (wrapper of `private.set_loyalty_state`, Part 2 §8.4), updates Stripe if a subscription exists, audit `admin.plan_change` |
 | **Errors** | `not_allowed`, `reason_required`, `stripe_error` (the DB change is rolled back) |
@@ -342,8 +342,9 @@ export const AdminSetPlanRes = z.object({
 | **Roles** | `super_admin`, `support` (aal2) |
 | **Request** | `{ user_id, reason }` (reason 3–300 characters, never logged) |
 | **Response** | `{ devices_revoked: number, sessions_revoked: boolean }` (`sessions_revoked` is true once no session remains) |
-| **Side effects** | `svc_admin_user_signout` (`0023`): revokes all `student_devices` and deletes their secrets, deletes every Auth session and refresh token (`svc_sign_out_all`), audit `user.signout`; the Edge Function then broadcasts `device:{id}` `revoked` for each device after commit |
-| **Errors** | `not_found`, `forbidden`, `reason_required`, `mfa_required` |
+| **Target rule** | A person who holds an active admin role can only be signed out by a `super_admin` (`not_allowed` for support; `0024` SF-2) |
+| **Side effects** | `svc_admin_user_signout` (`0023`, `0024`): revokes all `student_devices` and deletes their secrets, deletes every Auth session and refresh token (`svc_sign_out_all`), audit `user.signout`; the Edge Function then broadcasts `device:{id}` `revoked` for each device after commit |
+| **Errors** | `not_found`, `forbidden`, `not_allowed`, `reason_required`, `mfa_required` |
 | **Idempotency** | Required |
 
 ### `admin-business-create`
@@ -692,6 +693,7 @@ export const WaitlistJoinReq = z.discriminatedUnion("action", [
   z.object({ action: z.literal("join"), city_id: Uuid.optional(), city_name: z.string().trim().min(1).max(80).optional(),
              launch_alert_opt_in: z.boolean().default(false),          // unticked by default (PECR)
              consent_version: z.string().trim().min(1).max(40).optional(),   // required when ticked
+             general_updates_opt_in: z.boolean().default(false),       // OQ-GAP-115: unticked by default
              email: z.string().email().max(254).optional(),             // guests only, lower-cased
              captcha_token: z.string().max(2048).optional() }),         // guests only
   z.object({ action: z.literal("alert_off"), waitlist_id: Uuid }),      // signed-in students only
@@ -718,7 +720,7 @@ export const WaitlistJoinRes = z.discriminatedUnion("action", [
 | **Logging** | The waitlist id for students only. Email, city name, business name and reason are never logged |
 | **Idempotency** | Required. Students: per user. Guests: the guest scope (Part 1 §1.6) |
 | **Rate limit** | Confirmed (D82; OQ-GAP-94 closed), counted after the replay lookup: 20 per hour per signed-in user; guests 30 per hour per IP (salted IP hash) and, when `X-Stuco-Installation` is valid, 10 per hour per installation (an HMAC of the header under `RATE_LIMIT_IP_SALT`, never the raw value) |
-| **Retention** | An unconverted guest entry is deleted 90 days after the requested city launches unless the guest opted in to general updates (`private.job_waitlist_guest_purge`, D78, `0023`); entries with no launched city are kept (OQ-LEG-14) |
+| **Retention** | An unconverted guest entry is deleted 90 days after the requested city launches unless the guest opted in to general updates (`private.job_waitlist_guest_purge`, D78, `0023`); an entry with no known city, or for a city with no launch date, is deleted 365 days after sign-up (OQ-LEG-14, `0024`). A ticked `general_updates_opt_in` keeps the entry past both rules until the guest withdraws (`svc_waitlist_join` records it in `waitlist.general_updates_opt_in_at`; an unticked box never withdraws, OQ-GAP-115) |
 
 ### `referral-attach`
 

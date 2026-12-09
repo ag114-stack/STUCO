@@ -22,7 +22,7 @@ ADM-20,F08,Reports,Case messages,Admin,Must,P1,Not Started,• Message both the 
 ADM-21,F08,Reports,Resolve cases,Admin,Must,P1,Not Started,• Outcome recorded
 ADM-22,F08,Reports,Strikes,Admin+Backend,Should,P1b,Not Started,"• As in D47 • Upheld reports, strikes and auto-pauses can be appealed within 14 days (ADM-74) • An overturned appeal removes the strike or pause"
 ADM-23,F08,Reports,Give the offer again,Admin,Should,P1,Not Started,• Logged
-ADM-24,F17,Users,Student accounts,Admin,Must,P1,In Progress,"• Search, suspend, export, delete • Manage linked logins and devices • Delete blocked with last_owner if the user is the last owner of an open business • Backend built: `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin-user-signout` (D81); a ban needs super_admin"
+ADM-24,F17,Users,Student accounts,Admin,Must,P1,In Progress,"• Search, suspend, export, delete • Manage linked logins and devices • Delete blocked with last_owner if the user is the last owner of an open business • Backend built: `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin-user-signout` (D81); only a super_admin bans or lifts a ban, or acts on an account that holds an admin role (`0024` SF-1, SF-2)"
 ADM-25,F17,Users,Business accounts,Admin,Must,P1,Not Started,"• Team, branches, plan • Shows owner-confirmed status and marketing opt-out • Closing expires stamps and unclaimed rewards immediately"
 ADM-26,F09,Users,Create profiles and claim invites,Admin,Must,P1,In Progress,• Bulk import from a spreadsheet
 ADM-27,F09,Users,Ownership checks,Admin,Must,P1,In Progress,"• Phone, email domain or Google listing"
@@ -35,11 +35,11 @@ ADM-33,F29,Markets,Waitlists,Admin,Should,P1,In Progress,• Notify on launch �
 ADM-34,F29,Markets,Holiday periods,Admin,Should,P2,Not Started,• As in D52
 ADM-35,F17,Markets,Universities,Admin,Must,P1,Not Started,• Campuses
 ADM-36,F17,Markets,University email domains,Admin,Must,P1,Not Started,• UK pre-loaded
-ADM-37,F02,Markets,Domain requests,Admin,Should,P1,In Progress,"• Approving verifies waiting students • Backend built: `admin_resolve_domain_request`; the ""You can verify now"" message is OQ-GAP-114"
+ADM-37,F02,Markets,Domain requests,Admin,Should,P1,In Progress,"• Approving verifies waiting students • Backend built: `admin_resolve_domain_request`; the ""You can verify now"" message is P1b (the founder emails requesters by hand at launch, OQ-GAP-114)"
 ADM-38,F17,Markets,Campus locations,Admin,Must,P1,Not Started,• Coordinates
 ADM-39,F17,Markets,Campus status,Admin,Should,P1,Not Started,• Active / Onboarding / Inactive
 ADM-40,F17,Markets,Internal notes,Admin,Could,P1,Not Started,• Visible to admins only
-ADM-41,F13,Billing,Change plans by hand,Admin,Must,P1,In Progress,• Updates Stripe (P1b: at launch the admin changes Stripe by hand) • Exceptions allowed • Backend built: `admin_set_plan` moves a business to Free or sets `plan_exception`; Pro by hand and Founding Partner grants are P1b (D81)
+ADM-41,F13,Billing,Change plans by hand,Admin,Must,P1,In Progress,• Updates Stripe (P1b: at launch the admin changes Stripe by hand) • Exceptions allowed • Backend built: `admin_set_plan` moves a business to Free or sets `plan_exception`; withdrawing a Free business's exception re-applies the Free limits (`0024` SF-3); super_admin and finance only (OQ-GAP-116); Pro by hand and Founding Partner grants are P1b (D81)
 ADM-42,F24,Billing,Extend a trial or renewal date,Admin,Should,P1b,Not Started,• New date
 ADM-43,F24,Billing,Promo codes,Admin,Should,P2,Not Started,• Usage limits
 ADM-44,F24,Billing,Billing problems,Admin,Should,P1b,Not Started,• Failed payments

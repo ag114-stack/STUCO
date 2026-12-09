@@ -5,7 +5,7 @@ BP-03,F22,Landing,Guidelines,Web,Must,P1,Not Started,"• Content rules • Chec
 BP-04,F30,Landing,Business terms,Portal,Must,P1,Not Started,• Version saved • STUCO may edit content • Material or adverse changes notified 30 days ahead (email + portal inbox); minor clarifications and urgent legal/security updates may apply immediately • Business warrants required licences and insurance (no document upload) • Branch move/merge right (§2.3A)
 BP-05,F09,Sign-up,Sign-up wizard,Portal,Must,P1,In Progress,• Under 5 min • Progress saved
 BP-06,F09,Sign-up,Find on Google Maps,Portal,Must,P1,In Progress,• Details filled in automatically
-BP-07,F09,Sign-up,Enter details by hand,Portal,Must,P1,In Progress,"• Address located on the map • Flagged for admin • Verified address locked for owners and managers (D77, `branch_address_locked`)"
+BP-07,F09,Sign-up,Enter details by hand,Portal,Must,P1,In Progress,"• Address located on the map • Flagged for admin • Verified address locked for owners and managers, every address column and the map location (D77, `branch_address_locked`; `0024` SF-5)"
 BP-08,F09,Sign-up,Account details,Portal,Must,P1,Not Started,• Duplicate check • CAPTCHA
 BP-09,F09,Sign-up,Confirm email,Portal,Must,P1,Not Started,• Link valid 24 h
 BP-10,F09,Sign-up,Business type,Portal,Should,P1,Not Started,• Independent or chain

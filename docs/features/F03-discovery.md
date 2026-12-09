@@ -35,7 +35,7 @@ Empty rows are hidden. New users see "First visits" higher up.
 
 * Radius options: 1, 5, 10 or 25 km (5 km default).
 * Results load 30 at a time.
-* 18+ offers are hidden from under-18s in the feed and search: they're date-of-birth gated on the server (D60). The public catalogue view still lists them with their 18+ flag (D80, OQ-GAP-117).
+* 18+ offers are hidden from under-18s in the feed and search: they're date-of-birth gated on the server (D60). Guests do not see them either, including in the public catalogue view `v_public_offers`, which lists an 18+ offer only to a signed-in adult (D80 as amended by OQ-GAP-117, CAP Code D60).
 * Every card that shows a limited count or countdown ("Going fast", "Starting soon", map list) carries **"Live count — not reserved; first N to redeem in store"** next to it, and the Brands & Online row carries the affiliate disclosure in its header (D61, F04, F06, F16).
 * Students-only offers are hidden from people who said "not a student", unless they turn the toggle on.
 * Location is only used during the session. It's never saved to the profile.

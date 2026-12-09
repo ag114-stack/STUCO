@@ -455,7 +455,7 @@ flowchart TD
 * **Guest gives an email, signs up later with the same email:** link the waitlist entry to the new account.
 * **Launch email:** needs explicit consent. The box is unticked by default and is not needed to join the waitlist. Ticking it is logged as consent under PECR and UK GDPR Art. 6(1)(a): every opt-in or withdrawal, for email-only guests and signed-in users alike, is a `consent_records` row with document `waitlist` and the `waitlist_id` of the entry, so the entry (new or existing) is saved first and the consent row written after it. The email is sent once, only to people with that consent, with no other marketing included, and every email has an unsubscribe link that withdraws the consent.
 * **Coordinates:** never stored. Only the city name.
-* **Retention (D78):** an unconverted guest entry is deleted **90 days after the city it asked for launches**, unless the guest explicitly opted in to general STUCO updates (then until they unsubscribe). A daily job applies it. Entries for a city we do not serve or that has not launched are kept for now (OQ-LEG-14).
+* **Retention (D78):** an unconverted guest entry is deleted **90 days after the city it asked for launches**, unless the guest explicitly opted in to general STUCO updates (then until they unsubscribe). A daily job applies it. An entry for a city we do not serve, or for a city with no launch date, is deleted 365 days after sign-up (OQ-LEG-14), with the same general-updates exception.
 
 **Links:** F29 · STU-36, 37 · ADM-29, 33 · D51, D78 · OQ-LEG-09, OQ-GAP-18, OQ-LEG-13 (closed)
 

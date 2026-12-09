@@ -2849,7 +2849,7 @@ isOneToOne: false
 { Args: { "p_source": string,"p_user": string,"p_waitlist": string }; Returns: Json
                            },
 "svc_waitlist_join":
-{ Args: { "p_alert_opt_in": boolean,"p_city_id": string,"p_city_name": string,"p_consent_version": string,"p_email": string,"p_source": string,"p_user": string }; Returns: Json
+{ Args: { "p_alert_opt_in": boolean,"p_city_id": string,"p_city_name": string,"p_consent_version": string,"p_email": string,"p_general_updates_opt_in"?: boolean,"p_source": string,"p_user": string }; Returns: Json
                            },
 "touch_activity":
 { Args: Record<PropertyKey, never>; Returns: undefined

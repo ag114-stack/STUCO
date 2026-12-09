@@ -2,11 +2,13 @@
 
 > Source: STUCO - PRQ - README.csv, amended by the Stage C legal and product update (2026-12-07) and the [founder decisions of 2026-12-08](../decisions/2026-12-08-founder-decisions.md) (§5).
 
-**Version:** PRQ v11.2 (backend sign-off, 2026-12-09; one row appended, PTR-16) · matches the [founder decisions of 2026-12-08](../decisions/2026-12-08-founder-decisions.md) and Feature Specification v3.0 as amended by Stage C · replaces all earlier versions. Launch scope for every P1 row (IN, P1b or OUT) is set by [bath-lite-scope.md v2](../product/bath-lite-scope.md).
+**Version:** PRQ v11.3 (sign-off follow-up, 2026-12-09, `0024`; no row added) · matches the [founder decisions of 2026-12-08](../decisions/2026-12-08-founder-decisions.md) and Feature Specification v3.0 as amended by Stage C · replaces all earlier versions. Launch scope for every P1 row (IN, P1b or OUT) is set by [bath-lite-scope.md v2](../product/bath-lite-scope.md).
 
 ## Status rule
 
 Every row is Not Started unless it is marked In Progress, Done or Cancelled. Cancelled rows are kept so IDs don't change. A row moves to In Progress, and later Done, inside the PR that implements it. **Done** is used only when every acceptance criterion is met by what is built and tested; a row whose backend is complete but whose app, portal or admin screen is not stays **In Progress**.
+
+Sign-off follow-up (`0024_security_fixes.sql`, 2026-12-09; the five follow-up rulings and the security audit fixes SF-1 to SF-5). **STU-34** moves to **In Progress**: every server read now hides 18+ offers from guests and under-18s, the public view included (OQ-GAP-117); screens outstanding. **Acceptance text changed** (Status kept): STU-36 (365-day ceiling, OQ-LEG-14; general-updates opt-in recorded, OQ-GAP-115), ADM-24 (super_admin only for bans and admin accounts), ADM-37 (the "You can verify now" message is P1b, OQ-GAP-114), ADM-41 (exception withdrawal applies Free limits; super_admin and finance, OQ-GAP-116), BP-07 (whole address locked), PTR-16 (no name in the audit trail).
 
 Backend sign-off (`0023_backend_signoff.sql`, 2026-12-09; D77–D82). **PTR-16** appended (In Progress: the manual erasure is built, self-service is P1b). **In Progress** with their backend built, screens outstanding: ADM-02 (`admin_get_queue`), ADM-18 (`admin_get_cases`), ADM-24 (`admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin-user-signout`), ADM-32 (`admin_city_progress`), ADM-37 (`admin_resolve_domain_request`), ADM-41 (`admin_set_plan`), ADM-57 (`admin_platform_stats`), BP-58 and BP-69 (`get_billing_summary`), NTF-08 (`mark_all_notifications_read`). **Acceptance text changed** (Status kept): STU-34 (18+ rules, D80), STU-36 (guest retention, D78), BP-07 (address lock, D77). **Not built, P1b (D81):** the `admin-moderate`, `admin-edit`, `partner-payout-export`, `affiliate-import` and `admin-partner-decide` wrappers, `admin_finance_stats` (ADM-60), Pro by hand and Stripe sync in ADM-41.
 
@@ -26,7 +28,7 @@ Stage G (backend completion: `0022_stage_g_support.sql` and 20 Edge Functions, 2
 | ID | Requirement | What is built | Still to do |
 | ----- | ----- | ----- | ----- |
 | STU-05 | Referral code | `referral-attach` (once, within 7 days, never changed); `profile-bootstrap` drops a badly formatted code instead of refusing sign-up | Web and app screens, attribution notice |
-| STU-36 | Waitlist | `waitlist-join` (guests with CAPTCHA, explicit unticked launch-alert opt-in logged in `consent_records`) | Web and app screens; guest retention is 90 days after the city launches (D78); the general-updates opt-in has no write path yet (OQ-GAP-115) |
+| STU-36 | Waitlist | `waitlist-join` (guests with CAPTCHA, explicit unticked launch-alert opt-in logged in `consent_records`) | Web and app screens; guest retention is 90 days after the city launches, or 365 days after sign-up when no launch reaches the entry (D78, OQ-LEG-14); the optional general-updates opt-in is recorded (OQ-GAP-115, `0024`) |
 | STU-37 | Suggest a business | `waitlist-join` `suggest`, merged by place id (`lead_suggestions`) | App and web screens |
 | STU-38 | Brands & Online | `affiliate-click` (tracked links) | Brands & Online screens and disclosures |
 | STU-39 | Deal page | Page loader `get_offer_detail` | App and web deal page |
@@ -192,6 +194,7 @@ Cancelled rows are included. Each CSV's data-row count (header excluded) must ma
 | v10 | 2026-12-07 | Exported from the PRQ workbook (`_import/STUCO - PRQ.xlsx`) to the eight CSVs: 406 rows. Three malformed trailing rows were dropped: a stray `S` in ADM, a stray `\` in PTR and a stray `S` in NTF |
 | v11 | 2026-12-07 | Stage C legal and product update: **14 rows appended** (STU-83–84, BP-103–106, ADM-73–75, INF-46–48, PTR-14–15) and **76 existing rows updated** in place. No ID was renumbered or removed. Details: [CHANGES-v11.md](CHANGES-v11.md) |
 | v11.2 | 2026-12-09 | Backend sign-off (D77–D82, `0023`): **1 row appended** (PTR-16 partner account deletion); STU-34, STU-36, BP-07 and ADM-41 acceptance text amended; **10 rows moved to In Progress** with their backend built (ADM-02, 18, 24, 32, 37, 41, 57, BP-58, BP-69, NTF-08). No ID was renumbered |
+| v11.3 | 2026-12-09 | Sign-off follow-up (`0024`): STU-34 moved to **In Progress**; STU-34, STU-36, ADM-24, ADM-37, ADM-41, BP-07 and PTR-16 acceptance text amended. No row added, no ID renumbered |
 | v11.1 | 2026-12-08 | Founder decisions 2026-12-08 §5: **3 rows appended** (INF-49, BA-32, ADM-76), **15 rows' acceptance criteria updated** in place and **11 phase moves** (STU-69, STU-70 to P1; BP-96, BP-97, BP-98, ADM-72, BP-105, BP-106, ADM-75, INF-48 to P1b; ADM-74 to P1 / P1b). No ID was renumbered or removed, and no Status changed except the new INF-49 row (In Progress). 423 rows |
 
 New in v11: STU-83 analytics opt-in control · STU-84 live-count and affiliate disclosures ·

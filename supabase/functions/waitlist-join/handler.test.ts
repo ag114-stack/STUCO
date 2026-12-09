@@ -100,6 +100,7 @@ Deno.test(
       p_alert_opt_in: false,
       p_consent_version: null,
       p_source: "web",
+      p_general_updates_opt_in: false,
     });
     // Turnstile: one call, the token only (no IP, no Idempotency-Key).
     const verify = t.net.callsTo("challenges.cloudflare.com");
@@ -192,6 +193,24 @@ Deno.test("waitlist-join: a guest never learns whether the email was already on 
     launch_alert: false,
   });
 });
+
+Deno.test(
+  "waitlist-join: the general-updates box is passed to SQL and needs no consent_version (OQ-GAP-115)",
+  async () => {
+    using t = createTestHarness();
+    stubJoin(t);
+    stubTurnstile(t);
+    const res = await t.invoke(options, handler, {
+      body: { ...guestJoin, general_updates_opt_in: true },
+      ip: IP,
+    });
+    assertEquals(res.status, 201);
+    const args = t.db.rpcCalls("svc_waitlist_join")[0]?.args;
+    assertEquals(args?.["p_general_updates_opt_in"], true);
+    assertEquals(args?.["p_alert_opt_in"], false);
+    assertEquals(args?.["p_consent_version"], null);
+  },
+);
 
 Deno.test("waitlist-join: ticked box without consent_version → 422 on that field", async () => {
   using t = createTestHarness();

@@ -5,7 +5,8 @@ import { Uuid } from "./shared.ts";
  * Student growth schemas: `waitlist-join` (API Appendix A §A11; Flow 27; F29 · STU-36, STU-37,
  * ADM-29, ADM-33). One endpoint, three actions chosen by `action`:
  *   - `join`: join a city's waitlist, optionally ticking the launch alert (PECR: unticked by
- *     default; the ticked box records a `waitlist` consent row with `consent_version`);
+ *     default; the ticked box records a `waitlist` consent row with `consent_version`) and,
+ *     separately, general STUCO updates (`general_updates_opt_in`, unticked by default);
  *   - `alert_off`: a signed-in student withdraws the launch alert for one of their entries;
  *   - `suggest`: suggest a business (merged server-side into one lead per place).
  *
@@ -41,6 +42,11 @@ export const WaitlistJoinAction = z.object({
   launch_alert_opt_in: z.boolean().default(false),
   /** Wording version of the launch-alert box; required when the box is ticked. */
   consent_version: z.string().trim().min(1).max(40).optional(),
+  /**
+   * Optional second box: general STUCO updates (OQ-GAP-115, D78). Unticked by default; a
+   * ticked box keeps a guest entry past the waitlist purge until the guest withdraws.
+   */
+  general_updates_opt_in: z.boolean().default(false),
   /** Guests only; lower-cased before it reaches SQL. */
   email: z.string().trim().toLowerCase().max(254).pipe(z.email()).optional(),
   captcha_token: CaptchaToken.optional(),

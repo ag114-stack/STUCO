@@ -31,7 +31,8 @@
 //   6. Source from X-Stuco-Client: `web` or `student_app`.
 //   7. Service RPC, which decides everything else (city canonicalisation, dedupe, consent row
 //      only on a ticked box, merge of suggestions, account status):
-//        svc_waitlist_join / svc_waitlist_alert_withdraw / svc_suggest_business (0022).
+//        svc_waitlist_join (0024: + the optional general-updates opt-in, OQ-GAP-115, D78;
+//        an unticked box never withdraws) / svc_waitlist_alert_withdraw / svc_suggest_business (0022).
 //   8. Guests never learn whether the email was already on the list (no enumeration oracle,
 //      OQ-GAP-91): `already_joined` is false and `launch_alert` echoes this request's box.
 //   9. Log line: the waitlist id for students only. Email, city name, business name and reason
@@ -190,6 +191,7 @@ export const handler: Handler = async (ctx) => {
             p_alert_opt_in: body.launch_alert_opt_in,
             p_consent_version: body.launch_alert_opt_in ? (body.consent_version ?? null) : null,
             p_source,
+            p_general_updates_opt_in: body.general_updates_opt_in,
           }),
           "svc_waitlist_join",
         );

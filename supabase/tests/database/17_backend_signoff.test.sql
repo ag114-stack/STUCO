@@ -114,7 +114,7 @@ select is((select value #>> '{}' from public.settings where key = 'retention.wai
           'WL: the guest retention setting is 90 days after launch');
 select is((select count(*)::int from cron.job where jobname = 'stuco_waitlist_guest_purge' and schedule = '50 3 * * *'), 1,
           'WL: the purge job is scheduled daily at 03:50');
-select is(private.job_waitlist_guest_purge(), '{"guest_entries_deleted": 2}'::jsonb,
+select is(private.job_waitlist_guest_purge() -> 'after_launch', '2'::jsonb,
           'WL: the job deletes the 100-day-old guest entry and the withdrawn one');
 select is((select count(*)::int from public.waitlist where email = 'g-old@example.test'), 0,
           'WL: an unconverted guest entry 100 days past launch is gone');
@@ -124,15 +124,16 @@ select is((select count(*)::int from public.consent_records where waitlist_id is
 select is((select count(*)::int from public.waitlist where email = 'g-withdrawn@example.test'), 0,
           'WL: a guest who unsubscribed from general updates is purged');
 select is((select count(*)::int from public.waitlist where email in ('g-new@example.test', 'g-pre@example.test', 'g-nocity@example.test')), 3,
-          'WL: entries for a city under 90 days past launch, not launched, or with no known city are kept (OQ-LEG-14)');
+          'WL: entries for a city under 90 days past launch, not launched, or with no known city are kept (under the OQ-LEG-14 365-day ceiling, 0024)');
 select is((select count(*)::int from public.waitlist where email = 'g-optin@example.test'), 1,
           'WL: a guest opted in to general updates is kept until they unsubscribe');
 select is((select count(*)::int from public.waitlist where user_id = tests.id('student')), 1,
           'WL: a converted (signed-in) entry is never touched');
-select is(private.job_waitlist_guest_purge(), '{"guest_entries_deleted": 0}'::jsonb, 'WL: a second run deletes nothing');
+select is(private.job_waitlist_guest_purge() -> 'guest_entries_deleted', '0'::jsonb, 'WL: a second run deletes nothing');
 
 -- ============================================================
--- OQ-GAP-113: 18+ offers stay in the public view; redemption enforces age
+-- OQ-GAP-113: redemption enforces age (the public view itself was narrowed in 0024, OQ-GAP-117:
+-- 18_security_fixes.test.sql)
 -- ============================================================
 select tests.make_offer('so_adult');
 update public.offers set age_18_plus = true where id = tests.id('so_adult');
@@ -141,9 +142,9 @@ insert into public.profiles (id, first_name, last_name, date_of_birth, login_ema
                              tier, home_city_id, terms_version)
 values (tests.id('so_teen'), 'Teen', 'Test', (current_date - interval '17 years')::date, 'so-teen@example.test',
         false, false, 'member', tests.id('city'), 'test-v1');
-select tests.as_anon();
+select tests.as_user(tests.id('student'), 'aal1');
 select is((select age_18_plus from public.v_public_offers where id = tests.id('so_adult')), true,
-          'AG: an anonymous reader sees the 18+ offer in v_public_offers with its age flag');
+          'AG: a signed-in adult sees the 18+ offer in v_public_offers with its age flag (guests no longer do, 0024)');
 select tests.as_owner();
 select throws_ok($$select public.redeem_offer(tests.id('so_teen'), tests.id('so_adult'), tests.id('branch_a'), 'swipe',
                    gen_random_uuid()::text, 'confirmed', 5, 10)$$, 'P0001', 'age_restricted',
