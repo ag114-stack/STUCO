@@ -22,7 +22,7 @@
 //   3. Rate limits, after the replay miss (CLAUDE.md rule 2): students `waitlist-join.user`;
 //      guests `waitlist-join.ip` (salted IP hash) and, with a valid installation header,
 //      `waitlist-join.installation` (HMAC of the header under RATE_LIMIT_IP_SALT, never the raw
-//      value). All provisional (OQ-GAP-94).
+//      value). Confirmed (D82, OQ-GAP-94).
 //   4. parseBody(WaitlistJoinReq) + the rules zod cannot see (422 `validation_failed` with field
 //      paths): join needs a city; a ticked box needs `consent_version`; guests need `email`
 //      (join) and `captcha_token`. A student's `email` is ignored. `alert_off` from a guest is

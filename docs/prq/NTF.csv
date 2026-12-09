@@ -6,7 +6,7 @@ NTF-04,F15,Framework,Push device registration,Backend,Should,P1,Not Started,• 
 NTF-05,F25,Controls,Push permission prompt,App,Must,P2,Not Started,• Shown after a meaningful moment
 NTF-06,F15,Controls,Preferences,App+Web,Must,P1,Not Started,• Account emails and marketing opt-in now • Settings per type in P2
 NTF-07,F15,Controls,Quiet hours,Backend,Must,P1,Not Started,"• Built, switched off"
-NTF-08,F15,Controls,In-app inbox,App,Must,P1,Not Started,• Essential messages
+NTF-08,F15,Controls,In-app inbox,App,Must,P1,In Progress,• Essential messages • Backend built: `mark_all_notifications_read` (D81)
 NTF-09,F25,Controls,"""Why am I seeing this?""",App,Should,P2,Not Started,• Reason shown
 NTF-10,F25,Controls,In-app banners,App+Web,Could,P2,Not Started,• Scheduled with dates
 NTF-11,F15,Limits,Overall limits,Backend,Must,P1,Not Started,"• As in D41 • Built, switched off"

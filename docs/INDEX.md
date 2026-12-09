@@ -8,7 +8,7 @@ Entries marked **[Missing]** were not in the Stage B import. They are tracked in
 [decisions/open-questions.md](decisions/open-questions.md#missing-source-documents).
 
 What changed in each stage (A scaffold, B documentation import, C legal and product update,
-D local database verification, E monorepo foundation and CI, F P1 Edge Functions and `0021`, the founder decisions of 2026-12-08, and G backend completion with `0022`) is in [CHANGELOG.md](CHANGELOG.md).
+D local database verification, E monorepo foundation and CI, F P1 Edge Functions and `0021`, the founder decisions of 2026-12-08, G backend completion with `0022`, and the backend sign-off with `0023`) is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -26,7 +26,7 @@ D local database verification, E monorepo foundation and CI, F P1 Edge Functions
 | File | Owns |
 | --- | --- |
 | [2026-12-08-founder-decisions.md](decisions/2026-12-08-founder-decisions.md) | Founder decisions of 2026-12-08: scope v2, product and business rules, API conventions, PRQ v11.1 changes, open-question resolution map. Wins over earlier specs where they conflict |
-| [product-decisions.md](decisions/product-decisions.md) | Decisions register D01–D76 + D38a (D01–D73 editable in ADM-67 where they hold a value; D74–D76 are API conventions) |
+| [product-decisions.md](decisions/product-decisions.md) | Decisions register D01–D82 + D38a (D01–D73 editable in ADM-67 where they hold a value; D74–D76 are API conventions; D77–D82 are the backend sign-off decisions) |
 | [open-questions.md](decisions/open-questions.md) | Unresolved questions, items to verify, schema and API gaps (including the Stage E API-vs-SQL differences, the Stage F deferred items, decisions needed and spec deviations, and the Phase 1 conflicts with the founder decisions of 2026-12-08, and the Stage G deviations and follow-ups), PRQ-vs-scope conflicts, items tagged P1b, Later, Verify on staging, Founder and Parked, missing source documents, and the Closed register |
 | [adr/TEMPLATE.md](decisions/adr/TEMPLATE.md) | Template for new architecture decision records |
 | `adr/ADR-001-*.md` … `adr/ADR-020-*.md` | Architecture decision records |
@@ -102,7 +102,7 @@ Part 3 §14 and §16.1 mark what is built. The founder decisions of 2026-12-08 (
 | File | Owns |
 | --- | --- |
 | [README.md](prq/README.md) | PRQ v11.1: columns, status rule, phases, row totals, import log |
-| `STU.csv`, `BP.csv`, `BA.csv`, `ADM.csv`, `INF.csv`, `PTR.csv`, `NTF.csv`, `INT.csv` | The requirements: 423 rows (STU 84 · BP 106 · BA 32 · ADM 76 · INF 49 · PTR 15 · NTF 41 · INT 20) |
+| `STU.csv`, `BP.csv`, `BA.csv`, `ADM.csv`, `INF.csv`, `PTR.csv`, `NTF.csv`, `INT.csv` | The requirements: 424 rows (STU 84 · BP 106 · BA 32 · ADM 76 · INF 49 · PTR 16 · NTF 41 · INT 20) |
 | [CHANGES-v11.md](prq/CHANGES-v11.md) | What PRQ v11 changed against v10: 14 rows appended, 76 rows updated |
 
 **Never renumber an existing ID.** Update `Status` in the PR that implements the
@@ -113,6 +113,7 @@ requirement.
 | File | Owns |
 | --- | --- |
 | [environment-setup.md](runbooks/environment-setup.md) | One-off per-environment setup: Vault secrets, first super admin, apply order, Edge Function environment variables, local function serving and the real-database Deno tests |
+| [partner-account-deletion.md](runbooks/partner-account-deletion.md) | Manual deletion of a partner-only account in P1 (D79, PTR-16) |
 | [incident-response-and-fraud.md](runbooks/incident-response-and-fraud.md) | Incident runbooks, communication templates, post-incident review, fraud rules |
 
 ---
@@ -123,6 +124,7 @@ requirement.
 | --- | --- |
 | `CLAUDE.md` | **Backend guardrails — read before touching anything here** |
 | [migrations/README.md](../supabase/migrations/README.md) | File map (design-doc names → repo files), apply order, corrections log, Stage C and Stage D in-place edits (§5a, §5b), error codes, settings keys, notes to verify per migration (§8, including `0020`, `0021` with its Stage F integration and review amendments, and `0022` with its Stage G review fixes), pgTAP coverage (§9), items still open (§10) |
+| `migrations/0023_backend_signoff.sql` | Backend sign-off (2026-12-09): the verified-address lock `branch_address_lock` (D77), the guest waitlist purge job (D78), `svc_erase_partner_account` (D79), the `v_public_offers` note (D80), and the P1 admin RPCs left over from Stage G (D81: `admin_get_queue`, `admin_get_cases`, `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin_resolve_domain_request`, `admin_platform_stats`, `admin_city_progress`, `admin_set_plan`, `get_billing_summary`, `mark_all_notifications_read`, `svc_admin_user_signout`) with its own grants block. Not yet deployed; every object is listed in migrations README §8 (0023) |
 | `migrations/0001`–`0020` | Numbered, forward-only SQL. The authoritative schema. Executed locally (Stage D), not yet deployed. `0001`–`0019` were patched in place in Stages C and D before any deploy and are now immutable |
 | `migrations/0020_edge_harness.sql` | Stage E: Edge idempotency store helpers (`svc_idempotency_get` / `svc_idempotency_put`, `idempotency_keys.request_hash`), `svc_health`, and the per-student idempotent replay fix in `redeem_offer` and `add_stamps` |
 | `migrations/0021_api_support.sql` | Stage F: API Part 3 §14 support for the P1 Edge Functions (Quick Create, scanning, billing and Stripe, appeals, privacy complaints, account deletion with the PostHog and Storage ledgers, kill switches, Guarantee lock, notify worker RPCs, cron wrappers) and its own grants block. Not yet deployed, so it was amended in place during Stage F; every object is listed in migrations README §8 (0021) |
@@ -136,7 +138,7 @@ requirement.
 | `functions/**/*.db.test.ts`, `db.test.ts` | Real-database Deno tests, skipped unless `STUCO_DB_TESTS=1`. They need the local stack plus `STUCO_ENV=local`, `RATE_LIMIT_IP_SALT` (any test value of at least 32 characters; `env.ts` fails closed on a shorter one) and `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` exported from `supabase status -o env` (never committed). How to run them: [environment-setup runbook](runbooks/environment-setup.md) (local function serving) |
 | `config.jsonc` | Local Supabase stack configuration (Stage D): Vault seed, anonymous sign-ins, access-token hook, and per-function settings (Stage E; every Stage F and Stage G function has an entry; Stage G entries use `verify_jwt: false`, ADR-020 §8) |
 | `seed/` | Local and preview-only fixtures (reference data for every environment is migration `0019`) |
-| `tests/database/` | pgTAP tests `00000_setup` and `01`–`16`, 17 files and 1,758 tests (`10`–`12` added in Stage C, `13_auth_hook` in Stage D, `14_edge_harness` in Stage E, `15_api_support` in Stage F, `16_stage_g_support` in Stage G with 1,048 tests in sections, including the integration gates, ADR-020 §16). Coverage per file: [migrations README §9](../supabase/migrations/README.md) |
+| `tests/database/` | pgTAP tests `00000_setup` and `01`–`17`, 18 files and 1,920 tests (`17_backend_signoff` in the backend sign-off with 162 tests, `10`–`12` added in Stage C, `13_auth_hook` in Stage D, `14_edge_harness` in Stage E, `15_api_support` in Stage F, `16_stage_g_support` in Stage G with 1,048 tests in sections, including the integration gates, ADR-020 §16). Coverage per file: [migrations README §9](../supabase/migrations/README.md) |
 | `tests/load/` | `concurrency_first_n.sh` — run against local Supabase only |
 
 ## `apps/web/content/legal/` — published legal copy (drafts)

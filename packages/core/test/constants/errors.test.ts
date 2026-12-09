@@ -99,8 +99,8 @@ describe("error catalogue integrity", () => {
     for (const [code, http] of Object.entries(expected)) expect(def(code).http, code).toBe(http);
   });
 
-  it("has 157 codes after the 2026-12-08 decisions (149 − 2 retired + 10 new)", () => {
-    expect(ERROR_CODES).toHaveLength(157);
+  it("has 158 codes after the backend sign-off (157 + branch_address_locked, D77)", () => {
+    expect(ERROR_CODES).toHaveLength(158);
   });
 
   it("gives every code copy or a presentation", () => {

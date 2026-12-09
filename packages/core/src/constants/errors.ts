@@ -749,6 +749,13 @@ export const ERROR_CATALOGUE = {
     source: `${P1} §2.7; ${D74}; ADR-019 §5 (403); D62`,
     note: "P1b acting-owner path (capability checks on owner_confirmed); not raised at launch. Overlaps owner_not_confirmed (OQ-GAP-96)",
   },
+  branch_address_locked: {
+    http: 403,
+    message: "This address has been verified by STUCO. Contact support to change it.",
+    group: "business",
+    source: `${P1} §2.7; ${D74}; 0023 (tg_branch_address_lock); D77, OQ-GAP-112`,
+    note: "Raised by the trigger on public.branches when an owner or manager changes address_line1, postcode or location of a verified address (the business is owner-confirmed or the address was checked by an admin)",
+  },
   plan_limit: {
     http: 422,
     message: "The Free plan allows 1 live offer. Pause another one or become a Founding Partner.",

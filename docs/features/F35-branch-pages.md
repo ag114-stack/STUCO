@@ -15,6 +15,6 @@
 
 | Branch field | Who can edit it |
 | ----- | ----- |
-| Name, address, map location | Owner (address changes are checked by STUCO) |
+| Name, address, map location | Owner (address changes are checked by STUCO). Once the address is verified, or the business is owner-confirmed, owners and managers cannot change the address or map pin themselves: the database refuses with `branch_address_locked` and the change goes through STUCO support (D77) |
 | Opening hours, closures, phone, Instagram, banner, short description (up to 200 characters) | Owner or branch manager |
 | Brand name, logo, main description | Owner only |

@@ -14,3 +14,4 @@ PTR-12,F14,Rewards,Non-cash rewards,Admin,Must,P1,Not Started,"• Event promoti
 PTR-13,F14,Comms,Monthly statement,Backend,Must,P1,Not Started,"• Spreadsheet or email • Shows whether the city budget is funded • Shows held, queued and expired_converted earnings"
 PTR-14,"F14, F30",Compliance,Partner 18+ age gate & ASA ad disclosure,Web,Must,P1,In Progress,• Blocks under-18s • Terms and kit mandate prominent Ad/#ad upfront
 PTR-15,F14,Appeals,Partner appeals,Web+Admin,Must,P1,In Progress,• 14 days to appeal held/rejected earnings or suspension • Human review & written reply in 10 working days
+PTR-16,"F14, F30",Compliance,Partner account deletion,Backend+Admin,Should,P1,In Progress,"• Manual in P1: an admin erases the partner's personal data and bank details from an email request, then deletes the Auth user (D79) • Payout and earnings records kept 6 years (D50) • Refused while a payout is due • Self-service deletion is P1b"

@@ -4,7 +4,7 @@
 // (126 rows: D01–D62 + D38a and operational keys) plus later additions (0021:
 // redeem.location_max_age_s, business.city_match_radius_km; 0022: redeem.default_redemption_mode,
 // fp.launch_delay_refund_close_days, referral.attach_window_days,
-// staff_devices.cleanup_idle_hours), 132 in total, 25 client-visible. `seed` is the value the migration inserts, `decision`
+// staff_devices.cleanup_idle_hours; 0023: retention.waitlist_guest_days_after_launch), 133 in total, 25 client-visible. `seed` is the value the migration inserts, `decision`
 // is `decision_ref`, `clientVisible` is `client_visible`. The live values are whatever
 // `public.settings` holds today: admins edit them, so `seed` is a reference value, not the truth.
 // test/constants/settings.test.ts re-parses every migration and fails on any drift.
@@ -994,6 +994,14 @@ export const SETTINGS = {
     seed: 24,
     description:
       "Hours an anonymous staff-device user must be unused (never linked or revoked, no session refresh) before the weekly clean-up deletes it (OQ-GAP-11)",
+  },
+  "retention.waitlist_guest_days_after_launch": {
+    type: "integer",
+    clientVisible: false,
+    decision: "D78",
+    seed: 90,
+    description:
+      "Days after the requested city launches before an unconverted guest waitlist entry is deleted (unless opted in to general updates)",
   },
 } as const satisfies Record<string, SettingDefinition>;
 

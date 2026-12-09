@@ -308,6 +308,8 @@ All admin functions require `aal2`, check `is_admin(roles)`, write to the audit 
 
 ### `admin-set-plan`
 
+> **Built as the RPC `admin_set_plan(p_business, p_plan?, p_plan_exception?, p_reason)` in `0023` (D81); the Edge Function below, with Stripe sync, Pro by hand and Founding Partner grants, is P1b.** The RPC changes a business to Free (pausing and freezing as any downgrade) and/or switches `plan_exception`, answers `feature_disabled` for `pro` and `founding_partner`, returns `stripe_action_required` when a live subscription must be changed in Stripe by hand, is target-state idempotent, and is limited to `super_admin` and `finance` (OQ-GAP-116). Reason 3–300 characters, audit `plan.admin_set`.
+
 ```ts
 export const AdminSetPlanReq = z.object({
   business_id: Uuid,
@@ -332,14 +334,16 @@ export const AdminSetPlanRes = z.object({
 
 ### `admin-user-signout`
 
+**Built in the backend sign-off (D81).** Handler header: `supabase/functions/admin-user-signout/handler.ts`.
+
 | Field | Value |
 | ----- | ----- |
-| **Purpose** | Signs a student out of every device (ADM-24, support request) |
-| **Roles** | `super_admin`, `support` |
-| **Request** | `{ user_id, reason }` |
-| **Response** | `{ devices_revoked: number, sessions_revoked: boolean }` |
-| **Side effects** | Revokes all `student_devices`, deletes secrets, broadcasts `revoked`, calls the Auth admin API to sign out all sessions. Audit `admin.signout_all` |
-| **Errors** | `not_found`, `forbidden` |
+| **Purpose** | Signs a person out of every device (ADM-24, support request) |
+| **Roles** | `super_admin`, `support` (aal2) |
+| **Request** | `{ user_id, reason }` (reason 3–300 characters, never logged) |
+| **Response** | `{ devices_revoked: number, sessions_revoked: boolean }` (`sessions_revoked` is true once no session remains) |
+| **Side effects** | `svc_admin_user_signout` (`0023`): revokes all `student_devices` and deletes their secrets, deletes every Auth session and refresh token (`svc_sign_out_all`), audit `user.signout`; the Edge Function then broadcasts `device:{id}` `revoked` for each device after commit |
+| **Errors** | `not_found`, `forbidden`, `reason_required`, `mfa_required` |
 | **Idempotency** | Required |
 
 ### `admin-business-create`
@@ -431,7 +435,7 @@ export const AdminBranchMoveUndoRes = z.object({ move_id: Uuid, restored: z.lite
 
 ### `admin-edit` and `admin-restore`
 
-These are thin Edge Function wrappers around `admin_edit_content` and `admin_restore_version` (Part 3 §11.2). They exist so the Edge layer can call `revalidate-web` and the image pipeline. Both are **IN**. **`admin-restore` is built in Stage G** (ADM-07); `admin-edit` is not built yet (OQ-SCOPE-25).
+These are thin Edge Function wrappers around `admin_edit_content` and `admin_restore_version` (Part 3 §11.2). They exist so the Edge layer can call `revalidate-web` and the image pipeline. Both are **IN**. **`admin-restore` is built in Stage G** (ADM-07); `admin-edit` is **P1b** (D81): at launch an admin calls the RPC `admin_edit_content` directly (aal2, audited, optimistic locking), and public pages catch up by ISR within 5 minutes.
 
 ```ts
 export const AdminEditReq = z.object({
@@ -713,8 +717,8 @@ export const WaitlistJoinRes = z.discriminatedUnion("action", [
 | **Side effects** | Waitlist row, `waitlist` consent row (ticked box only), lead and `lead_suggestions` row. Consent-gated analytics for students only, best effort: `waitlist_joined` for a new entry (with `city_name_normalised` = the stored city name, or `other` when the typed name matched no city, so free text never reaches PostHog) and `business_suggested`; guests send nothing. When the guest later signs up, the entry and its consent rows move to the new account. The launch email itself is the one-off `admin_send_waitlist_launch_alert` (ADM-33, aal2 admin through PostgREST), which checks the waitlist consent at send time |
 | **Logging** | The waitlist id for students only. Email, city name, business name and reason are never logged |
 | **Idempotency** | Required. Students: per user. Guests: the guest scope (Part 1 §1.6) |
-| **Rate limit** | ⚠️ To set (provisional, OQ-GAP-94), counted after the replay lookup: 20 per hour per signed-in user; guests 30 per hour per IP (salted IP hash) and, when `X-Stuco-Installation` is valid, 10 per hour per installation (an HMAC of the header under `RATE_LIMIT_IP_SALT`, never the raw value) |
-| **Retention** | Guest entries have no deletion rule yet (OQ-LEG-13) |
+| **Rate limit** | Confirmed (D82; OQ-GAP-94 closed), counted after the replay lookup: 20 per hour per signed-in user; guests 30 per hour per IP (salted IP hash) and, when `X-Stuco-Installation` is valid, 10 per hour per installation (an HMAC of the header under `RATE_LIMIT_IP_SALT`, never the raw value) |
+| **Retention** | An unconverted guest entry is deleted 90 days after the requested city launches unless the guest opted in to general updates (`private.job_waitlist_guest_purge`, D78, `0023`); entries with no launched city are kept (OQ-LEG-14) |
 
 ### `referral-attach`
 
@@ -743,7 +747,7 @@ export const ReferralAttachRes = z.object({
 | **Side effects** | Referral row and `profiles.referral_recorded_at`; consent-gated `partner_code_applied` for a new attach. The log line carries the user id only, never the code. No broadcasts |
 | **Status** | 200 (nothing the client addresses is created) |
 | **Idempotency** | Required |
-| **Rate limit** | ⚠️ To set: 5 per hour per user (provisional, OQ-GAP-94), counted after the replay lookup. SQL allows one attach; the limit stops partner-code probing |
+| **Rate limit** | Confirmed (D82): 5 per hour per user, counted after the replay lookup. SQL allows one attach; the limit stops partner-code probing |
 
 ---
 

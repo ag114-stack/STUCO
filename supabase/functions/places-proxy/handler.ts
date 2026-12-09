@@ -13,7 +13,7 @@
 //   2. Staff devices are refused (403 `forbidden`): a service read of `staff_devices` by
 //      `auth_user_id`, revoked or not. The `stuco` claim is never used to decide.
 //   3. Rate limits: `places-proxy` 60/hour per user; anonymous callers also count
-//      `places-proxy.ip` 120/hour per salted IP hash (provisional, OQ-GAP-94) → 429.
+//      `places-proxy.ip` 120/hour per salted IP hash (confirmed, D82) → 429.
 //   4. Validate the body with core's PlacesReq (422). `place_id` is pattern-checked, so it
 //      cannot inject a path into the Google URL.
 //   5. No GOOGLE_PLACES_API_KEY → 503 `places_unavailable` with no call to Google.

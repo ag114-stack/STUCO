@@ -137,23 +137,34 @@ describe("rate limits (API Part 1 §1.10 and per-endpoint rows)", () => {
       max: 30,
       windowS: 3600,
       enforcedIn: "sql",
-      provisional: true,
     });
-    expect(RATE_LIMITS["waitlist-join.user"]).toMatchObject({ max: 20, windowS: 3600, provisional: true });
-    expect(RATE_LIMITS["waitlist-join.ip"]).toMatchObject({ max: 30, windowS: 3600, provisional: true });
+    expect(RATE_LIMITS["waitlist-join.user"]).toMatchObject({ max: 20, windowS: 3600 });
+    expect(RATE_LIMITS["waitlist-join.ip"]).toMatchObject({ max: 30, windowS: 3600 });
     expect(RATE_LIMITS["waitlist-join.installation"]).toMatchObject({
       max: 10,
       windowS: 3600,
       basis: "installation_hash",
-      provisional: true,
     });
-    expect(RATE_LIMITS["referral-attach"]).toMatchObject({ max: 5, windowS: 3600, provisional: true });
+    expect(RATE_LIMITS["referral-attach"]).toMatchObject({ max: 5, windowS: 3600 });
     expect(RATE_LIMITS["places-proxy.ip"]).toMatchObject({
       max: 120,
       windowS: 3600,
       basis: "ip",
-      provisional: true,
     });
+  });
+
+  it("has no provisional rule left: the Stage G numbers are confirmed (D82, OQ-GAP-94)", () => {
+    for (const [id, rule] of rules) expect((rule as RateLimitRule).provisional, id).toBeUndefined();
+    for (const id of [
+      "waitlist-join.user",
+      "waitlist-join.ip",
+      "waitlist-join.installation",
+      "referral-attach",
+      "places-proxy.ip",
+      "duplicate_offer",
+    ] as const) {
+      expect(RATE_LIMITS[id].note ?? "", id).toContain("Confirmed (D82");
+    }
   });
 
   it("builds limiter keys like the documented redeem example", () => {

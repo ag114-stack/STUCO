@@ -225,15 +225,15 @@ Enforced in Edge Functions with `svc_hit_rate_limit(key, max, window_s)` (fixed 
 | `business-signup` | IP | 5 per hour + CAPTCHA |
 | `business-signup` `mode: "check"` | IP / user (own counter) | 30 per hour / 30 per hour, confirmed (D76); anonymous callers also need CAPTCHA (OQ-GAP-71) |
 | `places-proxy` | user | 60 per hour |
-| `places-proxy` anonymous callers (sign-up wizard step 1) | IP | ⚠️ To set: 120 per hour, on top of the per-user limit (provisional, OQ-GAP-94) |
+| `places-proxy` anonymous callers (sign-up wizard step 1) | IP | 120 per hour, on top of the per-user limit (confirmed, D82) |
 | `media-sign` | user | 60 per hour |
 | `stripe-checkout` | business | 10 per hour |
 | `partner-apply` | IP | 3 per day + CAPTCHA |
 | `appeal-submit` (Appendix A9) | user | **3 per day** (D76) |
 | `privacy-complaint-submit` (Appendix A10) | user / IP | 10 per day signed in / 20 per hour signed out + CAPTCHA, confirmed (D76). **Never silently blocked:** over the limit the 429 carries the rule's `overLimitMessage` (`rate-limits.ts`): "You've sent several complaints recently. Email privacy@stuco.app instead." |
-| `waitlist-join` (Appendix A11) | user / IP / installation | ⚠️ To set: 20 per hour per signed-in user; guests 30 per hour per IP + CAPTCHA and, when `X-Stuco-Installation` is valid, 10 per hour per hashed installation ID (provisional, OQ-GAP-94) |
-| `referral-attach` (Appendix A11) | user | ⚠️ To set: 5 per hour (provisional, OQ-GAP-94) |
-| `duplicate_offer` (RPC, Part 2 §9.11) | user | ⚠️ To set: 30 per hour, counted inside the RPC (provisional, OQ-GAP-94) |
+| `waitlist-join` (Appendix A11) | user / IP / installation | 20 per hour per signed-in user; guests 30 per hour per IP + CAPTCHA and, when `X-Stuco-Installation` is valid, 10 per hour per hashed installation ID (confirmed, D82) |
+| `referral-attach` (Appendix A11) | user | 5 per hour (confirmed, D82) |
+| `duplicate_offer` (RPC, Part 2 §9.11) | user | 30 per hour, counted inside the RPC (confirmed, D82) |
 | `data-export` (§4.9, admin mode) | subject user | 1 per day, counted inside `svc_admin_start_data_export`; the admin caller also counts against the admin limit |
 | Public RPCs (feed, search, map) | IP (Vercel/Supabase edge) | ⚠️ Rely on Supabase's platform limits in P1. Add a gateway limit if abuse appears |
 | Admin functions | admin user | 120 per minute |
@@ -387,6 +387,7 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `last_owner` | 422 | "A business needs at least one owner." |
 | `owner_not_confirmed` | 403 | "Only a confirmed owner can do this." |
 | `owner_unconfirmed` | 403 | "The owner needs to confirm this account first. Invite them from Team." |
+| `branch_address_locked` | 403 | "This address has been verified by STUCO. Contact support to change it." |
 | `plan_limit` | 422 | "The Free plan allows 1 live offer. Pause another one or become a Founding Partner." |
 | `image_required` | 422 | "Add a photo before submitting." |
 | `branch_quantity_required` | 422 | "Set a quantity for each branch." |
@@ -463,7 +464,7 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 
 ### 2.10 Applied changes (2026-12-08 decisions)
 
-The catalogue changes decided by the founder on 2026-12-08 (§3.1 of the decisions file; [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)) landed in §2.1–§2.9 and `errors.ts` together in Stage G (OQ-GAP-83 closed). New codes: `reauth_required` (403) and `payload_too_large` (413) in §2.1; `university_email_in_use` and `login_email_in_use` (both 409, split from the retired `email_in_use`), `referral_already_recorded` (409) and `referral_window_closed` (422, `{days}`) in §2.2; `swipe_not_allowed` in §2.5 (replaces the retired `swipe_disabled`; staff never receive it, because staff scans are accepted on `staff_scan` offers, so it has no staff copy); `owner_unconfirmed` (403, P1b, not raised at launch) and `branch_location_required` in §2.7; `refund_window_closed` (P1b tool) in §2.8. Status changes to 409: `slug_taken`, `already_member`, `already_linked`, `already_claimed`, `request_pending`, `already_refunded`, `already_closed`. Copy added for every code that had none, and `{min_age}` replaces the hard-coded ages in `under_minimum_age` and `age_confirmation_required`. `ends_before_start` keeps "The end date must be after the start date."; `too_many_stamps` already uses `{max}`. Over the `privacy-complaint-submit` limit the 429 carries the rule's `overLimitMessage` ("You've sent several complaints recently. Email privacy@stuco.app instead.") rather than the generic copy (D76; Appendix A10).
+The catalogue changes decided by the founder on 2026-12-08 (§3.1 of the decisions file; [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)) landed in §2.1–§2.9 and `errors.ts` together in Stage G (OQ-GAP-83 closed). New codes: `reauth_required` (403) and `payload_too_large` (413) in §2.1; `university_email_in_use` and `login_email_in_use` (both 409, split from the retired `email_in_use`), `referral_already_recorded` (409) and `referral_window_closed` (422, `{days}`) in §2.2; `swipe_not_allowed` in §2.5 (replaces the retired `swipe_disabled`; staff never receive it, because staff scans are accepted on `staff_scan` offers, so it has no staff copy); `owner_unconfirmed` (403, P1b, not raised at launch) and `branch_location_required` in §2.7; `refund_window_closed` (P1b tool) in §2.8. The backend sign-off added `branch_address_locked` (403, §2.7; D77, raised by the `0023` trigger on direct address edits of a verified branch). Status changes to 409: `slug_taken`, `already_member`, `already_linked`, `already_claimed`, `request_pending`, `already_refunded`, `already_closed`. Copy added for every code that had none, and `{min_age}` replaces the hard-coded ages in `under_minimum_age` and `age_confirmation_required`. `ends_before_start` keeps "The end date must be after the start date."; `too_many_stamps` already uses `{max}`. Over the `privacy-complaint-submit` limit the 429 carries the rule's `overLimitMessage` ("You've sent several complaints recently. Email privacy@stuco.app instead.") rather than the generic copy (D76; Appendix A10).
 
 ---
 

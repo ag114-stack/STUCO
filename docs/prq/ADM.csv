@@ -1,6 +1,6 @@
 ID,Spec,Module,Requirement,Platform,Priority,Phase,Status,Acceptance criteria
 ADM-01,F12,Moderation,Business account statuses,Admin,Must,P1,Not Started,• Suspending hides all their content
-ADM-02,F12,Moderation,Review queue,Admin,Must,P1,Not Started,• 24 h target • Content pre-moderated before going live (Online Safety Act 2023) • Alcohol/18+ offers flagged for the 18+ gate
+ADM-02,F12,Moderation,Review queue,Admin,Must,P1,In Progress,• 24 h target • Content pre-moderated before going live (Online Safety Act 2023) • Alcohol/18+ offers flagged for the 18+ gate • Backend built: `admin_get_queue` (D81)
 ADM-03,F12,Moderation,"Approve, edit or reject",Admin,Must,P1,Not Started,• The 6 actions in F12 • Alcohol offers can't be approved unless marked 18+
 ADM-04,F12,Moderation,Edit any content,Admin,Must,P1,Not Started,"• Any field, any status"
 ADM-05,F12,Moderation,Image tools,Admin,Must,P1,Not Started,"• Crop, rotate, replace"
@@ -16,13 +16,13 @@ ADM-14,F26,Moderation,Value score,Admin+Backend,Should,P2,Not Started,"• Admin
 ADM-15,F12,Moderation,Stock image library,Admin,Should,P1,Not Started,• Licence recorded
 ADM-16,"F12, F36",Moderation,Categories and Quick Create templates,Admin,Must,P1,Not Started,• Templates for each category
 ADM-17,F02,Moderation,Student ID photo queue,Admin,Must,P2 UK / P3,Not Started,• Set the expiry date
-ADM-18,F08,Reports,Case queue,Admin,Must,P1,Not Started,• Priority • Timers
+ADM-18,F08,Reports,Case queue,Admin,Must,P1,In Progress,• Priority • Timers • Backend built: `admin_get_cases` (D81)
 ADM-19,F08,Reports,Case workspace,Admin,Must,P1,Not Started,• Notes • Assign to an admin
 ADM-20,F08,Reports,Case messages,Admin,Must,P1,Not Started,• Message both the student and the business
 ADM-21,F08,Reports,Resolve cases,Admin,Must,P1,Not Started,• Outcome recorded
 ADM-22,F08,Reports,Strikes,Admin+Backend,Should,P1b,Not Started,"• As in D47 • Upheld reports, strikes and auto-pauses can be appealed within 14 days (ADM-74) • An overturned appeal removes the strike or pause"
 ADM-23,F08,Reports,Give the offer again,Admin,Should,P1,Not Started,• Logged
-ADM-24,F17,Users,Student accounts,Admin,Must,P1,Not Started,"• Search, suspend, export, delete • Manage linked logins and devices • Delete blocked with last_owner if the user is the last owner of an open business"
+ADM-24,F17,Users,Student accounts,Admin,Must,P1,In Progress,"• Search, suspend, export, delete • Manage linked logins and devices • Delete blocked with last_owner if the user is the last owner of an open business • Backend built: `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin-user-signout` (D81); a ban needs super_admin"
 ADM-25,F17,Users,Business accounts,Admin,Must,P1,Not Started,"• Team, branches, plan • Shows owner-confirmed status and marketing opt-out • Closing expires stamps and unclaimed rewards immediately"
 ADM-26,F09,Users,Create profiles and claim invites,Admin,Must,P1,In Progress,• Bulk import from a spreadsheet
 ADM-27,F09,Users,Ownership checks,Admin,Must,P1,In Progress,"• Phone, email domain or Google listing"
@@ -30,16 +30,16 @@ ADM-28,F17,Users,View as the user,Admin,Should,P1b,Not Started,• Read-only •
 ADM-29,F29,Users,Leads list,Admin,Should,P1,In Progress,• Stages
 ADM-30,F33,Markets,Market settings,Admin,Must,P1,Not Started,• Price levels • Founding Partner prices
 ADM-31,F13,Markets,City status and Student Guarantee,Admin,Must,P1,In Progress,• Launch target as in D25 • HESA student population and source locked before Founding Partner sales open • Launch date changes recorded (shift Year 1 and the Guarantee Date)
-ADM-32,F34,Markets,City progress,Admin,Should,P1,Not Started,• Guarantee progress
+ADM-32,F34,Markets,City progress,Admin,Should,P1,In Progress,• Guarantee progress • Backend built: `admin_city_progress` (D81)
 ADM-33,F29,Markets,Waitlists,Admin,Should,P1,In Progress,• Notify on launch • Only those who explicitly opted in (consent_records waitlist)
 ADM-34,F29,Markets,Holiday periods,Admin,Should,P2,Not Started,• As in D52
 ADM-35,F17,Markets,Universities,Admin,Must,P1,Not Started,• Campuses
 ADM-36,F17,Markets,University email domains,Admin,Must,P1,Not Started,• UK pre-loaded
-ADM-37,F02,Markets,Domain requests,Admin,Should,P1,Not Started,• Approving verifies waiting students
+ADM-37,F02,Markets,Domain requests,Admin,Should,P1,In Progress,"• Approving verifies waiting students • Backend built: `admin_resolve_domain_request`; the ""You can verify now"" message is OQ-GAP-114"
 ADM-38,F17,Markets,Campus locations,Admin,Must,P1,Not Started,• Coordinates
 ADM-39,F17,Markets,Campus status,Admin,Should,P1,Not Started,• Active / Onboarding / Inactive
 ADM-40,F17,Markets,Internal notes,Admin,Could,P1,Not Started,• Visible to admins only
-ADM-41,F13,Billing,Change plans by hand,Admin,Must,P1,Not Started,• Updates Stripe • Exceptions allowed
+ADM-41,F13,Billing,Change plans by hand,Admin,Must,P1,In Progress,• Updates Stripe (P1b: at launch the admin changes Stripe by hand) • Exceptions allowed • Backend built: `admin_set_plan` moves a business to Free or sets `plan_exception`; Pro by hand and Founding Partner grants are P1b (D81)
 ADM-42,F24,Billing,Extend a trial or renewal date,Admin,Should,P1b,Not Started,• New date
 ADM-43,F24,Billing,Promo codes,Admin,Should,P2,Not Started,• Usage limits
 ADM-44,F24,Billing,Billing problems,Admin,Should,P1b,Not Started,• Failed payments
@@ -55,7 +55,7 @@ ADM-53,F14,Partners,Partner campaigns,Admin,Should,P1,Not Started,• Start and 
 ADM-54,F27,Ads,Ad settings,Admin,Should,P2,Not Started,• As in D44 and D46
 ADM-55,F28,Ads,Brand accounts,Admin,Should,P1,Not Started,• Contracts
 ADM-56,F28,Ads,Integrations,Admin,Should,P2,Not Started,• Connection health
-ADM-57,F34,Analytics,Platform statistics,Admin,Must,P1,Not Started,• Daily and monthly active users
+ADM-57,F34,Analytics,Platform statistics,Admin,Must,P1,In Progress,• Daily and monthly active users • Backend built: `admin_platform_stats` (D81)
 ADM-58,F34,Analytics,Filters,Admin,Should,P1,Not Started,"• City, university, partner"
 ADM-59,F34,Analytics,Quality dashboard,Admin,Should,P1b,Not Started,• Includes unconfirmed-location rate
 ADM-60,F34,Analytics,Finance dashboard,Admin,Should,P1b,Not Started,• Upcoming renewals • Partner spending vs budget

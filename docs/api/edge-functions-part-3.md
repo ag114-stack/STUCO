@@ -194,7 +194,7 @@ The server computes every amount; the client only shows the preview. If Stripe f
 | ----- | ----- | ----- |
 | `GET /rest/v1/subscriptions?business_id=eq.X` | Plan, status, period dates, discount, `cancel_at_period_end` | Owner |
 | `GET /rest/v1/invoices?business_id=eq.X&order=issued_at.desc` | Invoices with hosted URL and PDF | Owner |
-| RPC `get_billing_summary(p_business)` (new, §14) | Current plan, renewal date, **next renewal price broken down** (Pro, extra locations, Loyalty, discount), Guarantee status for the city | Owner |
+| RPC `get_billing_summary(p_business)` (built in `0023`) | Current plan, renewal date, **next renewal price broken down** (Pro, extra locations, Loyalty, discount), Guarantee status for the city | Owner |
 
 ### 10.7 Student Guarantee (cron)
 
@@ -256,7 +256,9 @@ Idempotent per subscription. Links: ADM-47 · D29.
 
 ### 11.1 Moderation queue and the six actions
 
-#### RPC `admin_get_queue(p_type?, p_city?, p_cursor?)` (new)
+#### RPC `admin_get_queue(p_type?, p_city?, p_cursor?, p_limit?)` (built in `0023`)
+
+**Built (backend sign-off, D81).** `super_admin`, `moderator` and `support` (aal2) see every type; `sales` sees `business` and `branch` only; anyone else gets `not_allowed`. `p_type` is `offer`, `punch_card_template`, `event` (only while `events_tab` is on), `business` or `branch`; a live edit is an `offer` item flagged `live_edit`, and a branch with a hand-entered address is flagged `address_unverified`. Keyset cursor, `p_limit` 1–100 (default 30), `{ items, next_cursor }`. Waiting time runs from `submitted_at` (offers) or `updated_at` (the other tables have no submit timestamp). Automatic-check flags stay P1b (ADM-10).
 
 Returns waiting items oldest first: new and resubmitted offers, punch card templates, events, businesses, branches (including addresses entered by hand), **live edits waiting** (`pending_changes`), automatic-check flags (P1b). Each item has `entity, id, business_name, submitted_at, waiting_hours, flags[], version`.
 
@@ -302,7 +304,7 @@ Links: ADM-04, 05, 07, 08.
 
 | Call | Purpose |
 | ----- | ----- |
-| RPC `admin_get_cases(p_status?, p_priority?, p_city?, p_assigned?, p_cursor?)` (new) | Queue with timers (high priority: time since creation; others: business deadline) |
+| RPC `admin_get_cases(p_status?, p_priority?, p_city?, p_assigned?, p_cursor?, p_limit?)` (built in `0023`) | Queue with timers: `age_hours`, `business_deadline_at` and `deadline_hours_left` per case. Open cases unless `p_status` is given; oldest first by keyset cursor (the apps sort high priority first). `super_admin`, `moderator`, `support`, `sales` (aal2) |
 | `GET /rest/v1/reports?case_id=eq.X` + `case_messages` | Full detail including photos (signed 5-min URLs from `case-attachments`) |
 | RPC `admin_case_message(p_case, p_body, p_visible_to, p_set_status?)` | Message student, business, both, or internal note |
 | RPC `admin_resolve_case(p_case, p_outcome, p_upheld, p_actions, p_student_message?, p_business_message?)` | Actions: `strike`, `pause_offer`, `suspend_business`, `give_back[]` (redemptions reversed so the student can redeem again) |
@@ -315,11 +317,11 @@ Links: ADM-18–23 · D47, D48.
 
 | Call | Purpose | Roles |
 | ----- | ----- | ----- |
-| RPC `admin_search_students(p_q, p_cursor)` (new) | Search by email, member code or name. Returns minimal fields | super_admin, support |
+| RPC `admin_search_students(p_q, p_cursor, p_limit)` (built in `0023`) | Exact login or personal email, exact member code, or a name prefix (3–100 characters; wildcards are literal). Returns id, names, login email, member code, tier, status. The audit row keeps only the length of the search text | super_admin, support |
 | `GET` profile, verifications, devices, redemptions, cases (RLS for admins) | Student detail | super_admin, support (moderator read) |
-| RPC `admin_set_user_status(p_user, p_status, p_reason)` (new) | Suspend, ban, reactivate | super_admin, support |
-| RPC `admin_set_verification(p_user, p_action, p_expires_at?, p_reason)` (new) | Extend expiry, expire now, mark alumni | super_admin, support |
-| `admin-user-signout` (Edge Function, new) `{ user_id }` | Revoke all devices and sessions | super_admin, support |
+| RPC `admin_set_user_status(p_user, p_status, p_reason)` (built in `0023`) | `active`, `suspended`, `banned`. A ban needs `super_admin` (D47); a suspension or ban signs the person out at once; an account pending deletion is `account_pending_deletion`; reason 3–300 characters, audited; target-state idempotent | super_admin, support |
+| RPC `admin_set_verification(p_user, p_action, p_expires_at?, p_reason)` (built in `0023`) | `extend` (expiry later than now, at most 24 months out) and `expire_now` (a Verified Student with no other verification becomes Alumnus, as the nightly job does). `mark_alumni` is **P1b** with Alumni (`invalid_action`) | super_admin, support |
+| `admin-user-signout` (Edge Function; built in the backend sign-off) `{ user_id, reason }` | Revoke all student devices and every Auth session (`svc_admin_user_signout`, `0023`; [Appendix A6](appendix-a.md#admin-user-signout)) | super_admin, support |
 | `data-export` / `account-delete` with `{ user_id }` (admin variants) | Data requests received by email. `data-export` admin mode is **built in Stage G**: `{ user_id, reason }` → `{ export_id, url, expires_at }`, a 24 h signed link returned to the admin and handed over in the support thread, not emailed (OQ-GAP-101); one finished export per person per 24 h (Part 1 §4.9). Self-service export is P1b (403 `feature_disabled`). The admin `account-delete` variant is not built yet | super_admin, support |
 | `admin-view-as` (P1b) | Read-only session as the user, red banner, fully logged | super_admin, support |
 
@@ -333,7 +335,7 @@ Links: ADM-24, 28.
 | `admin-business-import` (Edge Function; built in Stage G) | **Inline CSV** `{ csv, dry_run, send_claims? }` (OQ-GAP-86; never stored) | Bulk create for Bath. Returns a row-by-row report. Duplicates skipped. 5 real imports per day per admin |
 | RPC `admin_mark_owner_verified(p_business, p_method, p_reason)` (built in `0022`) | method: `phone_callback`, `companies_house`, `proof_of_trading`, `in_person`; reason trimmed and cut to 300 characters | Ownership check (ADM-27): clears `businesses.ownership_check_required`, set when a WhatsApp claim was accepted with another (or no) email. `super_admin` or `sales`, aal2. Target-state idempotent (`changed: false` when not flagged); audit records the method and reason only |
 | RPC `admin_settle_branch_billing(p_branch, p_outcome, p_reason)` (built in `0022`) | outcome: `paid`, `not_charged` or `waived` | Settles a branch queued for a manual invoice while `location_billing_auto` is off (BP-106 P1b; §10.4). `super_admin` or `finance`, aal2. A settled branch replays (`replayed: true`). `waived` is recorded as the claim outcome `waived` (Stage G review 2): the branch counts as covered without an extra location and is never re-claimed, and it never makes a paid branch be charged again |
-| `admin-set-plan` (Edge Function, new) | `{ business_id, plan, loyalty, plan_exception?, reason }` | Manual plan changes and exceptions. Updates Stripe where a subscription exists (ADM-41) |
+| RPC `admin_set_plan(p_business, p_plan?, p_plan_exception?, p_reason)` (**built as an RPC in `0023`**, D81; the Edge Function `admin-set-plan` with Stripe sync is **P1b**) | `p_plan = 'free'` (same pausing and freezing as any downgrade) and/or `p_plan_exception`. `pro` and `founding_partner` answer `feature_disabled` (P1b: the launch plans are Free and Founding Partner, D26, and a place is only granted by `stripe-checkout`). Returns `stripe_action_required` when a live subscription still has to be changed in Stripe by hand. `super_admin` and `finance`, aal2 (OQ-GAP-116) | ADM-41 |
 | `admin-fp-settings` → table `cities` + business fields | places per city, discount, duration | ADM-45 |
 | `branch-create` with admin rights (built in Stage G) | `{ business_id, branch }` | Add a branch to an owner's account (ADM-69). The branch starts `active`; owners are told (`branch.added_by_stuco`). **Decided (D65):** admins (`super_admin`, `sales`, aal2) may call `branch-create`; `svc_add_branch` accepts admin callers in `0022` (OQ-GAP-60 closed) |
 | `branch-set-status` (built in Stage G) | `{ branch_id, active, reason? }` | Owner, or aal2 `super_admin` / `sales` acting for the business (Flow 22 workaround); managers refused (OQ-GAP-87). [Appendix A3](appendix-a.md#branch-set-status) |
@@ -357,7 +359,7 @@ Links: ADM-25–27, 41, 45, 69, 70, 72 · F37.
 | RPC `admin_send_waitlist_launch_alert(p_city, p_reason)` (`0022`, ADM-33) | One-off launch email to waitlist entries in the city that opted in (`waitlist.launch_alert`; idempotent per entry). aal2 `super_admin` or `sales` through PostgREST, no Edge Function |
 | RPC `admin_apply_launch_schedule(p_city)` | Copies planned release times into `offers.starts_at` for offers not yet live |
 | `POST/PATCH /rest/v1/universities`, `university_domains`, `campuses` | Reference data |
-| RPC `admin_resolve_domain_request(p_request, p_approve, p_university_id?, p_domain?)` (new) | Approve adds the domain and sends an inbox message to everyone who requested it: "You can verify now". They still confirm by code (no auto-verify without proof) |
+| RPC `admin_resolve_domain_request(p_request, p_approve, p_university_id?, p_domain?)` (built in `0023`) | Approve adds the domain as a student domain and approves every pending request for it (`conflict` if another university holds it; the same decision replays, the opposite is `already_resolved`). `super_admin`, `sales`. The "You can verify now" inbox message is not sent yet (OQ-GAP-114); students still confirm by code (no auto-verify without proof) |
 
 Links: ADM-30–39, 65.
 
@@ -378,20 +380,20 @@ Links: ADM-61, 62, 63, 67.
 
 | Function | Purpose |
 | ----- | ----- |
-| `admin-partner-decide` (Edge Function, new) `{ partner_id, decision: approve \| reject \| suspend \| reactivate, code?, rate_override_minor?, note? }` | Approve sets `status = active`, confirms the code (`partner_code_taken` if used), emails the partner |
+| `admin-partner-decide` (Edge Function, **P1b**; at launch an admin approves with an audited PATCH of `partners` through RLS and tells the partner, D81) `{ partner_id, decision: approve \| reject \| suspend \| reactivate, code?, rate_override_minor?, note? }` | Approve sets `status = active`, confirms the code (`partner_code_taken` if used), emails the partner |
 | `PATCH /rest/v1/partners`, `partner_campaigns` | Rates and time-boxed campaigns |
-| `partner-payout-export` (Edge Function) `{ period: "YYYY-MM" }` | CSV of due payouts (partner, amount, decrypted bank or PayPal details, reference) to Storage `exports/payouts/`, 24 h signed URL. **finance or super_admin only.** Download is audited |
+| `partner-payout-export` (Edge Function, **P1b**; at launch finance uses the RPC `admin_payout_export(p_period)`, which returns the due payouts with decrypted details as JSON and audits the export, D81) `{ period: "YYYY-MM" }` | CSV of due payouts (partner, amount, decrypted bank or PayPal details, reference) to Storage `exports/payouts/`, 24 h signed URL. **finance or super_admin only.** Download is audited |
 | RPC `admin_mark_payout_paid(p_payout, p_reference)` (new) | Payout → `paid`, its earnings → `paid`. Queues `partner.statement` |
 | `POST/PATCH /rest/v1/affiliate_offers` | Online offer manager (ADM-66) |
-| `affiliate-import` (Edge Function) `{ network, csv }` | Matches commission rows to `click_id`, sets `commission_status` and amount. Returns matched, unmatched and duplicate counts |
+| `affiliate-import` (Edge Function, **P1b**; at launch the RPC `admin_affiliate_import`, D81) `{ network, csv }` | Matches commission rows to `click_id`, sets `commission_status` and amount. Returns matched, unmatched and duplicate counts |
 
 ### 11.9 Statistics
 
 | RPC (new) | Returns | Roles |
 | ----- | ----- | ----- |
-| `admin_platform_stats(p_from, p_to, p_city?, p_university?, p_partner?)` | Verified students, members, businesses live, redemptions, weekly redeeming students (North Star), DAU/MAU, unconfirmed-location rate | All admins |
-| `admin_city_progress(p_city)` | Guarantee progress, launch target (D25) status, places sold | All admins |
-| `admin_finance_stats(p_from, p_to, p_city?)` | Revenue by type and city, FP sales, upcoming renewals (next 90 days) with expected value, affiliate commission (pending/approved), partner spend vs budget | super_admin, finance (sales read) |
+| `admin_platform_stats(p_from, p_to, p_city?, p_university?, p_partner?)` (built in `0023`) | Verified students, members, businesses live (with a live offer), redemptions in the window, weekly redeeming students (North Star: the 7 days before the window ends), DAU/MAU, unconfirmed-location rate. Window defaults to 30 days, at most 366 (`invalid_range`). Counts only | All admins |
+| `admin_city_progress(p_city)` (built in `0023`) | Guarantee target and verified students (the figures `job_guarantee_check` uses), the D25 launch target (businesses, limited or first-visit businesses, limited items, first-visit offer from every business), Founding Partner places sold | All admins |
+| `admin_finance_stats(p_from, p_to, p_city?)` (**P1b**, ADM-60; not built) | Revenue by type and city, FP sales, upcoming renewals (next 90 days) with expected value, affiliate commission (pending/approved), partner spend vs budget | super_admin, finance (sales read) |
 
 Links: ADM-32, 57–60 · F34.
 
@@ -557,7 +559,7 @@ Callers never send email or push directly. They call **`private.enqueue(type, re
 | `GET /rest/v1/notifications?order=created_at.desc&limit=31` (cursor as §1.7) | Inbox list. Business users filter by `business_id` |
 | `GET /rest/v1/notifications?read_at=is.null&select=count` | Unread badge |
 | `PATCH /rest/v1/notifications?id=eq.X { read_at }` | Mark read (only `read_at` editable, trigger-protected) |
-| RPC `mark_all_notifications_read(p_business_id?)` (new) | Mark all read |
+| RPC `mark_all_notifications_read(p_business_id?)` (built in `0023`) | Marks the caller's own unread rows read (only that business's rows when given); returns `{ marked }` |
 | `DELETE /rest/v1/notifications?id=eq.X` | Remove from inbox |
 | `GET /rest/v1/notification_types?user_controllable=eq.true&enabled=eq.true` | Which toggles to show. **At launch: account emails and marketing opt-in only** |
 | `POST /rest/v1/notification_preferences` (upsert) | Change a toggle |
@@ -581,6 +583,8 @@ Everything below is referenced in Parts 1–3. **Re-run the grants block afterwa
 
 **Migration `0022_stage_g_support.sql` (Stage G, built 2026-12-09; founder decisions §4 and §6; [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)).** Every planned item landed: `analytics_opt_in` / `analytics_opt_in_at` on `business_users` and `partner_users`, changeable only through `set_analytics_consent` (D59, BA-32); the `redemption_mode` enum on offers and businesses (default `both`) with the `staff_scan`-only swipe refusal `swipe_not_allowed` (D11, OQ-GAP-82 closed); `p_privacy_version` on `svc_profile_bootstrap` (OQ-GAP-30); CHECKs locking `qr.window_seconds`, `qr.window_tolerance` and `qr.backup_window_seconds` to the `@stuco/core/qr` constants (OQ-GAP-23); the audit trigger keeps `x-request-id` only if it is a UUID (OQ-GAP-48); the invite channel (`email` / `whatsapp_link`) with the mismatch allowed only for `whatsapp_link` and flagged for ADM-27 (D64); `svc_add_branch` accepts admin callers (D65); `admin_set_city_launch_date` with the schedule-shift queue (D28, OQ-GAP-16); `referral-attach` support (`svc_attach_referral`, D38a); the per-branch limit pre-check in `offer_block_reason` (BP-32); the §14.1 Stage G RPCs; the weekly staff-device user clean-up (OQ-GAP-11); the read-only fraud-flags view `v_admin_fraud_flags` (OQ-GAP-09). Also built: Realtime Authorization policies on `realtime.messages`, the broadcast relay for pg_cron jobs, the P1b flags `partner_budget_expiry`, `guarantee_automation` and `location_billing_auto` (all off; OQ-SCOPE-23 and OQ-SCOPE-24 closed), the private buckets `exports` and `case-attachments`, `private.resend_events`, payout `method` / `last4`, training sessions (BA-18), and the Stage G review fixes (every foreign key to `auth.users` is CASCADE or SET NULL, read-only public views, partner audit redaction, the `owner_approval` guard, `admin.appeal_received`). pgTAP: `supabase/tests/database/16_stage_g_support.test.sql`. Every object is listed in [migrations README §8 (0022)](../../supabase/migrations/README.md). Run `supabase db reset` before `supabase test db`.
 
+**Migration `0023_backend_signoff.sql` (backend sign-off, built 2026-12-09; D77–D82).** Applies the six Stage G founder decisions that need SQL and builds the P1 admin RPCs left over from Stage G (OQ-SCOPE-25): the verified-address trigger `branch_address_lock` (`branch_address_locked`, D77); the guest waitlist purge `job_waitlist_guest_purge` with `waitlist.general_updates_opt_in_at` / `general_updates_withdrawn_at` and the setting `retention.waitlist_guest_days_after_launch` (D78); `svc_erase_partner_account` (D79); the `v_public_offers` comment (D80, no behaviour change); `admin_get_queue`, `admin_get_cases`, `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin_resolve_domain_request`, `admin_platform_stats`, `admin_city_progress`, `admin_set_plan`, `get_billing_summary`, `mark_all_notifications_read` and `svc_admin_user_signout` (D81). pgTAP: `supabase/tests/database/17_backend_signoff.test.sql`. Every object is listed in [migrations README §8 (0023)](../../supabase/migrations/README.md).
+
 ### 14.1 New RPCs
 
 | Function | Caller | Part / § | Status |
@@ -600,10 +604,10 @@ Everything below is referenced in Parts 1–3. **Re-run the grants block afterwa
 | `quick_create_offer(...)` | authenticated | 2 §9.11 | Built (`0021`; `client_ref` required) |
 | `duplicate_offer(p_offer_id, p_branch_ids, p_client_ref)` | authenticated | 2 §9.11 | Built (`0022`; `p_client_ref` required, OQ-GAP-88) |
 | `get_go_live_checklist(p_business)` | authenticated | 2 §9.1 | Built (`0021`) |
-| `get_billing_summary(p_business)` | authenticated (owner) | 3 §10.6 | Not built in Stage G (OQ-SCOPE-25) |
-| `mark_all_notifications_read(p_business_id)` | authenticated | 3 §13.4 | Not built in Stage G (OQ-SCOPE-25) |
+| `get_billing_summary(p_business)` | authenticated (owner; admins read for support) | 3 §10.6 | Built (`0023`): plan, renewal date, next renewal broken down in pence from the settings, Guarantee status |
+| `mark_all_notifications_read(p_business_id)` | authenticated | 3 §13.4 | Built (`0023`) |
 | `get_partner_summary(p_partner)` | authenticated (partner) | 3 §12.2 | Deferred (P1b partner dashboard) |
-| `admin_get_queue`, `admin_get_cases`, `admin_revoke_strike`, `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin_mark_owner_verified`, `admin_resolve_domain_request`, `admin_mark_payout_paid`, `admin_platform_stats`, `admin_city_progress`, `admin_finance_stats` | authenticated + `is_admin(roles)` | 3 §11 | `admin_revoke_strike` built (`0021`); `admin_mark_payout_paid` exists (`0017`); `admin_mark_owner_verified` built (`0022`, ADM-27); with `admin_set_city_launch_date`, `admin_settle_branch_billing`, `admin_send_waitlist_launch_alert` and the replaced `admin_restore_version` (`0022`). The others are not built in Stage G (OQ-SCOPE-25) |
+| `admin_get_queue`, `admin_get_cases`, `admin_revoke_strike`, `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin_mark_owner_verified`, `admin_resolve_domain_request`, `admin_mark_payout_paid`, `admin_platform_stats`, `admin_city_progress`, `admin_finance_stats` | authenticated + `is_admin(roles)` | 3 §11 | `admin_revoke_strike` built (`0021`); `admin_mark_payout_paid` exists (`0017`); `admin_mark_owner_verified` built (`0022`, ADM-27); with `admin_set_city_launch_date`, `admin_settle_branch_billing`, `admin_send_waitlist_launch_alert` and the replaced `admin_restore_version` (`0022`). Built in the backend sign-off (`0023`, D81): `admin_get_queue`, `admin_get_cases`, `admin_search_students`, `admin_set_user_status`, `admin_set_verification`, `admin_resolve_domain_request`, `admin_platform_stats`, `admin_city_progress`, plus `admin_set_plan`. `admin_finance_stats` is P1b (ADM-60) |
 | `private.set_loyalty_state(p_business, p_enabled)` | service only | 2 §8.4 | Built (`0021`) with the service wrapper `public.svc_set_loyalty_state` |
 
 ### 14.2 New Edge Functions (add to architecture §6.4)
@@ -619,7 +623,8 @@ Everything below is referenced in Parts 1–3. **Re-run the grants block afterwa
 | Built (Stage F) | `account-delete-cancel`, `business-submit`, `branch-create` (owner only; admin callers for ADM-69 deferred, OQ-GAP-60), `billing-loyalty-toggle` (Founding Partner Year 1 only), `appeal-submit`, `appeal-decide`, `privacy-complaint-submit`, `business-close` |
 | Built (Stage E) | `health` |
 | Built (Stage G, `0022`) | `student-device-revoke`, `branch-set-status`, `offer-live-edit`, `admin-business-create`, `admin-business-import`, `partner-payout-details`, `resend-webhook`, `team-remove` (with the `manager` invite kind; scope v2, was LATER, OQ-SCOPE-16), plus `undo`, `stamp-correct`, `affiliate-click`, `places-proxy`, `media-sign`, `admin-restore`, `admin-city-launch-date`, `admin-owner-recovery`, `data-export` (admin mode), `revalidate-web`, `waitlist-join`, `referral-attach`; `branch-create` gains admin callers |
-| Not built in Stage G (OQ-SCOPE-25; before beta with the admin stages) | `admin-moderate`, `admin-edit`, `admin-set-plan`, `admin-user-signout`, `admin-partner-decide`, `partner-payout-export`, `affiliate-import` |
+| Built (backend sign-off, `0023`) | `admin-user-signout` (`admin-set-plan` is the RPC `admin_set_plan`, D81) |
+| P1b (D81; P1 uses the RPCs `admin_moderate`, `admin_edit_content`, `admin_payout_export`, `admin_affiliate_import` and a PATCH of `partners`) | `admin-moderate`, `admin-edit`, `admin-set-plan` (the Edge Function with Stripe sync), `admin-partner-decide`, `partner-payout-export`, `affiliate-import` |
 | P1b | `ownership-transfer`, `billing-choose-free`, `billing-resume`, `partner-statement`, `join-request-decide`, `admin-refund-delayed-launch` (moved from Stage G by scope v2), `stripe-portal` |
 
 ### 14.3 Schema changes
@@ -930,7 +935,7 @@ components:
 
 ### 16.1 Endpoint index (P1 unless marked)
 
-✅ = built (Edge Functions in Stages E–G; RPCs in `0021` and `0022`). **(P1b)** = flag off at launch, never in production UI ([bath-lite-scope.md](../product/bath-lite-scope.md) v2). **(not built)** = P1, not built in Stage G (OQ-SCOPE-25). RPCs and tables from earlier migrations are not marked.
+✅ = built (Edge Functions in Stages E–G; RPCs in `0021` and `0022`). **(P1b)** = flag off at launch, never in production UI ([bath-lite-scope.md](../product/bath-lite-scope.md) v2). **(not built)** = P1, not built. RPCs and tables from earlier migrations are not marked. Nothing P1 was left unbuilt after the backend sign-off (`0023`, D81).
 
 **Stage G backend list (founder decisions §6):** `waitlist-join` (explicit opt-in for the launch email) · `manager` invite kind + `team-remove` · `admin-restore` · admin `branch-create` · `admin_set_city_launch_date` + `billing-sync` schedule shift · `places-proxy` · `media-sign` · `affiliate-click` · `undo` · `offer-live-edit` · `revalidate-web` · `stamp-correct` · `student-device-revoke` · `resend-webhook` (Svix signature on the raw body) · `branch-set-status` · `admin-business-create` / `admin-business-import` · `partner-payout-details` · `data-export` (admin mode) · `referral-attach` · owner recovery admin action (ADM-76) · offer pause, resume and end (BA-20) · per-branch limits (BP-32) · Business app Issues data (BA-22) · My reports data (STU-60) · training mode (BA-18) · appeal link wiring (BP-104) · deadline reminders enabled (BP-45) · WhatsApp claim channel · Sentry in `_shared` (`sendDefaultPii: false`, scrubbing) · read-only fraud-flags list · weekly staff-user clean-up. Stripe, Resend, Cloudinary, Places and the affiliate networks use **local mocks** in Stage G. **Status (2026-12-09): every item on this list is built** (migration `0022`; 20 new Edge Functions, all with `verify_jwt: false` and the caller verified inside the function). Still to verify on staging: Realtime delivery with the `sb_secret_…` key (OQ-VER-37), GoTrue after the owner-recovery SQL steps (OQ-VER-38) and Sentry envelope ingestion from the Edge runtime (OQ-VER-39).
 
@@ -944,11 +949,11 @@ components:
 | Redemption | `redeem-swipe` ✅, `scan-action` ✅, `reveal-code` ✅, `affiliate-click` ✅, `undo` ✅ | — |
 | Punch cards | `scan-action` ✅, `stamp-correct` ✅ | `punch_card_templates`, `submit_punch_card_template`, `set_template_paused` ✅ |
 | Business | `places-proxy` ✅, `business-signup` ✅ (owner path; chain hint P1b), `business-submit` ✅, `invite-send` ✅ (`claim_business` with email or WhatsApp link, `manager`; `owner_handover` P1b), `invite-accept` ✅, `join-request-decide` (P1b), `ownership-transfer` (P1b), `branch-create` ✅ (owner and admin), `branch-set-status` ✅, `team-remove` ✅, `device-link-create` ✅, `device-link-claim` ✅, `device-revoke` ✅, `media-sign` ✅, `offer-live-edit` ✅, `report-create` ✅ | `get_my_business_context`, `get_go_live_checklist` ✅, `quick_create_offer` ✅, `duplicate_offer` ✅, `offers`, `offer_branches`, `submit_offer`, `owner_review_offer` (P1b), `set_offer_paused` ✅, `get_business_cases` ✅, `get_business_decisions` ✅, `case_business_reply`, `case_student_reply`, `business_stats`, `get_device_today` ✅ |
-| Billing | `stripe-checkout` ✅, `stripe-webhook` ✅, `billing-choose-free` (P1b), `billing-resume` (P1b), `billing-loyalty-toggle` ✅ (FP Year 1), `billing-sync` (internal module `_shared/billing-sync.ts`) ✅ (location billing behind `location_billing_auto`, P1b; launch-date schedule shift), `stripe-portal` (P1b), `business-close` ✅ | `subscriptions`, `invoices`, `get_billing_summary` (not built), `fp_refund_eligibility` ✅ |
-| Admin | `admin-moderate` (not built), `admin-edit` (not built), `admin-restore` ✅, `admin-business-create` ✅, `admin-business-import` ✅, `admin-city-launch-date` ✅, `admin-owner-recovery` ✅, `admin-set-plan` (not built), `admin-branch-move` (P1b), `admin-user-signout` (not built), `admin-partner-decide` (not built), `partner-payout-export` (not built), `affiliate-import` (not built), `revalidate-web` ✅, `admin-refund-delayed-launch` (P1b), `appeal-decide` ✅ | `admin_set_city_launch_date` ✅, `admin_mark_owner_verified` ✅, `admin_settle_branch_billing` ✅, `admin_send_waitlist_launch_alert` ✅, `v_admin_fraud_flags` ✅, the other `admin_*` RPCs (not built), reference tables, `settings`, `feature_flags`, `app_config`, `legal_documents` (not built), `help_articles` (not built), `audit_log`, `appeals`, `privacy_complaints` |
+| Billing | `stripe-checkout` ✅, `stripe-webhook` ✅, `billing-choose-free` (P1b), `billing-resume` (P1b), `billing-loyalty-toggle` ✅ (FP Year 1), `billing-sync` (internal module `_shared/billing-sync.ts`) ✅ (location billing behind `location_billing_auto`, P1b; launch-date schedule shift), `stripe-portal` (P1b), `business-close` ✅ | `subscriptions`, `invoices`, `get_billing_summary` ✅, `fp_refund_eligibility` ✅ |
+| Admin | `admin-moderate` (P1b wrapper; `admin_moderate` RPC at launch), `admin-edit` (P1b wrapper; `admin_edit_content`), `admin-restore` ✅, `admin-business-create` ✅, `admin-business-import` ✅, `admin-city-launch-date` ✅, `admin-owner-recovery` ✅, `admin-set-plan` (P1b Edge Function; `admin_set_plan` RPC ✅), `admin-branch-move` (P1b), `admin-user-signout` ✅, `admin-partner-decide` (P1b), `partner-payout-export` (P1b; `admin_payout_export`), `affiliate-import` (P1b; `admin_affiliate_import`), `revalidate-web` ✅, `admin-refund-delayed-launch` (P1b), `appeal-decide` ✅ | `admin_set_city_launch_date` ✅, `admin_mark_owner_verified` ✅, `admin_settle_branch_billing` ✅, `admin_send_waitlist_launch_alert` ✅, `v_admin_fraud_flags` ✅, `admin_get_queue` ✅, `admin_get_cases` ✅, `admin_search_students` ✅, `admin_set_user_status` ✅, `admin_set_verification` ✅, `admin_resolve_domain_request` ✅, `admin_platform_stats` ✅, `admin_city_progress` ✅, `admin_set_plan` ✅, `admin_finance_stats` (P1b), reference tables, `settings`, `feature_flags`, `app_config`, `legal_documents` (not built), `help_articles` (not built), `audit_log`, `appeals`, `privacy_complaints` |
 | Partner | `partner-apply` ✅, `partner-payout-details` ✅, `partner-statement` (P1b) | `get_partner_summary` (P1b dashboard), `get_partner_payout_details` ✅, `referrals`, `partner_earnings`, `partner_payouts` |
 | Appeals & complaints | `appeal-submit` ✅, `privacy-complaint-submit` ✅ | `appeals` (read own) |
-| Notifications | `notify` (internal) ✅, `resend-webhook` ✅, `cron-dispatch` (internal) ✅ (Stage G jobs `staff_user_cleanup`, `broadcast_relay`, `billing_schedule_shift`) | `notifications`, `mark_all_notifications_read` (not built), `notification_types`, `notification_preferences`, `business_mutes` |
+| Notifications | `notify` (internal) ✅, `resend-webhook` ✅, `cron-dispatch` (internal) ✅ (Stage G jobs `staff_user_cleanup`, `broadcast_relay`, `billing_schedule_shift`) | `notifications`, `mark_all_notifications_read` ✅, `notification_types`, `notification_preferences`, `business_mutes` |
 
 ### 16.2 Checklist before building
 

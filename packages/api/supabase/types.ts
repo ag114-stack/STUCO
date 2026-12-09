@@ -2015,14 +2015,14 @@ isOneToOne: false
                   ]
                 },"waitlist": {
                   Row: {
-                    "city_id": string | null,"city_name": string,"created_at": string,"email": string | null,"id": string,"notified_at": string | null,"user_id": string | null
+                    "city_id": string | null,"city_name": string,"created_at": string,"email": string | null,"general_updates_opt_in_at": string | null,"general_updates_withdrawn_at": string | null,"id": string,"notified_at": string | null,"user_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "city_id"?: string | null,"city_name": string,"created_at"?: string,"email"?: string | null,"id"?: string,"notified_at"?: string | null,"user_id"?: string | null
+                    "city_id"?: string | null,"city_name": string,"created_at"?: string,"email"?: string | null,"general_updates_opt_in_at"?: string | null,"general_updates_withdrawn_at"?: string | null,"id"?: string,"notified_at"?: string | null,"user_id"?: string | null
                   }
                   Update: {
-                    "city_id"?: string | null,"city_name"?: string,"created_at"?: string,"email"?: string | null,"id"?: string,"notified_at"?: string | null,"user_id"?: string | null
+                    "city_id"?: string | null,"city_name"?: string,"created_at"?: string,"email"?: string | null,"general_updates_opt_in_at"?: string | null,"general_updates_withdrawn_at"?: string | null,"id"?: string,"notified_at"?: string | null,"user_id"?: string | null
                   }
                   Relationships: [
                     {
@@ -2317,8 +2317,17 @@ isOneToOne: false
 "admin_case_message":
 { Args: { "p_body": string,"p_case": string,"p_set_status"?: Database["public"]['Enums']["case_status"],"p_visible_to": string }; Returns: Json
                            },
+"admin_city_progress":
+{ Args: { "p_city": string }; Returns: Json
+                           },
 "admin_edit_content":
 { Args: { "p_change_size"?: string,"p_changes": Json,"p_entity": string,"p_expected_version": number,"p_id": string,"p_reason": string }; Returns: Json
+                           },
+"admin_get_cases":
+{ Args: { "p_assigned"?: string,"p_city"?: string,"p_cursor"?: string,"p_limit"?: number,"p_priority"?: Database["public"]['Enums']["case_priority"],"p_status"?: Database["public"]['Enums']["case_status"] }; Returns: Json
+                           },
+"admin_get_queue":
+{ Args: { "p_city"?: string,"p_cursor"?: string,"p_limit"?: number,"p_type"?: string }; Returns: Json
                            },
 "admin_mark_owner_verified":
 { Args: { "p_business": string,"p_method": string,"p_reason": string }; Returns: Json
@@ -2332,14 +2341,23 @@ isOneToOne: false
 "admin_payout_export":
 { Args: { "p_period": string }; Returns: Json
                            },
+"admin_platform_stats":
+{ Args: { "p_city"?: string,"p_from"?: string,"p_partner"?: string,"p_to"?: string,"p_university"?: string }; Returns: Json
+                           },
 "admin_resolve_case":
 { Args: { "p_actions"?: Json,"p_business_message"?: string,"p_case": string,"p_outcome": Database["public"]['Enums']["case_outcome"],"p_student_message"?: string,"p_upheld": boolean }; Returns: Json
+                           },
+"admin_resolve_domain_request":
+{ Args: { "p_approve": boolean,"p_domain"?: string,"p_request": string,"p_university_id"?: string }; Returns: Json
                            },
 "admin_restore_version":
 { Args: { "p_entity": string,"p_id": string,"p_reason": string,"p_version": number }; Returns: Json
                            },
 "admin_revoke_strike":
 { Args: { "p_reason": string,"p_strike": string }; Returns: Json
+                           },
+"admin_search_students":
+{ Args: { "p_cursor"?: string,"p_limit"?: number,"p_q": string }; Returns: Json
                            },
 "admin_send_waitlist_launch_alert":
 { Args: { "p_city": string,"p_reason": string }; Returns: Json
@@ -2349,6 +2367,15 @@ isOneToOne: false
                            },
 "admin_set_city_launch_date":
 { Args: { "p_city": string,"p_launch_at": string,"p_reason": string }; Returns: Json
+                           },
+"admin_set_plan":
+{ Args: { "p_business": string,"p_plan"?: string,"p_plan_exception"?: boolean,"p_reason"?: string }; Returns: Json
+                           },
+"admin_set_user_status":
+{ Args: { "p_reason": string,"p_status": string,"p_user": string }; Returns: Json
+                           },
+"admin_set_verification":
+{ Args: { "p_action": string,"p_expires_at"?: string,"p_reason"?: string,"p_user": string }; Returns: Json
                            },
 "admin_settle_branch_billing":
 { Args: { "p_branch": string,"p_outcome": string,"p_reason": string }; Returns: Json
@@ -2373,6 +2400,9 @@ isOneToOne: false
                            },
 "duplicate_offer":
 { Args: { "p_branch_ids"?: (string)[],"p_client_ref"?: string,"p_offer_id": string }; Returns: Json
+                           },
+"get_billing_summary":
+{ Args: { "p_business": string }; Returns: Json
                            },
 "get_branch_page":
 { Args: { "p_branch_slug": string,"p_brand_slug": string }; Returns: Json
@@ -2418,6 +2448,9 @@ isOneToOne: false
                            },
 "map_branches":
 { Args: { "p_east": number,"p_filters"?: Json,"p_north": number,"p_south": number,"p_west": number,"p_zoom"?: number }; Returns: Json
+                           },
+"mark_all_notifications_read":
+{ Args: { "p_business_id"?: string }; Returns: Json
                            },
 "nearby_branches":
 { Args: { "p_lat": number,"p_limit"?: number,"p_lng": number,"p_radius_m"?: number }; Returns: {
@@ -2488,6 +2521,9 @@ isOneToOne: false
 { Args: { "p_actor": string,"p_dry_run": boolean,"p_file_hash": string,"p_rows": Json,"p_send_claims"?: boolean }; Returns: Json
                            },
 "svc_admin_start_data_export":
+{ Args: { "p_actor": string,"p_reason": string,"p_user": string }; Returns: Json
+                           },
+"svc_admin_user_signout":
 { Args: { "p_actor": string,"p_reason": string,"p_user": string }; Returns: Json
                            },
 "svc_affiliate_click":
@@ -2597,6 +2633,9 @@ isOneToOne: false
                            },
 "svc_email_suppressed":
 { Args: { "p_email": string }; Returns: boolean
+                           },
+"svc_erase_partner_account":
+{ Args: { "p_actor": string,"p_partner": string,"p_reason": string }; Returns: Json
                            },
 "svc_export_user_data":
 { Args: { "p_user": string }; Returns: Json
