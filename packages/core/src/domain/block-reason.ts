@@ -1,6 +1,7 @@
 /**
  * Why a student cannot use an offer right now, as RETURNED (not raised) by the eligibility
- * check `private.offer_block_reason` (supabase/migrations/0013_rpc_core.sql:221-302).
+ * check `private.offer_block_reason` (latest definition: supabase/migrations/0022_stage_g_support.sql;
+ * first 0013_rpc_core.sql:221-302).
  *
  * The same function feeds:
  *  - `private.scan_options` (0013:1044-1080): `offers[].blocked_reason` on the staff scan screen;
@@ -25,6 +26,9 @@ export const BLOCK_REASON_VALUES = [
   "outside_valid_times",
   "already_used",
   "cooldown",
+  // 0022 (BP-32, redemption cluster): the redeem pre-check also reports the daily limits.
+  "daily_limit",
+  "daily_limit_branch",
 ] as const;
 export type BlockReason = (typeof BLOCK_REASON_VALUES)[number];
 

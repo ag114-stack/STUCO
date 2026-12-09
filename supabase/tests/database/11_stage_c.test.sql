@@ -157,6 +157,9 @@ with e as (insert into public.partner_earnings (partner_id, city_id, kind, amoun
            returning id)
 select tests.put('earn_new', id) from e;
 
+-- 0022: INF-48 is P1b and the job no-ops while its flag is off; switch it on for this
+-- transaction (rolled back at the end) to keep asserting the conversion itself.
+update public.feature_flags set enabled = true where key = 'partner_budget_expiry';
 select private.job_partner_budget_expiry();
 select is((select status::text || ':' || (converted_at is not null) from public.partner_earnings where id = tests.id('earn_old')),
           'expired_converted:true', 'Budget-queued cash older than 12 months expires and converts');

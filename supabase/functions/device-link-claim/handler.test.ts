@@ -96,7 +96,7 @@ Deno.test("device-link-claim: every SQL refusal keeps its catalogue code", async
   const cases: [string, number][] = [
     ["link_expired", 422],
     ["not_allowed", 403],
-    ["already_linked", 422],
+    ["already_linked", 409],
     ["plan_limit_devices", 422],
   ];
   for (const [code, status] of cases) {

@@ -2,7 +2,9 @@
 //
 // Source: every `insert into public.settings` block in supabase/migrations: 0019_seed_reference.sql
 // (126 rows: D01–D62 + D38a and operational keys) plus later additions (0021:
-// redeem.location_max_age_s, business.city_match_radius_km), 128 in total. `seed` is the value the migration inserts, `decision`
+// redeem.location_max_age_s, business.city_match_radius_km; 0022: redeem.default_redemption_mode,
+// fp.launch_delay_refund_close_days, referral.attach_window_days,
+// staff_devices.cleanup_idle_hours), 132 in total, 25 client-visible. `seed` is the value the migration inserts, `decision`
 // is `decision_ref`, `clientVisible` is `client_visible`. The live values are whatever
 // `public.settings` holds today: admins edit them, so `seed` is a reference value, not the truth.
 // test/constants/settings.test.ts re-parses every migration and fails on any drift.
@@ -26,6 +28,11 @@ export interface SettingDefinition {
   /** Value seeded by 0019. */
   readonly seed: unknown;
   readonly description: string;
+  /**
+   * Locked by a 0022 CHECK on `public.settings` because it mirrors a token format constant
+   * (QR_LOCKED_SETTINGS in @stuco/core/qr; OQ-GAP-23). The admin UI shows it read-only.
+   */
+  readonly locked?: true;
 }
 
 export const SETTINGS = {
@@ -142,6 +149,7 @@ export const SETTINGS = {
     decision: "D10",
     seed: 30,
     description: "Personal QR rotation",
+    locked: true,
   },
   "qr.window_tolerance": {
     type: "integer",
@@ -149,6 +157,7 @@ export const SETTINGS = {
     decision: "D10",
     seed: 1,
     description: "Accepted windows either side",
+    locked: true,
   },
   "qr.device_link_seconds": {
     type: "integer",
@@ -163,6 +172,7 @@ export const SETTINGS = {
     decision: "D10",
     seed: 60,
     description: "Backup code window",
+    locked: true,
   },
   "redeem.default_check_method": {
     type: "string",
@@ -170,6 +180,14 @@ export const SETTINGS = {
     decision: "D11",
     seed: "swipe",
     description: "Default check method for new businesses",
+  },
+  // 0022 (D11, ADR-019): the product-level mode; check_method above keeps the detail.
+  "redeem.default_redemption_mode": {
+    type: "string",
+    clientVisible: true,
+    decision: "D11",
+    seed: "both",
+    description: "Default redemption method for new businesses: swipe, staff_scan, both or code",
   },
   "redeem.swipe_radius_default_m": {
     type: "integer",
@@ -404,6 +422,13 @@ export const SETTINGS = {
     seed: 60,
     description: "Launch delay past the date published at payment that entitles a full pre-launch refund",
   },
+  "fp.launch_delay_refund_close_days": {
+    type: "integer",
+    clientVisible: false,
+    decision: "D28",
+    seed: 14,
+    description: "Days after the actual launch until which a delayed-launch refund can still be claimed",
+  },
   "guarantee.students": {
     type: "integer",
     clientVisible: false,
@@ -595,6 +620,14 @@ export const SETTINGS = {
     seed: 12,
     description:
       "Budget-queued cash earnings expire to non-cash eligibility this many months after hold_until",
+  },
+  "referral.attach_window_days": {
+    type: "integer",
+    clientVisible: true,
+    decision: "D38a",
+    seed: 7,
+    description:
+      "Days after sign-up during which a student with no recorded referral may add a partner code once",
   },
   // Notifications (built, off)
   "notifications.kill_switch": {
@@ -953,6 +986,14 @@ export const SETTINGS = {
     decision: null,
     seed: 50,
     description: "Fraud flag: referrals per partner per hour",
+  },
+  "staff_devices.cleanup_idle_hours": {
+    type: "integer",
+    clientVisible: false,
+    decision: null,
+    seed: 24,
+    description:
+      "Hours an anonymous staff-device user must be unused (never linked or revoked, no session refresh) before the weekly clean-up deletes it (OQ-GAP-11)",
   },
 } as const satisfies Record<string, SettingDefinition>;
 

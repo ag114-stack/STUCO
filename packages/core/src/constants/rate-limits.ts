@@ -2,22 +2,29 @@
 // `svc_hit_rate_limit(key, max, window_s)` (0013_rpc_core.sql, `public.svc_hit_rate_limit`).
 //
 // Sources: docs/api/edge-functions-part-1.md §1.10, plus the per-endpoint "Rate limit" rows of
-// API Parts 2–3 and Appendix A for Stage F endpoints not in the §1.10 table, and Stage F's
-// security corrections (decisions.md, 2026-12-08: backup codes per scanner and per student;
-// scan-action/undo per scanner). Only rows with a numeric limit *and* a window are included;
+// API Parts 2–3 and Appendix A, Stage F's security corrections (backup codes per scanner and per
+// student; scan-action/undo per scanner) and the founder decisions of 2026-12-08 §3.3 (D76:
+// appeal-submit 3 per day; the Stage F provisional numbers confirmed). §1.10 and this table agree
+// (drift-tested, OQ-GAP-83 closed). Only rows with a numeric limit *and* a window are included;
 // `provisional: true` marks a number the spec leaves "⚠️ To set", chosen here so the endpoint is
-// not unlimited until a decision replaces it (docs/decisions/open-questions.md).
+// not unlimited until a decision replaces it; its `note` names the open question.
 // Rows left out on purpose:
 //   - Email OTP send: a Supabase Auth dashboard setting (~5 per hour), not an Edge limit.
 //   - `verify-uni-confirm` (5 attempts per code): enforced per verification in SQL by
 //     `svc_confirm_uni_code` with the `verify.max_attempts` setting, not a time window.
-//   - Public RPCs (feed, search, map): no number given; platform limits in P1.
-//   - Stage F endpoints whose spec gives no limit: account-delete (re-authentication gated),
+//   - Public RPCs (feed, search, map) and read RPCs (get_device_today, get_my_reports,
+//     get_business_cases, get_business_decisions, the page loaders, set_analytics_consent): no
+//     number given; platform limits in P1.
+//   - Endpoints whose spec gives no limit: account-delete (re-authentication gated),
 //     invite-accept, device-link-claim (anonymous session created with CAPTCHA), device-revoke,
-//     business-submit, branch-create, business-close, billing-loyalty-toggle, appeal-decide
-//     (covered by `admin`), stripe-webhook, notify, cron-dispatch (internal).
+//     business-submit, branch-create, business-close, billing-loyalty-toggle, offer-live-edit,
+//     partner-payout-details (lead only, audited), appeal-decide and data-export's caller
+//     (covered by `admin`; the per-subject export limit is in SQL), stripe-webhook and
+//     resend-webhook (provider-controlled), notify, cron-dispatch and revalidate-web (internal,
+//     shared secret).
 //   - `quick_create_offer` (30 per hour per user): counted inside the RPC, not by the Edge layer.
-// Over the limit → 429 `rate_limited` with `Retry-After` (§1.10, §2.1).
+// Over the limit → 429 `rate_limited` with `Retry-After` (§1.10, §2.1); a rule with
+// `overLimitMessage` sends that copy instead of the catalogue message (D76).
 //
 // These numbers live on the server only: the apps must never apply them (CLAUDE.md rule 1).
 
@@ -50,9 +57,21 @@ export interface RateLimitRule {
   readonly enforcedIn: "edge" | "sql";
   readonly source: string;
   readonly note?: string;
-  /** The spec says "⚠️ To set": this number is a placeholder until a decision is recorded. */
+  /**
+   * The spec says "⚠️ To set": this number is a placeholder until a decision is recorded. The
+   * `note` then names the open question (OQ-…).
+   */
   readonly provisional?: true;
+  /**
+   * Screen copy sent instead of the catalogue `rate_limited` message; the limit must never block
+   * silently (D76). Used by `_shared/rate-limit.ts` as the error message.
+   */
+  readonly overLimitMessage?: string;
 }
+
+/** Over-limit copy for privacy complaints (D76; API Appendix A10). Founder reviews before launch. */
+const PRIVACY_COMPLAINT_OVER_LIMIT =
+  "You've sent several complaints recently. Email privacy@stuco.app instead.";
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
@@ -196,9 +215,8 @@ export const RATE_LIMITS = {
     windowS: HOUR,
     keyPrefix: "business-signup-check",
     enforcedIn: "edge",
-    source: "API Part 1 §1.10; API Part 2 §9.3 (mode check)",
-    provisional: true,
-    note: "Spec gives no limit for check. Own prefix, so check never spends create's allowance. Anonymous callers also need CAPTCHA",
+    source: "API Part 1 §1.10; API Part 2 §9.3 (mode check); D76",
+    note: "Confirmed (D76). Own prefix, so check never spends create's allowance. Anonymous callers also need CAPTCHA",
   },
   "business-signup.check.user": {
     fn: "business-signup",
@@ -207,9 +225,8 @@ export const RATE_LIMITS = {
     windowS: HOUR,
     keyPrefix: "business-signup-check",
     enforcedIn: "edge",
-    source: "API Part 1 §1.10; API Part 2 §9.3 (mode check)",
-    provisional: true,
-    note: "Spec gives no limit for check",
+    source: "API Part 1 §1.10; API Part 2 §9.3 (mode check); D76",
+    note: "Confirmed (D76)",
   },
   "device-link-create.refresh": {
     fn: "device-link-create",
@@ -218,9 +235,9 @@ export const RATE_LIMITS = {
     windowS: 10 * MINUTE,
     keyPrefix: "device-link-create-refresh",
     enforcedIn: "edge",
-    source: "API Part 1 §1.10; API Part 2 §9.8 (QR refresh every ~55 s for one 10-minute screen opening)",
-    provisional: true,
-    note: "ceil(600 / 55) + 2 refreshes per opening; refreshes skip the per-business count only within this cap",
+    source:
+      "API Part 1 §1.10; API Part 2 §9.8 (QR refresh every ~55 s for one 10-minute screen opening); D76",
+    note: "Confirmed (D76). ceil(600 / 55) + 2 refreshes per opening; refreshes skip the per-business count only within this cap",
   },
   "places-proxy": {
     fn: "places-proxy",
@@ -229,6 +246,16 @@ export const RATE_LIMITS = {
     windowS: HOUR,
     enforcedIn: "edge",
     source: "API Part 1 §1.10",
+  },
+  "places-proxy.ip": {
+    fn: "places-proxy",
+    basis: "ip",
+    max: 120,
+    windowS: HOUR,
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Part 2 §9.2",
+    provisional: true,
+    note: "Anonymous callers only (sign-up wizard step 1, OQ-GAP-99), on top of the per-user limit. ⚠️ To set (OQ-GAP-94)",
   },
   "media-sign": {
     fn: "media-sign",
@@ -274,12 +301,11 @@ export const RATE_LIMITS = {
   "appeal-submit": {
     fn: "appeal-submit",
     basis: "user",
-    max: 10,
+    max: 3,
     windowS: DAY,
     enforcedIn: "edge",
-    source: "API Appendix A9 (appeal-submit)",
-    provisional: true,
-    note: "Spec: ⚠️ To set",
+    source: "API Appendix A9 (appeal-submit); D76",
+    note: "3 per day per user (D76)",
   },
   "privacy-complaint-submit.user": {
     fn: "privacy-complaint-submit",
@@ -287,9 +313,9 @@ export const RATE_LIMITS = {
     max: 10,
     windowS: DAY,
     enforcedIn: "edge",
-    source: "API Appendix A10 (privacy-complaint-submit)",
-    provisional: true,
-    note: "Signed-in callers. Spec: ⚠️ To set, generous enough never to block a genuine complaint",
+    source: "API Appendix A10 (privacy-complaint-submit); D76",
+    note: "Signed-in callers. Confirmed (D76); never silently blocked",
+    overLimitMessage: PRIVACY_COMPLAINT_OVER_LIMIT,
   },
   "privacy-complaint-submit.ip": {
     fn: "privacy-complaint-submit",
@@ -297,9 +323,111 @@ export const RATE_LIMITS = {
     max: 20,
     windowS: HOUR,
     enforcedIn: "edge",
-    source: "API Appendix A10 (privacy-complaint-submit)",
+    source: "API Appendix A10 (privacy-complaint-submit); D76",
+    note: "Signed-out callers, plus CAPTCHA. Per hour, not per day, so a shared university network is not blocked for a whole day. Confirmed (D76)",
+    overLimitMessage: PRIVACY_COMPLAINT_OVER_LIMIT,
+  },
+  "stamp-correct": {
+    fn: "stamp-correct",
+    basis: "user",
+    max: 30,
+    windowS: HOUR,
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Part 2 §8.3",
+    note: "Owner or manager correcting stamps",
+  },
+  "team-remove": {
+    fn: "team-remove",
+    basis: "business",
+    max: 30,
+    windowS: HOUR,
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Appendix A3 (team-remove)",
+  },
+  "branch-set-status": {
+    fn: "branch-set-status",
+    basis: "business",
+    max: 20,
+    windowS: HOUR,
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Appendix A3 (branch-set-status)",
+  },
+  "student-device-revoke": {
+    fn: "student-device-revoke",
+    basis: "user",
+    max: 20,
+    windowS: HOUR,
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Appendix A4 (student-device-revoke)",
+  },
+  "admin-business-import": {
+    fn: "admin-business-import",
+    basis: "admin_user",
+    max: 5,
+    windowS: DAY,
+    keyPrefix: "admin-business-import",
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Appendix A6 (admin-business-import)",
+    note: "Real runs only, on top of the shared admin limit; dry runs are covered by `admin`",
+  },
+  "data-export": {
+    fn: "data-export",
+    basis: "user",
+    max: 1,
+    windowS: DAY,
+    enforcedIn: "sql",
+    source: "API Part 1 §1.10, §4.9",
+    note: "Per subject user, counted by svc_admin_start_data_export; the admin caller is covered by `admin`",
+  },
+  duplicate_offer: {
+    fn: "duplicate_offer",
+    basis: "user",
+    max: 30,
+    windowS: HOUR,
+    enforcedIn: "sql",
+    source: "API Part 1 §1.10; API Part 2 §9.11",
     provisional: true,
-    note: "Signed-out callers, plus CAPTCHA. Per hour, not per day, so a shared university network is not blocked for a whole day",
+    note: "Counted inside the RPC (svc_hit_rate_limit). ⚠️ To set (OQ-GAP-94)",
+  },
+  "waitlist-join.user": {
+    fn: "waitlist-join",
+    basis: "user",
+    max: 20,
+    windowS: HOUR,
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Appendix A11 (waitlist-join)",
+    provisional: true,
+    note: "Signed-in callers. ⚠️ To set (OQ-GAP-94)",
+  },
+  "waitlist-join.ip": {
+    fn: "waitlist-join",
+    basis: "ip",
+    max: 30,
+    windowS: HOUR,
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Appendix A11 (waitlist-join)",
+    provisional: true,
+    note: "Guests, plus CAPTCHA; campus NAT makes a lower number unsafe. Kept alongside the installation rule until TRUSTED_PROXY_HOPS is verified (D76). ⚠️ To set (OQ-GAP-94)",
+  },
+  "waitlist-join.installation": {
+    fn: "waitlist-join",
+    basis: "installation_hash",
+    max: 10,
+    windowS: HOUR,
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Appendix A11 (waitlist-join)",
+    provisional: true,
+    note: "Guests whose X-Stuco-Installation header is valid; subject = hash of the header (session ID on the web), never the raw value. ⚠️ To set (OQ-GAP-94)",
+  },
+  "referral-attach": {
+    fn: "referral-attach",
+    basis: "user",
+    max: 5,
+    windowS: HOUR,
+    enforcedIn: "edge",
+    source: "API Part 1 §1.10; API Appendix A11 (referral-attach)",
+    provisional: true,
+    note: "SQL allows one attach; the limit stops partner-code probing. ⚠️ To set (OQ-GAP-94)",
   },
   admin: {
     fn: "admin-*",

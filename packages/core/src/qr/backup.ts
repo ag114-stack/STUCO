@@ -13,6 +13,7 @@ import { asciiBytes, constantTimeEqual } from "./bytes.ts";
 import {
   BACKUP_SUFFIX_LENGTH,
   BACKUP_WINDOW_SECONDS,
+  BACKUP_WINDOW_TOLERANCE,
   CROCKFORD_ALPHABET,
   MEMBER_CODE_LENGTH,
 } from "./constants.ts";
@@ -22,6 +23,12 @@ import { timeWindow } from "./window.ts";
 /** Matches 0003_people.sql `profiles.member_code` check: `^[0-9A-HJKMNP-TV-Z]{5}$`. */
 const MEMBER_CODE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{5}$/;
 const SUFFIX_PATTERN = /^[0-9A-HJKMNP-TV-Z]{3}$/;
+
+/**
+ * Suffix windows checked by verifyBackupSuffix: −tolerance, +tolerance, then 0 (a fixed order
+ * so every call does the same work). BACKUP_WINDOW_TOLERANCE is 1 (API Part 1 §6.2).
+ */
+const BACKUP_OFFSETS: readonly (-1 | 0 | 1)[] = [-BACKUP_WINDOW_TOLERANCE as -1, BACKUP_WINDOW_TOLERANCE, 0];
 
 /** Longest raw input we bother normalising (generous room for stray spaces). */
 const MAX_BACKUP_INPUT_LENGTH = 32;
@@ -120,10 +127,10 @@ export function verifyBackupSuffix(input: VerifyBackupSuffixInput): VerifyBackup
   const serverWindow = timeWindow(nowMs, BACKUP_WINDOW_SECONDS);
   const given = asciiBytes(SUFFIX_PATTERN.test(suffix) ? suffix : "");
 
-  // ±1 window, as for QR tokens (0019 `qr.window_tolerance`). Offset 0 is checked last so it
+  // ±BACKUP_WINDOW_TOLERANCE (1) windows, as for QR tokens. Offset 0 is checked last so it
   // wins in the (1 in 32,768) case where two windows share a suffix.
   let matched: -1 | 0 | 1 | null = null;
-  for (const offset of [-1, 1, 0] as const) {
+  for (const offset of BACKUP_OFFSETS) {
     const expected = asciiBytes(suffixForWindow(secret, serverWindow + offset));
     if (constantTimeEqual(expected, given)) matched = offset;
   }

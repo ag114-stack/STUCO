@@ -113,3 +113,52 @@ export function stripeErrorResponse(status: number, type: string, code?: string)
 export function turnstileResponse(success: boolean, errorCodes: readonly string[] = []): Response {
   return jsonResponse(200, { success, "error-codes": errorCodes });
 }
+
+// ---------- Sentry (sentry.ts) and Realtime (realtime.ts) ----------
+
+/** A well-formed DSN for tests (dummy key, never a real project). Set it with `env: { SENTRY_DSN }`. */
+export const TEST_SENTRY_DSN = "https://0123456789abcdef0123456789abcdef@o1.ingest.sentry.io/1";
+/** The envelope endpoint TEST_SENTRY_DSN resolves to (prefix route). */
+export const SENTRY_ENVELOPE_URL = "https://o1.ingest.sentry.io/api/1/envelope/";
+/** Realtime REST broadcast endpoint of the test project (served by FakeSupabase). */
+export const REALTIME_BROADCAST_URL = "http://supabase.test/realtime/v1/api/broadcast";
+
+export interface ParsedSentryEnvelope {
+  readonly header: Record<string, unknown>;
+  readonly itemHeader: Record<string, unknown>;
+  readonly event: Record<string, unknown>;
+  /** The raw envelope text, for "contains no PII" assertions. */
+  readonly raw: string;
+  readonly headers: Headers;
+}
+
+/** Answers every Sentry envelope POST with `status` (default 200). */
+export function stubSentry(net: FetchStub, status = 200): FetchStub {
+  return net.on("POST", SENTRY_ENVELOPE_URL, () => jsonResponse(status, status < 300 ? { id: "test" } : {}));
+}
+
+/** The Sentry envelopes POSTed so far, parsed (header, item header, event). */
+export function sentryEnvelopes(net: FetchStub): ParsedSentryEnvelope[] {
+  return net.calls
+    .filter((call) => call.method === "POST" && call.url.startsWith(SENTRY_ENVELOPE_URL))
+    .map((call) => {
+      const [header = "{}", itemHeader = "{}", event = "{}"] = call.bodyText.split("\n");
+      return {
+        header: JSON.parse(header) as Record<string, unknown>,
+        itemHeader: JSON.parse(itemHeader) as Record<string, unknown>,
+        event: JSON.parse(event) as Record<string, unknown>,
+        raw: call.bodyText,
+        headers: call.headers,
+      };
+    });
+}
+
+/** Requests made to the Realtime broadcast endpoint, with their parsed `messages`. */
+export function broadcastCalls(net: FetchStub): { headers: Headers; messages: unknown[] }[] {
+  return net.calls
+    .filter((call) => call.method === "POST" && call.url === REALTIME_BROADCAST_URL)
+    .map((call) => {
+      const body = JSON.parse(call.bodyText) as { messages?: unknown[] };
+      return { headers: call.headers, messages: body.messages ?? [] };
+    });
+}

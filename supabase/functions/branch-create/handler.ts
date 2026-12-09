@@ -1,7 +1,10 @@
 // `branch-create` (API Part 2 §9.6; Part 3 §10.4 billing-sync; Appendix A3 billing context;
-// Stage F decision C; D27, D31; BP-21, BP-87, BP-88, BP-106, BA-30, F35). POST. Owner.
+// Stage F decision C; D27, D31, D65; BP-21, BP-87, BP-88, BP-106, BA-30, ADM-69, F35). POST.
+// Owner, or an aal2 `super_admin` / `sales` admin (Stage G, step 4). Second-AI-review item
+// (admin callers, billing claims).
 //
-//   1. requireUser (401). Body: BranchCreateReq (422). withIdempotency (required, §9.6): the key
+//   1. requireUser (401). Body: BranchCreateReq (core, 422), parsed before the idempotency layer
+//      to pick the caller path (step 4). withIdempotency (required, §9.6): the key
 //      is claimed before the action, so an overlapping same-key retry (the app timing out while
 //      billing-sync talks to Stripe) waits for this request and never creates a second branch.
 //   1a. A client `google_place_id` is used only to REFUSE (as business-signup, OQ-GAP-72 "client
@@ -34,25 +37,45 @@
 //      never throws: if Stripe fails the branch still exists and is flagged `billing_pending`
 //      for the admin queue (§10.4). Invoices for the charge carry `stuco_kind = location_change`
 //      and are stored with `invoices.kind = 'location_change'`.
-// Response: `{ branch_id, slug, status: "pending", billing_pending }` (billing_pending from
-// Appendix A3's billing rules).
-// Admin rights (ADM-69, Must P1; Part 3 §11.5 "branch-create with admin rights") are not
-// supported: svc_add_branch accepts owners only (deferred to Stage G, open-questions §6).
-// No rate limit is specified (core RATE_LIMITS note).
+//   4. Admin path only (ADM-69, D65, OQ-GAP-60; Part 3 §11.5 "branch-create with admin rights";
+//      Stage G): an active `super_admin` / `sales` admin who is not an owner of the business
+//      (_shared/business-caller.ts, chosen BEFORE withIdempotency so `mfa_required` / `forbidden`
+//      are never stored) calls `svc_add_branch(…, p_as_admin = true)`: the branch starts `active`
+//      and `address_verified` (the admin is the BP-07 check), the admin-supplied `google_place_id`
+//      is kept (SQL still refuses a place a live branch has: `duplicate_place`; the Edge pre-check
+//      of step 1a is skipped), the audit row is the admin's and the owners get
+//      `branch.added_by_stuco`. An owner who is also an admin takes the owner path. A caller who
+//      is neither an active owner nor an active admin → 403 `not_allowed` there, never stored. After the
+//      branch is added, the public pages are revalidated (best effort, `svc_revalidate_tags`).
+//   5. BP-106 (P1b flag `location_billing_auto`, default OFF; OQ-SCOPE-24): with the flag on,
+//      step 3 runs as above. With it off, `queueManualBranchBilling` (_shared/billing-sync.ts)
+//      claims the location for a manual invoice instead: no Stripe call, the branch stays
+//      `billing_pending` for the admin queue (ADM-41). Either way, a branch left
+//      `billing_pending` is announced on `admin:queue` `billing_pending` after the work is done
+//      (D75), unless SQL replayed an earlier branch.
+// Response: `{ branch_id, slug, status, billing_pending }` (`status`: `pending` for owners,
+// `active` for admins; billing_pending from Appendix A3's billing rules).
+// No rate limit is specified (core RATE_LIMITS note); admins count against the admin limit.
 
 import { z } from "zod";
-import { LocalTime } from "@stuco/core/schemas/business.ts";
+import { BranchCreateReq, BranchCreateRes } from "@stuco/core/schemas/business.ts";
 import { Uuid } from "@stuco/core/schemas/shared.ts";
 import { requireUser } from "../_shared/auth.ts";
-import { syncBranchBilling } from "../_shared/billing-sync.ts";
+import { queueManualBranchBilling, syncBranchBilling } from "../_shared/billing-sync.ts";
+import { businessCallerPath } from "../_shared/business-caller.ts";
 import type { RequestContext } from "../_shared/context.ts";
 import { sha256Hex } from "../_shared/crypto.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
 import { ApiError, apiErrorFromPostgrest } from "../_shared/errors.ts";
+import { isFlagOn } from "../_shared/flags.ts";
 import type { Handler, ServeOptions } from "../_shared/http.ts";
 import { requireIdempotencyKey, withIdempotency } from "../_shared/idempotency.ts";
+import { broadcast } from "../_shared/realtime.ts";
 import { ok } from "../_shared/result.ts";
+import { revalidateTags } from "../_shared/revalidate.ts";
 import { parseBody } from "../_shared/validate.ts";
+
+export { BranchCreateReq, BranchCreateRes, BranchInput } from "@stuco/core/schemas/business.ts";
 
 export const options = {
   name: "branch-create",
@@ -60,48 +83,27 @@ export const options = {
   clientVersion: true,
 } as const satisfies ServeOptions;
 
-const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
-
-/** Part 2 §9.3 BranchInput (hardened: coordinate ranges, day keys, HH:MM times). */
-export const BranchInput = z.object({
-  name: z.string().trim().min(2).max(60),
-  address_line1: z.string().trim().min(1).max(120),
-  address_line2: z.string().trim().max(120).optional(),
-  town: z.string().trim().min(1).max(60),
-  postcode: z.string().trim().min(2).max(12),
-  country_code: z
-    .string()
-    .length(2)
-    .regex(/^[A-Za-z]{2}$/)
-    .transform((c) => c.toUpperCase()),
-  lat: z.number().min(-90).max(90),
-  lng: z.number().min(-180).max(180),
-  google_place_id: z.string().trim().min(1).max(300).optional(),
-  opening_hours: z.partialRecord(z.enum(DAYS), z.array(z.tuple([LocalTime, LocalTime])).max(6)).default({}),
-  phone: z.string().trim().max(20).optional(),
-});
-
-export const BranchCreateReq = z.object({
-  business_id: Uuid,
-  branch: BranchInput,
-  slug: z.string().regex(SLUG).max(60).optional(),
-});
-
-export const BranchCreateRes = z.object({
-  branch_id: Uuid,
-  slug: z.string(),
-  status: z.literal("pending"),
-  billing_pending: z.boolean(),
-});
-export type BranchCreateRes = z.output<typeof BranchCreateRes>;
+/** Admin roles that may add a branch for a business (Part 3 §11.5). */
+export const BRANCH_ADMIN_ROLES = ["super_admin", "sales"] as const;
 
 const AddBranchResult = z.object({
   branch_id: Uuid,
   slug: z.string(),
+  // A client_ref replay returns the branch's current status, which may have moved on since.
+  status: z.string(),
   billing_update_required: z.boolean(),
   replayed: z.boolean(),
 });
+
+/** Best effort: the branch's public pages (Appendix A2 tags from `svc_revalidate_tags`). */
+async function revalidateBranch(ctx: RequestContext, branchId: string): Promise<void> {
+  try {
+    const tags = await rpc(serviceClient(ctx), "svc_revalidate_tags", { p_entity: "branch", p_id: branchId });
+    if (Array.isArray(tags)) await revalidateTags(ctx, tags);
+  } catch {
+    // Never fails the caller (Appendix A2); pages refresh through ISR within 5 minutes.
+  }
+}
 
 const PlaceRows = z.array(z.object({ id: Uuid }));
 
@@ -141,13 +143,21 @@ function isSlugTaken(error: unknown): boolean {
 
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
+  // Parsed before the idempotency layer to pick the caller path; the body text is cached on the
+  // context, so the request hash is the same.
+  const body = await parseBody(ctx, BranchCreateReq);
+  ctx.log.entityId = body.business_id;
+  const { asAdmin } = await businessCallerPath(ctx, user, body.business_id, BRANCH_ADMIN_ROLES);
+
   return withIdempotency(ctx, { userId: user.id }, async () => {
-    const body = await parseBody(ctx, BranchCreateReq);
-    ctx.log.entityId = body.business_id;
     const clientRef = await sha256Hex(`${user.id}:${requireIdempotencyKey(ctx)}`);
 
-    const { google_place_id: placeId, ...branch } = body.branch;
-    if (placeId !== undefined && (await placeTaken(ctx, placeId))) throw new ApiError("duplicate_place");
+    const { google_place_id: placeId, ...rest } = body.branch;
+    // Owner path: a client place id only refuses (step 1a) and is never sent. Admin path: kept.
+    if (!asAdmin && placeId !== undefined && (await placeTaken(ctx, placeId))) {
+      throw new ApiError("duplicate_place");
+    }
+    const branch = asAdmin && placeId !== undefined ? { ...rest, google_place_id: placeId } : rest;
 
     const base = body.slug ?? slugify(body.branch.name);
     const candidates =
@@ -164,6 +174,7 @@ export const handler: Handler = async (ctx) => {
           p_business: body.business_id,
           p_branch: { ...branch, slug: candidate },
           p_client_ref: clientRef,
+          p_as_admin: asAdmin,
         });
         const parsed = AddBranchResult.safeParse(raw);
         if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_add_branch shape" });
@@ -177,15 +188,25 @@ export const handler: Handler = async (ctx) => {
     }
     if (added === null) throw new ApiError("slug_taken");
 
+    // BP-106: automatic billing only while the P1b flag is on (header step 5).
     const billing = added.billing_update_required
-      ? await syncBranchBilling(ctx, added.branch_id)
+      ? (await isFlagOn(ctx, "location_billing_auto"))
+        ? await syncBranchBilling(ctx, added.branch_id)
+        : await queueManualBranchBilling(ctx, added.branch_id)
       : { billing_pending: false };
+
+    if (!added.replayed) {
+      if (billing.billing_pending) {
+        await broadcast(ctx, "admin:queue", "billing_pending", { branch_id: added.branch_id });
+      }
+      if (asAdmin) await revalidateBranch(ctx, added.branch_id);
+    }
 
     return ok(
       BranchCreateRes.parse({
         branch_id: added.branch_id,
         slug,
-        status: "pending",
+        status: added.status === "active" ? "active" : "pending",
         billing_pending: billing.billing_pending,
       }),
       { status: 201 },

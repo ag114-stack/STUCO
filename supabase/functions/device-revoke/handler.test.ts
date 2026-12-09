@@ -1,4 +1,4 @@
-// Tests for `device-revoke` (API Part 2 §9.8). The Supabase fake has no Auth admin API, so a
+// Tests for `device-revoke` (API Part 2 §9.8): owners, managers within their scope (D63), admins. The Supabase fake has no Auth admin API, so a
 // small fetch wrapper serves `GET/DELETE /auth/v1/admin/users/{id}` from a map.
 
 import { assertEquals, assertExists } from "@std/assert";
@@ -89,7 +89,7 @@ Deno.test("device-revoke: owner revokes; the anonymous auth user is deleted", as
   const call = t.db.rpcCalls("svc_revoke_device")[0];
   assertExists(call);
   assertEquals(call.role, "service");
-  assertEquals(call.args, { p_actor: owner.id, p_device: DEVICE });
+  assertEquals(call.args, { p_actor: owner.id, p_device: DEVICE, p_as_admin: false });
   assertEquals(auth.deleted, [DEVICE_AUTH]);
   assertEquals(res.logLine?.["entity_id"], DEVICE);
 });
@@ -101,21 +101,13 @@ Deno.test("device-revoke: 401 without a session", async () => {
   assertEquals(res.status, 401);
 });
 
-Deno.test("device-revoke: managers, removed owners and strangers get the unknown-id answer", async () => {
+Deno.test("device-revoke: removed owners and strangers get the unknown-id answer", async () => {
   using t = createTestHarness();
   const { auth } = setup(t);
-  const manager = t.db.addUser();
   const removed = t.db.addUser();
   const stranger = t.db.addUser();
   t.db.setTable("team_members", [
     ...t.db.table("team_members"),
-    {
-      business_id: BIZ,
-      user_id: manager.id,
-      role: "manager",
-      removed_at: null,
-      accepted_at: "2026-12-01T00:00:00Z",
-    },
     {
       business_id: BIZ,
       user_id: removed.id,
@@ -125,7 +117,7 @@ Deno.test("device-revoke: managers, removed owners and strangers get the unknown
     },
   ]);
   const unknownId = { staff_device_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" };
-  for (const user of [manager, removed, stranger]) {
+  for (const user of [removed, stranger]) {
     const res = await t.invoke(options, handler, { body, user });
     const missing = await t.invoke(options, handler, { body: unknownId, user });
     // An existing device of another business and an unknown id are indistinguishable (§1.5).
@@ -151,6 +143,7 @@ Deno.test("device-revoke: admins need super_admin or support with aal2", async (
   const c = await t.invoke(options, handler, { body, user: support });
   assertEquals(c.status, 200);
   assertEquals(t.db.rpcCalls("svc_revoke_device")[0]?.args["p_actor"], support.id);
+  assertEquals(t.db.rpcCalls("svc_revoke_device")[0]?.args["p_as_admin"], true);
   assertEquals(auth.deleted, [DEVICE_AUTH]);
 });
 
@@ -202,6 +195,21 @@ Deno.test("device-revoke: an auth user that is already gone counts as ended", as
   assertEquals((res.data as { session_ended: boolean }).session_ended, true);
 });
 
+Deno.test(
+  "device-revoke: a kept device row whose auth user was deleted (auth_user_id null) is ended, no Auth call",
+  async () => {
+    // 0022 RF-S7: deleting the auth user keeps the staff_devices row with auth_user_id null.
+    using t = createTestHarness();
+    const { owner, auth } = setup(t);
+    t.db.onRpc("svc_revoke_device", { auth_user_id: null, _broadcasts: [] });
+    auth.failWith = 500; // any Auth call would fail the request
+    const res = await t.invoke(options, handler, { body, user: owner });
+    assertEquals(res.status, 200);
+    assertEquals(res.data, { staff_device_id: DEVICE, revoked: true, session_ended: true });
+    assertEquals(auth.deleted, []);
+  },
+);
+
 Deno.test("device-revoke: a non-anonymous auth user is never deleted", async () => {
   using t = createTestHarness();
   const { owner, auth } = setup(t);
@@ -241,4 +249,127 @@ Deno.test("device-revoke: SQL refusals keep their catalogue codes", async () => 
     assertEquals([res.status, res.error?.code], [status, code]);
     assertEquals(auth.deleted, []);
   }
+});
+
+// ---------- Stage G: managers (D63, Flow 15) ----------
+
+function addManager(t: TestHarness, aal: "aal1" | "aal2" = "aal1"): TestUser {
+  const manager = t.db.addUser({ aal, claim: { roles: ["business_user"] } });
+  t.db.setTable("team_members", [
+    ...t.db.table("team_members"),
+    {
+      business_id: BIZ,
+      user_id: manager.id,
+      role: "manager",
+      removed_at: null,
+      accepted_at: "2026-12-01T00:00:00Z",
+    },
+  ]);
+  return manager;
+}
+
+Deno.test("device-revoke: a manager whose devices scope covers the branch revokes the device", async () => {
+  using t = createTestHarness();
+  const { auth } = setup(t);
+  const manager = addManager(t);
+  const res = await t.invoke(options, handler, { body, user: manager });
+  assertEquals(res.status, 200);
+  assertEquals(res.data, { staff_device_id: DEVICE, revoked: true, session_ended: true });
+  assertEquals(t.db.rpcCalls("svc_revoke_device")[0]?.args, {
+    p_actor: manager.id,
+    p_device: DEVICE,
+    p_as_admin: false,
+  });
+  assertEquals(auth.deleted, [DEVICE_AUTH]);
+});
+
+Deno.test(
+  "device-revoke: a manager of another branch gets the unknown-id answer (SQL not_allowed → 404)",
+  async () => {
+    using t = createTestHarness();
+    const { auth } = setup(t);
+    const manager = addManager(t);
+    t.db.onRpc("svc_revoke_device", () => {
+      throw sqlError("not_allowed");
+    });
+    const res = await t.invoke(options, handler, { body, user: manager });
+    assertEquals([res.status, res.error?.code], [404, "not_found"]);
+    assertEquals(auth.deleted, []);
+  },
+);
+
+Deno.test(
+  "device-revoke: a manager who is also a support admin needs aal2 (no MFA-free admin branch)",
+  async () => {
+    using t = createTestHarness();
+    const { auth } = setup(t);
+    const manager = addManager(t);
+    t.db.addAdmin(manager.id, "support");
+    // SQL would accept this caller through `private.actor_is_admin` even for a device outside
+    // their branch scope; at aal1 the handler must refuse before the RPC runs.
+    const res = await t.invoke(options, handler, { body, user: manager });
+    assertEquals([res.status, res.error?.code], [403, "mfa_required"]);
+    assertEquals(t.db.rpcCalls("svc_revoke_device").length, 0);
+    assertEquals(auth.deleted, []);
+  },
+);
+
+Deno.test("device-revoke: a manager who is an admin of another role keeps the manager path", async () => {
+  using t = createTestHarness();
+  setup(t);
+  const manager = addManager(t);
+  t.db.addAdmin(manager.id, "moderator");
+  t.db.onRpc("svc_revoke_device", () => {
+    throw sqlError("not_allowed");
+  });
+  const res = await t.invoke(options, handler, { body, user: manager });
+  assertEquals([res.status, res.error?.code], [404, "not_found"]);
+});
+
+Deno.test("device-revoke: a staff device cannot revoke (403 forbidden, scan only)", async () => {
+  using t = createTestHarness();
+  setup(t);
+  const device = t.db.addUser({ isAnonymous: true, claim: { roles: ["staff_device"] } });
+  const res = await t.invoke(options, handler, { body, user: device });
+  assertEquals([res.status, res.error?.code], [403, "forbidden"]);
+  assertEquals(t.db.rpcCalls("svc_revoke_device").length, 0);
+});
+
+Deno.test(
+  "device-revoke: a manager who is also a support admin at aal2 is sent to SQL as admin (p_as_admin)",
+  async () => {
+    using t = createTestHarness();
+    const { auth } = setup(t);
+    const manager = addManager(t, "aal2");
+    t.db.addAdmin(manager.id, "support");
+    const res = await t.invoke(options, handler, { body, user: manager });
+    assertEquals(res.status, 200);
+    // Only after requireAdmin does SQL accept the admin roles; the manager path sends false.
+    assertEquals(t.db.rpcCalls("svc_revoke_device")[0]?.args["p_as_admin"], true);
+    assertEquals(auth.deleted, [DEVICE_AUTH]);
+  },
+);
+
+Deno.test("device-revoke: the revoked broadcast is sent after commit, once, and never returned", async () => {
+  using t = createTestHarness();
+  const { owner } = setup(t);
+  const message = {
+    topic: `device:${DEVICE}`,
+    event: "revoked",
+    payload: { reason: "removed" },
+    private: true,
+  };
+  let calls = 0;
+  t.db.onRpc("svc_revoke_device", () => {
+    calls += 1;
+    // SQL describes the broadcast only on the call that revoked (a second call is a no-op).
+    return { auth_user_id: DEVICE_AUTH, _broadcasts: calls === 1 ? [message] : [] };
+  });
+  const first = await t.invoke(options, handler, { body, user: owner });
+  assertEquals(first.status, 200);
+  assertEquals(first.data, { staff_device_id: DEVICE, revoked: true, session_ended: true });
+  assertEquals(t.db.broadcasts, [message]);
+  const again = await t.invoke(options, handler, { body, user: owner });
+  assertEquals(again.status, 200);
+  assertEquals(t.db.broadcasts, [message]);
 });

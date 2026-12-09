@@ -41,7 +41,7 @@ import type { RequestContext } from "../_shared/context.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
 import { ApiError } from "../_shared/errors.ts";
 import { deletePosthogPersons, POSTHOG_BULK_DELETE_MAX } from "../_shared/posthog.ts";
-import { emptyCounts, errorCode, type JobCounts, parseRpc, UuidLike } from "./common.ts";
+import { deleteAuthUser, emptyCounts, errorCode, type JobCounts, parseRpc, UuidLike } from "./common.ts";
 import { deleteStorageObjects, StorageObject } from "./storage.ts";
 
 /** Analytics ids handled per run (svc_pending_analytics_deletions default). */
@@ -60,15 +60,6 @@ export const PrepareResult = z.object({
 export const PendingAnalytics = z.array(
   z.object({ analytics_id: UuidLike, subject_kind: z.string(), attempts: z.number().int() }),
 );
-
-/** Deletes the auth user. A user Auth no longer has counts as deleted. */
-async function deleteAuthUser(ctx: RequestContext, userId: string): Promise<boolean> {
-  const { error } = await serviceClient(ctx).auth.admin.deleteUser(userId);
-  if (!error) return true;
-  const status = (error as { status?: unknown }).status;
-  const code = (error as { code?: unknown }).code;
-  return status === 404 || code === "user_not_found";
-}
 
 /**
  * PostHog step (decision E): deletes every unconfirmed analytics id and records the result in

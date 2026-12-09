@@ -16,15 +16,30 @@ import { seededSettings } from "./sources.ts";
 const def = (key: string): SettingDefinition => SETTINGS[key as keyof typeof SETTINGS];
 
 describe("settings catalogue", () => {
-  it("has all 128 seeded keys, 23 of them client-visible", () => {
-    expect(SETTING_KEYS).toHaveLength(128);
-    expect(CLIENT_SETTING_KEYS).toHaveLength(23);
+  it("has all 132 seeded keys, 25 of them client-visible", () => {
+    expect(SETTING_KEYS).toHaveLength(132);
+    expect(CLIENT_SETTING_KEYS).toHaveLength(25);
   });
 
-  it("matches every settings seed in supabase/migrations exactly (0019 + 0021)", () => {
+  it("includes the 0022 rows", () => {
+    expect(def("redeem.default_redemption_mode")).toMatchObject({
+      seed: "both",
+      clientVisible: true,
+      decision: "D11",
+    });
+    expect(def("fp.launch_delay_refund_close_days")).toMatchObject({ seed: 14, clientVisible: false });
+    expect(def("referral.attach_window_days")).toMatchObject({
+      seed: 7,
+      clientVisible: true,
+      decision: "D38a",
+    });
+    expect(def("staff_devices.cleanup_idle_hours")).toMatchObject({ seed: 24, decision: null });
+  });
+
+  it("matches every settings seed in supabase/migrations exactly (0019 + 0021 + 0022; needs 0022)", () => {
     const seeded = seededSettings();
-    expect(seeded).toHaveLength(128);
-    expect(seeded.filter((s) => s.clientVisible)).toHaveLength(23);
+    expect(seeded).toHaveLength(132);
+    expect(seeded.filter((s) => s.clientVisible)).toHaveLength(25);
     expect(new Set(SETTING_KEYS)).toEqual(new Set(seeded.map((s) => s.key)));
     for (const s of seeded) {
       const entry = def(s.key);

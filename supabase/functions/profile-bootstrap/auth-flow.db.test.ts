@@ -178,9 +178,11 @@ Deno.test({
       assertEquals(wrong.data?.["ok"], false);
       assertMatch(String(wrong.data?.["attempts_left"]), /^[0-4]$/);
 
-      // account-delete: a stale-looking token is refused; a fresh OTP schedules and signs out.
+      // account-delete: a stale-looking token is refused (403 `reauth_required`, Stage G
+      // _shared/reauth.ts); a fresh OTP schedules and signs out.
       const refused = await call(accountDelete, { jwt, body: { reauth_token: "a.b.c" } });
-      assertEquals(refused.error?.code, "validation_failed");
+      assertEquals(refused.status, 403);
+      assertEquals(refused.error?.code, "reauth_required");
       const reauth = await otpSession();
       const delKey = crypto.randomUUID();
       const delBody = { reauth_token: reauth, reason: "integration" };

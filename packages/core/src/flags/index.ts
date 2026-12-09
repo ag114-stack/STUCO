@@ -8,7 +8,8 @@
  * here are only the seeded defaults, for the apps to fall back to (the safe "off" state)
  * before flags have loaded. A client-side flag may hide UI; it never unlocks anything.
  *
- * Only the 17 seeded keys are listed. The five PostHog-only flags proposed in
+ * Only the 20 seeded keys are listed (0019, 0021 and the three P1b gates of 0022, OQ-SCOPE-23,
+ * OQ-SCOPE-24). The five PostHog-only flags proposed in
  * docs/architecture/analytics-events.md §7 are not Mirror flags and are deliberately absent.
  *
  * Kill switches (phase "P1") are inverted: `enabled = true` means the feature is KILLED and the
@@ -28,7 +29,7 @@ export interface FeatureFlagDefinition {
   readonly description: string;
 }
 
-/** In seed order. `description` is copied verbatim from 0019_seed_reference.sql:289-302 and 0021 §3. */
+/** In seed order. `description` is copied verbatim from 0019_seed_reference.sql:289-302, 0021 §3 and 0022. */
 export const FEATURE_FLAGS = [
   {
     key: "events_tab",
@@ -121,6 +122,28 @@ export const FEATURE_FLAGS = [
     seededDefault: false,
     phase: "P1",
     description: "Kill switch (P1): on hides Brands & Online and stops affiliate clicks",
+  },
+  // 0022 P1b gates (integration §4.1): seeded off, the jobs and paths stay built but do nothing.
+  {
+    key: "location_billing_auto",
+    seededDefault: false,
+    phase: "P1b",
+    description:
+      "Automatic mid-term location billing from branch-create and branch-set-status, BP-106 (P1b); off = branch queued for a manual invoice",
+  },
+  {
+    key: "partner_budget_expiry",
+    seededDefault: false,
+    phase: "P1b",
+    description:
+      "Partner budget-queue expiry job, INF-48 (P1b); while off the 04:30 job runs and changes nothing",
+  },
+  {
+    key: "guarantee_automation",
+    seededDefault: false,
+    phase: "P1b",
+    description:
+      "Student Guarantee automation, ADM-47 (P1b); while off guarantee_check and guarantee_extend do nothing",
   },
 ] as const satisfies readonly FeatureFlagDefinition[];
 

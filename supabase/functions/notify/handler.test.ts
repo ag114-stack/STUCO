@@ -38,8 +38,10 @@ const TYPES = [
   ["team.invite", "essential", null, ["email"]],
   ["auth.code", "essential", null, ["email"]],
   ["admin.privacy_complaint_ack_due", "essential", null, ["email"]],
+  ["admin.case_escalated", "essential", null, ["email"]],
   ["marketing.stuco_announcement", "marketing", "ntf_marketing", ["inbox", "push", "email"]],
   ["followed.new_offer", "marketing", "ntf_followed", ["push", "inbox"]],
+  ["waitlist.launch_alert", "transactional", null, ["email"]],
 ] as const;
 
 interface Row {
@@ -298,6 +300,7 @@ Deno.test("notify: verify.result sends email to the login address and writes one
     p_user: STUDENT,
     p_type: "verify.result",
     p_business: null,
+    p_waitlist: null,
   });
 });
 
@@ -369,6 +372,41 @@ Deno.test("notify: team.invite with no recipient goes to the payload address and
   t.logs.assertNotContains(OWNER_EMAIL);
   t.logs.assertNotContains(token);
 });
+
+Deno.test(
+  "notify: a launch alert passes its waitlist entry to svc_check_message (per-entry consent)",
+  async () => {
+    // 0022 review fix: consent is per waitlist entry, so SQL re-checks THAT entry at send time.
+    const entry = "4a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
+    using t = createTestHarness();
+    using _i = setup(t, {
+      rows: [
+        {
+          id: 18,
+          type_key: "waitlist.launch_alert",
+          recipient_id: STUDENT,
+          payload: { city_name: "Bath", city_slug: "bath", waitlist_id: entry },
+        },
+        {
+          id: 19,
+          type_key: "waitlist.launch_alert",
+          recipient_id: null,
+          payload: { email: OWNER_EMAIL, city_name: "Bath", city_slug: "bath", waitlist_id: "not-a-uuid" },
+        },
+      ],
+      // The entry's consent was withdrawn after queueing: SQL answers pref_off.
+      check: () => ({ allowed: false, reason: "pref_off" }),
+    });
+    await run(t);
+    const calls = t.db.rpcCalls("svc_check_message").map((c) => c.args["p_waitlist"]);
+    assertEquals(calls, [entry, null]);
+    assertEquals(resendCalls(t).length, 0);
+    assertEquals(finishOf(t, 18)["p_status"], "suppressed");
+    assertEquals(finishOf(t, 18)["p_error"], "pref_off");
+    assertEquals(finishOf(t, 19)["p_status"], "suppressed");
+    t.logs.assertNotContains(OWNER_EMAIL);
+  },
+);
 
 Deno.test("notify: inbox-only types need no email address and call no provider", async () => {
   using t = createTestHarness();

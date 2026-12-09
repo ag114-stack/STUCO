@@ -5,7 +5,9 @@
 > Where it disagrees with [product-decisions.md](../decisions/product-decisions.md) or `supabase/migrations/`, those win;
 > known differences are logged in [open-questions.md](../decisions/open-questions.md).
 > **Stage F amendments (2026-12-08, [ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-contracts.md)):** §1.6 (idempotency exceptions, in-flight claims), §1.10 (scan counters, provisional rows, counting after the replay), §4.5, §4.7, §4.9, §6.2 and §6.3 now describe the built Edge Functions and `0021_api_support.sql`.
-> **Founder decisions (2026-12-08, [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md); D74–D76):** §1.1, §1.2, §1.5, §1.6, §1.8, §1.10–§1.12, §2 (new §2.10 and the SQL codes added to §2.2–§2.9), §4.2, §4.9 and §6.3 are amended. [`docs/decisions/2026-12-08-founder-decisions.md`](../decisions/2026-12-08-founder-decisions.md) wins over this part where they disagree. Catalogue changes that need `packages/core/src/constants/errors.ts` to change at the same time are listed in §2.10 and land in Phase 2 (OQ-GAP-83).
+> **Founder decisions (2026-12-08, [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md); D74–D76):** §1.1, §1.2, §1.5, §1.6, §1.8, §1.10–§1.12, §2 (the decided codes and the SQL codes added to §2.1–§2.9; §2.10 records what moved), §4.2, §4.9 and §6.3 are amended. [`docs/decisions/2026-12-08-founder-decisions.md`](../decisions/2026-12-08-founder-decisions.md) wins over this part where they disagree. The catalogue changes landed in §2.1–§2.9 and `packages/core/src/constants/errors.ts` together in Stage G (OQ-GAP-83 closed).
+
+> **Stage G (2026-12-09, migration `0022`):** §0 A7, §1.1, §1.5, §1.6, §1.11, §1.12, §4.2, §4.8, §4.9, §5.6 and §6.3 now describe the built Stage G functions and `0022_stage_g_support.sql`. Every Stage G function is registered with `verify_jwt: false` and verifies its caller inside the function (§1.2). Where code and an earlier spec row differ, the built behaviour is described and the difference is logged in [open-questions.md](../decisions/open-questions.md).
 
 **For:** the developer · **Based on:** Feature Spec v3.0, PRQ v10, Technical Architecture v1.0 (§6.4 function list) and the P1 database design (migrations 0001–0016, RPC names from 0013a/0013b/0016) [1][2]
 **Status:** draft for developer review
@@ -32,7 +34,7 @@
 | A6 | Search keeps offset paging inside the SQL, **wrapped in the standard opaque cursor**, so clients see one pagination style | The DB function already uses offsets [2] |
 | A7 | I've added **seven small RPCs/functions** the DB design doesn't have yet (page loaders, Loyalty toggle, self-service device revoke, deletion cancel). They're listed in Part 3 §14 as migration `0017` | Each saves round trips or fills a gap I found |
 
-**Status (2026-12-08).** A1–A6 are the contract the Stage E–F code is built to. A7: the Loyalty toggle and deletion cancel are built (`0017`, `0021`); the page loaders and the student device revoke RPC are scheduled for Stage G (OQ-GAP-37, closed 2026-12-08). The founder decisions of 2026-12-08 add the conventions in §1.5, §1.6, §1.8 and §1.10 (D75, D76) and the catalogue changes in §2.10 (D74).
+**Status (2026-12-08).** A1–A6 are the contract the Stage E–F code is built to. A7: the Loyalty toggle and deletion cancel are built (`0017`, `0021`); the page loaders and the student device revoke RPC are built in Stage G (`0022`; OQ-GAP-37). The founder decisions of 2026-12-08 add the conventions in §1.5, §1.6, §1.8 and §1.10 (D75, D76) and the catalogue changes in §2.1–§2.9 (D74; summary in §2.10).
 
 ---
 
@@ -46,8 +48,8 @@
 | **Table write** | `POST/PATCH/DELETE {SUPABASE_URL}/rest/v1/{table}` | Only where an RLS write policy exists (profile fields, favourites, follows, drafts). Protected columns are blocked by a trigger |
 | **RPC** | `POST {SUPABASE_URL}/rest/v1/rpc/{function}` | Computed reads and user-level workflow actions |
 | **Edge Function** | `POST {SUPABASE_URL}/functions/v1/{name}` (GET where noted) | Secrets, money, QR, redemptions, stamps, uploads, anything touching several systems |
-| **Inbound webhook** | `POST {SUPABASE_URL}/functions/v1/stripe-webhook` | Stripe only (P1) |
-| **Cron → function** | pg_net → `cron-dispatch`, `notify` with `x-cron-secret` | Never called by clients |
+| **Inbound webhook** | `POST {SUPABASE_URL}/functions/v1/stripe-webhook`, `…/resend-webhook` | Stripe (signature on the raw body) and Resend (Svix signature on the raw body, Stage G) |
+| **Cron → function** | pg_net → `cron-dispatch`, `notify` with `x-cron-secret` | Never called by clients. `revalidate-web` (Stage G) is internal too, behind `x-revalidate-secret` |
 | **Brand API (P2)** | `https://api.stuco.app/v1/…` | Public, key-authenticated (§15) |
 
 | Environment | Supabase project | Web |
@@ -71,6 +73,8 @@
 | **Service** | Service-role key (Edge Functions, cron only) | Never shipped in any app |
 
 **Rule:** the `stuco` claim in the token is only used for routing and UX. **Every permission check reads the tables** (ADR-006) [1].
+
+**Gateway JWT check (Stage G).** Every Stage G Edge Function is registered in `supabase/config.jsonc` with `verify_jwt: false`, for compatibility with the new publishable and secret API keys, which are not JWTs. The function verifies its caller itself: `requireUser` or `requireAdmin` (`auth.getUser`, plus the `admin_users` row and `aal2`), `optionalUser` plus CAPTCHA for guests (`waitlist-join`), the `x-revalidate-secret` shared secret (`revalidate-web`) or the Svix signature (`resend-webhook`). Stage F functions keep their existing setting ([functions README](../../supabase/functions/README.md)).
 
 ### 1.3 Standard headers
 
@@ -103,6 +107,12 @@
 ```
 RPCs return their JSON directly (PostgREST format). `packages/api` wraps both into the same TypeScript `Result<T>`.
 
+**Replayed error (Stage G):** a stored 4xx replays with its stored status and the same envelope plus a top-level `meta`:
+```json
+{ "error": { "code": "sold_out", "message": "All gone", "details": null, "request_id": "8b1f…", "retry_after": null },
+  "meta": { "request_id": "8b1f…", "server_time": "2027-09-20T11:02:07.412Z", "replayed": true } }
+```
+
 **Error (everywhere):**
 ```json
 {
@@ -122,26 +132,26 @@ RPCs return their JSON directly (PostgREST format). `packages/api` wraps both in
 | 201 | Created (business sign-up, offer draft) |
 | 400 | Malformed request, missing `Idempotency-Key` |
 | 401 | No session or expired session |
-| 403 | Logged in but not allowed (`forbidden`, `mfa_required`, `feature_disabled`, `device_not_linked`) |
+| 403 | Logged in but not allowed (`forbidden`, `mfa_required`, `feature_disabled`, `device_not_linked`, `reauth_required`; `owner_unconfirmed` with the P1b acting-owner path). `reauth_required` and `owner_unconfirmed` are refusals of an authenticated caller, so 403 rather than 422 (ADR-019 §5) |
 | 404 | Not found **or not visible to you** (never reveal that something exists) |
-| 409 | `version_conflict`, `idempotency_conflict`, duplicates. Decided (D74): `slug_taken`, `already_member`, `already_linked`, `already_claimed`, `request_pending`, `already_refunded` and `already_closed` also move to 409 (§2.10, Phase 2) |
-| 413 | `payload_too_large`: body over the size limit (decided, D74; §2.10, Phase 2) |
+| 409 | `version_conflict`, `idempotency_conflict`, duplicates, including `slug_taken`, `already_member`, `already_linked`, `already_claimed`, `request_pending`, `already_refunded`, `already_closed`, `university_email_in_use`, `login_email_in_use` and `referral_already_recorded` (D74) |
+| 413 | `payload_too_large`: body over the size limit, by `Content-Length` or while streaming (D74) |
 | 422 | Validation failed, or a **business rule** blocked it (`sold_out`, `cooldown`, `too_far` …) |
 | 426 | `upgrade_required` |
 | 429 | `rate_limited` with `Retry-After` |
 | 500 / 502 / 503 | `internal_error`, `dependency_unavailable` (Stripe, Places, Resend down), `maintenance` |
 
-**SQL → API mapping:** an RPC raising `P0001` with message `X` becomes API error code `X` with HTTP 422, unless the catalogue (§2, with the decided changes in §2.10) says otherwise. SQL codes pass through unaliased: Parts 2–3 use the SQL names (D74; OQ-GAP-35, OQ-GAP-36, OQ-GAP-76 closed). A Postgres RLS denial (`42501`) becomes 403 `forbidden`. Unique violations (`23505`) become 409 `conflict` unless mapped to a specific code.
+**SQL → API mapping:** an RPC raising `P0001` with message `X` becomes API error code `X` with HTTP 422, unless the catalogue (§2) says otherwise. SQL codes pass through unaliased: Parts 2–3 use the SQL names (D74; OQ-GAP-35, OQ-GAP-36, OQ-GAP-76 closed). A Postgres RLS denial (`42501`) becomes 403 `forbidden`. Unique violations (`23505`) become 409 `conflict` unless mapped to a specific code.
 
 ### 1.6 Idempotency
 
 | Rule | Detail |
 |---|---|
 | Where | Every state-changing Edge Function: redemptions, stamps, undo, reveals, device link, checkout, invites, reports, admin actions |
-| Exceptions (ADR-018) | **`device-register`**: not idempotent by design (§4.7); every call rotates the secret, and the raw secret must never sit in the 48 h store. **`cron-dispatch`, `notify`, `stripe-webhook`** (and later `resend-webhook`): the callers (pg_cron through `pg_net`, Stripe, Resend) cannot send the header, so they rely on SQL-level idempotency (jobs re-read state, claimed queue rows, `svc_claim_stripe_event`). **`scan`**: the key is optional (§6.3). `business-signup` `mode: "check"` only reads. `unauthenticated` and `mfa_required` are never stored, so a retry works after signing in or stepping up |
+| Exceptions (ADR-018; Stage G) | **`device-register`**: not idempotent by design (§4.7); every call rotates the secret, and the raw secret must never sit in the 48 h store. **`cron-dispatch`, `notify`, `stripe-webhook`, `resend-webhook`**: the callers (pg_cron through `pg_net`, Stripe, Resend) cannot send the header, so they rely on SQL-level idempotency (jobs re-read state, claimed queue rows, `svc_claim_stripe_event`, `svc_claim_resend_event` on the Svix message id). **`revalidate-web`**: internal, secret-gated, and changes no STUCO state (repeatable by nature). **`media-sign`**: signs an upload and changes no server state. **`places-proxy`**: read only. **`scan`**: the key is optional (§6.3). `business-signup` `mode: "check"` only reads. `unauthenticated`, `mfa_required`, `reauth_required`, `rate_limited` and `payload_too_large` are never stored, so a retry works after signing in, stepping up or trimming the body |
 | Storage | `private.idempotency_keys (key, endpoint) → status_code, response` for **48 h** [2] |
-| Same key, same body | Stored response returned **with its stored status** and `meta.replayed = true` (D75). No side effects repeated |
-| Key scope (D75, OQ-DEC-17) | The key is stored against the **caller** (student, business user or staff-device user), never a user named in the body. **Guest** endpoints scope it by the installation or session ID header (`X-Stuco-Installation`), falling back to a hashed IP (`ipHash`); the body-hash check stays. Webhooks keep `user_id = null` and SQL-level idempotency |
+| Same key, same body | Stored response returned **with its stored status** and `meta.replayed = true` (D75), for stored errors too (§1.5). No side effects repeated: broadcasts, revalidation and analytics run only on the first answer. Timestamps are normalised to `Z` before the response is stored, so a replay matches the first answer |
+| Key scope (D75, OQ-DEC-17) | The key is stored against the **caller** (student, business user or staff-device user), never a user named in the body. **Guest** endpoints (`waitlist-join`, signed-out `privacy-complaint-submit`; built in Stage G) scope it by the installation or session ID header (`X-Stuco-Installation`, when it matches `[A-Za-z0-9._:-]{8,128}`), falling back to the salted IP hash (`ipHash`): the scope is an HMAC of that value under `RATE_LIMIT_IP_SALT`, and the stored key is `g1.` + SHA-256 of the scope and the client key, with `user_id = null`. Two guests sending the same key both run, and a raw installation id or IP is never stored. The body-hash check stays. Webhooks keep `user_id = null` and SQL-level idempotency |
 | Same key, different body | **409 `idempotency_conflict`** (compare a SHA-256 of the normalised body) |
 | In-flight duplicate | The key is **claimed before the action runs** (`svc_idempotency_claim`, `0021` §20B; ADR-018 rule 10), so the action never runs twice in parallel for one key. A same-key, same-body request that finds the claim pending waits (up to 8 s) for the first request's stored result and replays it; still pending after that → **409 `idempotency_conflict`** with `details.in_progress = true` and `Retry-After`, never stored: retry with the **same** key. A 5xx or a transport refusal (auth, rate limit, upgrade, maintenance) releases the claim; a claim older than 5 minutes (a crashed worker) is taken over by the next request. **Confirmed 2026-12-08 (D75, OQ-GAP-81 closed):** 8 s in-flight wait, 5 min stale claim |
 | Where idempotency also lives in SQL | `redemptions.idempotency_key` (unique per `(user_id, idempotency_key)` since `0020`; a key reused for another offer → `idempotency_conflict`, `0021`), `stamps.action_id` (an action id already used on another student's or template's card → 409 `idempotency_conflict`, confirmed by D75, OQ-DEC-16), `offers.client_ref` (Quick Create, `0021`), `branches.client_ref` (branch-create, a hash of caller and key, `0021`), Stripe `event.id`. Two layers on purpose |
@@ -185,10 +195,11 @@ export const page = <T extends z.ZodTypeAny>(item: T) =>
 - **All request bodies are validated with zod** schemas from `packages/core/schemas`. The same files are imported by the apps and by Edge Functions (Deno import map), so client and server never disagree.
 - Unknown fields in requests are **stripped**, not rejected (`.strip()`), so newer apps still work with older servers.
 - Validation failure → **422 `validation_failed`** with `details.fields: { path: message }`.
+- **No NUL characters** (Stage G review 2): the harness rejects any body value, object key or query value containing U+0000 with 422 `validation_failed` ("Text must not contain control characters.", reported at the value's path, or at the parent's path for a key) before the idempotency claim, the rate limit and the RPC. Postgres text cannot hold U+0000, and SQLSTATE `22P05` / `22021` map to `validation_failed` as a fallback, so such input is never a 500 or a Sentry event.
 
 ### 1.10 Rate limits
 
-Enforced in Edge Functions with `svc_hit_rate_limit(key, max, window_s)` (fixed window). Supabase Auth limits are configured separately in the dashboard (⚠️ verify the current settings names). The numbers live once in `packages/core/src/constants/rate-limits.ts`. IP keys are a salted hash (`ipHash`, keyed with `RATE_LIMIT_IP_SALT`; the address is taken `TRUSTED_PROXY_HOPS` from the right of `X-Forwarded-For`, OQ-GAP-64), never the address (ADR-018 decision G). The provisional Stage F numbers were confirmed or replaced on 2026-12-08 (**D76**, OQ-GAP-62 closed); the rows below give the decided numbers, and `rate-limits.ts` takes the changed ones in Phase 2 (OQ-GAP-83). **Until `TRUSTED_PROXY_HOPS` is verified on staging (OQ-GAP-64), every IP limit is kept alongside the per-user and per-device limits, never instead of them** (D76).
+Enforced in Edge Functions with `svc_hit_rate_limit(key, max, window_s)` (fixed window). Supabase Auth limits are configured separately in the dashboard (⚠️ verify the current settings names). The numbers live once in `packages/core/src/constants/rate-limits.ts`. IP keys are a salted hash (`ipHash`, keyed with `RATE_LIMIT_IP_SALT`; the address is taken `TRUSTED_PROXY_HOPS` from the right of `X-Forwarded-For`, OQ-GAP-64), never the address (ADR-018 decision G). The provisional Stage F numbers were confirmed or replaced on 2026-12-08 (**D76**, OQ-GAP-62 closed); the rows below and `rate-limits.ts` agree (drift-tested, OQ-GAP-83 closed). **Until `TRUSTED_PROXY_HOPS` is verified on staging (OQ-GAP-64), every IP limit is kept alongside the per-user and per-device limits, never instead of them** (D76).
 
 | Action | Key | Limit |
 |---|---|---|
@@ -204,19 +215,29 @@ Enforced in Edge Functions with `svc_hit_rate_limit(key, max, window_s)` (fixed 
 | Backup code lookup (inside `scan`) | scanner (staff device, or business user for owner and manager phones) | 5 per minute, counted before the member code is looked up (ADR-018) |
 | Backup code per student (inside `scan`) | student user id returned by the lookup, across all scanners (never the member code) | 10 per minute, counted before any suffix check (ADR-018) |
 | `scan-action`, `undo` | scanner (staff device, or business user for owner and manager phones) | 60 per minute |
+| `stamp-correct` (Part 2 §8.3) | user | 30 per hour |
+| `student-device-revoke` (Appendix A4) | user | 20 per hour |
 | `report-create` | user | 10 per day |
 | `device-link-create` | business | 10 per hour |
+| `branch-set-status` (Appendix A3) | business | 20 per hour |
+| `team-remove` (Appendix A3) | business | 30 per hour |
 | `device-link-create` refresh (`refresh_of`) | one screen opening | 13 per 10 minutes, confirmed (D76; a refresh skips the per-business count only within this cap) |
 | `business-signup` | IP | 5 per hour + CAPTCHA |
 | `business-signup` `mode: "check"` | IP / user (own counter) | 30 per hour / 30 per hour, confirmed (D76); anonymous callers also need CAPTCHA (OQ-GAP-71) |
 | `places-proxy` | user | 60 per hour |
+| `places-proxy` anonymous callers (sign-up wizard step 1) | IP | ⚠️ To set: 120 per hour, on top of the per-user limit (provisional, OQ-GAP-94) |
 | `media-sign` | user | 60 per hour |
 | `stripe-checkout` | business | 10 per hour |
 | `partner-apply` | IP | 3 per day + CAPTCHA |
-| `appeal-submit` (Appendix A9) | user | **3 per day** (D76; was 10 per day, provisional, in Stage F) |
-| `privacy-complaint-submit` (Appendix A10) | user / IP | 10 per day signed in / 20 per hour signed out + CAPTCHA, confirmed (D76). **Never silently blocked:** over the limit the form shows "Email privacy@stuco.app instead" |
+| `appeal-submit` (Appendix A9) | user | **3 per day** (D76) |
+| `privacy-complaint-submit` (Appendix A10) | user / IP | 10 per day signed in / 20 per hour signed out + CAPTCHA, confirmed (D76). **Never silently blocked:** over the limit the 429 carries the rule's `overLimitMessage` (`rate-limits.ts`): "You've sent several complaints recently. Email privacy@stuco.app instead." |
+| `waitlist-join` (Appendix A11) | user / IP / installation | ⚠️ To set: 20 per hour per signed-in user; guests 30 per hour per IP + CAPTCHA and, when `X-Stuco-Installation` is valid, 10 per hour per hashed installation ID (provisional, OQ-GAP-94) |
+| `referral-attach` (Appendix A11) | user | ⚠️ To set: 5 per hour (provisional, OQ-GAP-94) |
+| `duplicate_offer` (RPC, Part 2 §9.11) | user | ⚠️ To set: 30 per hour, counted inside the RPC (provisional, OQ-GAP-94) |
+| `data-export` (§4.9, admin mode) | subject user | 1 per day, counted inside `svc_admin_start_data_export`; the admin caller also counts against the admin limit |
 | Public RPCs (feed, search, map) | IP (Vercel/Supabase edge) | ⚠️ Rely on Supabase's platform limits in P1. Add a gateway limit if abuse appears |
 | Admin functions | admin user | 120 per minute |
+| `admin-business-import` (Appendix A6) | admin user | 5 real imports per day, on top of the admin limit |
 
 Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_after` in seconds. The event is logged and feeds fraud flags.
 
@@ -227,7 +248,7 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | Layer | Rule |
 |---|---|
 | **Edge Function logs** | One structured JSON line per request: `request_id, function, api_version, client, user_type, entity_id, outcome (ok / error code), duration_ms, replayed`. **Never** emails, names, phone numbers, coordinates, QR tokens, codes, secrets or full request bodies |
-| **Sentry** | `sendDefaultPii: false`. `beforeSend` strips tokens, emails, coordinates and `Authorization` headers. Edge Functions initialise Sentry in `_shared` with the same scrubbing (Stage G; OQ-SCOPE-13 closed) |
+| **Sentry** | `sendDefaultPii: false`. `beforeSend` strips tokens, emails, coordinates and `Authorization` headers. Edge Functions report through `_shared/sentry.ts` (built in Stage G; OQ-SCOPE-13 closed): a fetch envelope client with the same scrubbing, every 5xx except configured states (`maintenance`, `places_unavailable` without a Places key), only the tags `fn`, `code`, `request_id` and `env`, and never a user id ([integrations §10.6](../architecture/integrations.md#106-sentry)) |
 | **Audit log** (`public.audit_log`) | Written by DB triggers and by RPCs. Required for: every admin action, settings and flag changes, plan/billing changes, moderation, content edits, branch move/merge, ownership changes, device link/revoke, manual stamp corrections, data exports and deletions, case outcomes, payouts [2] |
 | Audit content | IDs and changed fields only. `actor_type`, `reason`, `request_id`. No names |
 | Fraud-relevant events | Rate-limit hits, QR replays, unconfirmed-location swipes, rejected scans: logged with entity IDs so the hourly `fraud_flags` job can use them |
@@ -238,7 +259,7 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 - Endpoints for switched-off features return **403 `feature_disabled`** (e.g. business messaging, Boost, ID-photo verification in the UK at launch).
 - Server-side flags are read from `public.feature_flags` (mirror of PostHog for security-relevant switches). Client flags only change the UI [1]. **Kill switches are read from `public.feature_flags`, never from PostHog** (D59, OQ-VER-33), so they work whatever the analytics consent.
 - P1b features may have schema stubs, but their flags default **off** and they never appear in production UI (scope v2, [bath-lite-scope.md](../product/bath-lite-scope.md)).
-- `app_config.maintenance_mode = true` → every Edge Function returns **503 `maintenance`** with the configured message.
+- `app_config.maintenance_mode = true` → every app-facing Edge Function returns **503 `maintenance`** with the configured message. Non-app callers skip it: `health` (`?time=1`), `stripe-webhook`, `resend-webhook`, `revalidate-web`, `cron-dispatch` and `notify`.
 
 ---
 
@@ -246,7 +267,11 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 
 **How to use it:** the app shows `error.message` unless the screen has its own copy for that code (e.g. F04 button states). Staff messages are what the Business app shows (F11). Messages use British English and the student-friendly tone from the spec.
 
-**Catalogue rule (D74, INF-49).** Error codes come only from this catalogue and `packages/core/src/constants/errors.ts`, which a drift test keeps identical to §2.1–§2.9. Every code raised in `supabase/migrations/` is listed here; the codes Stage E–F had left out are now in §2.2–§2.9 with the copy `errors.ts` already has. Copy is drafted for every reachable code (§2.10) and **the founder reviews it before launch**. Codes, statuses and copy decided on 2026-12-08 that need `errors.ts` to change at the same time are in **§2.10** until Phase 2 applies them to both (OQ-GAP-83). The SQL aliases (`under_age` → `under_minimum_age`, `invalid_partner_code` → `partner_code_invalid`, `device_signup_limit` → `install_signup_limit`, `already_founding_partner` → `fp_already`, `code_taken` → `partner_code_taken`) are the only aliases (ADR-017); everything else passes through with its SQL name.
+**Catalogue rule (D74, INF-49).** Error codes come only from this catalogue and `packages/core/src/constants/errors.ts`, which a drift test keeps identical to §2.1–§2.9 **in both directions** (every row has an entry, every entry has a row). Every code raised in `supabase/migrations/` is listed here. Copy is drafted for every reachable code and **the founder reviews it before launch**. The SQL aliases (`under_age` → `under_minimum_age`, `invalid_partner_code` → `partner_code_invalid`, `device_signup_limit` → `install_signup_limit`, `already_founding_partner` → `fp_already`, `code_taken` → `partner_code_taken`) are the only aliases (ADR-017); everything else passes through with its SQL name.
+
+**Placeholders.** `{name}` tokens are filled by the server from the error's `details` (for example `details.min_age`, `details.max`, `details.days`) or from values the Edge Function supplies. Allowed tokens: `{n}`, `{time}`, `{days}`, `{from}`, `{to}`, `{date}`, `{branch}`, `{max}`, `{city}`, `{min_age}`.
+
+**Retired codes.** `email_in_use` (→ `university_email_in_use` / `login_email_in_use`) and `swipe_disabled` (→ `swipe_not_allowed`) were retired in `0022`; older migrations still contain them in superseded function bodies, the live schema never raises them (`RETIRED_SQL_ERROR_CODES` in `errors.ts`, pgTAP gate).
 
 ### 2.1 Generic
 | Code | HTTP | Student / user message | Notes |
@@ -259,10 +284,12 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `conflict` | 409 | "That already exists." | Generic unique violation |
 | `version_conflict` | 409 | "Someone else edited this a moment ago. Reload to see the latest version." | `details.current_version` |
 | `idempotency_key_required` | 400 | (developer error) | |
-| `idempotency_conflict` | 409 | (developer error) | Same key, different body; or `details.in_progress`: the first request with the key is still running, retry with the same key (§1.6) |
-| `rate_limited` | 429 | "Too many attempts. Try again in a minute." | `retry_after` |
+| `idempotency_conflict` | 409 | (developer error) | Same key, different body; or `details.in_progress`: the first request with the key is still running. `invokeEdge` retries 3 times (1 s, 2 s, 4 s) with the same key, then shows `STILL_WORKING_MESSAGE` (§1.6) |
+| `rate_limited` | 429 | "Too many attempts. Try again in a minute." | `retry_after`. `privacy-complaint-submit` sends its `overLimitMessage` instead (D76) |
 | `feature_disabled` | 403 | "This isn't available yet." | |
+| `reauth_required` | 403 | "For your security, please sign in again to continue." | `account-delete`, `business-close` without a fresh re-authentication (D74, OQ-GAP-63) |
 | `upgrade_required` | 426 | "Please update STUCO to continue." | |
+| `payload_too_large` | 413 | "That's too much to send in one go. Try a smaller file or shorter text." | Body over the size limit (`Content-Length` or streamed; D74, OQ-GAP-43). Unsupported methods stay 404 `not_found` with `Allow` |
 | `maintenance` | 503 | (configured message) | |
 | `dependency_unavailable` | 503 | "Something on our side is busy. Please try again shortly." | Stripe/Places/Resend down |
 | `internal_error` | 500 | "Something went wrong. Please try again." | Always has `request_id` |
@@ -272,7 +299,7 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 |---|---|---|
 | `account_inactive` | 403 | "Your account isn't active. Contact support." |
 | `account_pending_deletion` | 403 | "Your account is scheduled for deletion. Log in to cancel it." |
-| `under_minimum_age` | 422 | "You need to be 16 or over to use STUCO." |
+| `under_minimum_age` | 422 | "You need to be {min_age} or over to use STUCO." |
 | `profile_exists` | 409 | (silent: app continues) |
 | `partner_code_invalid` | 422 | "We don't recognise that code. You can carry on without it." |
 | `install_signup_limit` | 429 | "Too many new accounts on this phone recently. Contact support if this is a mistake." |
@@ -280,18 +307,21 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `cannot_unlink_last_identity` | 422 | "You need at least one way to log in." |
 | `unknown_domain` | 422 | "We don't recognise that university email yet. Tell us your university and we'll check it." |
 | `staff_domain` | 422 | "That looks like a staff email. Please use your student email." |
-| `email_in_use` | 409 | "This university email is already verified on another account. Contact support if that's not you." |
+| `university_email_in_use` | 409 | "This university email is already verified on another account. Contact support if that's not you." |
+| `login_email_in_use` | 409 | "This email is already used to sign in to another STUCO account. Sign in with it instead." |
 | `code_expired` | 422 | "That code has expired. We'll send a new one." |
 | `too_many_attempts` | 429 | "Too many wrong codes. Request a new one." |
 | `verification_pending` | 409 | "We've already sent you a code. Check your inbox." |
-| `invalid_email` | 422 | (no copy yet; draft in §2.10) |
+| `invalid_email` | 422 | "That doesn't look like an email address." |
 | `deletion_window_passed` | 422 | "Your account has been deleted. You can sign up again." |
 | `deletion_not_due` | 409 | (developer error: deletion finalise only) |
+| `referral_already_recorded` | 409 | "You've already added a code to your account, and it can't be changed." |
+| `referral_window_closed` | 422 | "Codes can only be added within {days} days of signing up." |
 
 ### 2.3 Discovery
 | Code | HTTP | Message |
 |---|---|---|
-| `location_required` | 422 | (silent: app shows city picker) |
+| `location_required` | 422 | (silent: app shows city picker; discovery only, branches use `branch_location_required`) |
 | `invalid_bounds` | 422 | (silent: app re-requests) |
 | `query_too_short` | 422 | (silent: no search under 2 characters) |
 
@@ -325,7 +355,9 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `daily_limit` / `daily_limit_branch` | 422 | "All gone today" | "Today's limit has been reached." |
 | `too_far` | 422 | "You need to be at {branch} to redeem." | — |
 | `location_unconfirmed` | 422 | "We can't confirm your location. Ask staff to scan your offer QR." | — |
-| `swipe_disabled` / `method_not_allowed` | 422 | (app shows the correct method) | — |
+| `location_stale` | 422 | "Your location is out of date. Try again." | — |
+| `swipe_not_allowed` | 422 | "This offer needs staff to scan your code. Show your ID QR at the till." | — |
+| `method_not_allowed` | 422 | (app shows the correct method) | — |
 | `method_not_supported` | 422 | (developer error) | — |
 | `branch_required` / `not_at_branch` | 422 | "Choose the branch you're at." | "Not valid at this branch." |
 | `scanner_required` | 422 | (developer error) | — |
@@ -354,6 +386,7 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `invite_invalid` / `invite_expired` | 404 / 422 | "This invite link isn't valid any more. Ask for a new one." |
 | `last_owner` | 422 | "A business needs at least one owner." |
 | `owner_not_confirmed` | 403 | "Only a confirmed owner can do this." |
+| `owner_unconfirmed` | 403 | "The owner needs to confirm this account first. Invite them from Team." |
 | `plan_limit` | 422 | "The Free plan allows 1 live offer. Pause another one or become a Founding Partner." |
 | `image_required` | 422 | "Add a photo before submitting." |
 | `branch_quantity_required` | 422 | "Set a quantity for each branch." |
@@ -368,13 +401,26 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `case_closed` | 422 | "This case is closed." |
 | `body_required` | 422 | "Write a message first." |
 | `ends_before_start` | 422 | "The end date must be after the start date." |
-| `invite_email_mismatch` | 422 | (no copy yet; draft in §2.10) |
-| `invite_used` | 422 | (no copy yet; draft in §2.10) |
+| `invite_email_mismatch` | 422 | "This invite was sent to a different email. Sign in with that email, or ask for a new invite." |
+| `invite_used` | 422 | "This invite has already been used. Ask for a new one." |
 | `invalid_kind` | 422 | (developer error: unknown invite kind) |
 | `mismatched_business` | 422 | (developer error: branch or invite from another business) |
-| `link_expired` | 422 | (no copy yet; draft in §2.10) |
+| `link_expired` | 422 | "This link has expired. Ask your manager to show a new code." |
 | `business_required` | 422 | (developer error: report without a business) |
-| `not_awaiting_owner` | 422 | (no copy yet; draft in §2.10) |
+| `not_awaiting_owner` | 422 | "This doesn't need your approval any more." |
+| `invalid_range` | 422 | (silent: the dashboard falls back to the default range) |
+| `last_branch` | 422 | "Deactivate the business instead, or change your plan first." |
+| `confirmation_mismatch` | 422 | "The name you typed doesn't match your business name." |
+| `already_closed` | 409 | "This account is already closed." |
+| `already_claimed` | 409 | "This business has already been claimed." |
+| `already_linked` | 409 | "This device is already linked." |
+| `already_member` | 409 | "You're already a member of this business." |
+| `request_pending` | 409 | "You've already asked to join. We'll tell you when the owner replies." |
+| `slug_taken` | 409 | "That web address is taken. Try another." |
+| `branch_location_required` | 422 | "Add the branch's location on the map before you continue." |
+| `plan_limit_locations` | 422 | "The Free plan includes 1 location. Become a Founding Partner to add more." |
+| `plan_limit_devices` | 422 | "The Free plan includes 1 staff device. Remove one or become a Founding Partner." |
+| `plan_required` | 422 | "Punch cards are part of the Founding Partner plan." |
 
 ### 2.8 Billing
 | Code | HTTP | Message |
@@ -383,9 +429,12 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `fp_already` | 409 | "You're already a Founding Partner." |
 | `city_not_open` | 422 | "Founding Partner places for {city} aren't on sale yet." |
 | `stripe_error` | 502 | "Payment provider error. Please try again." |
-| `webhook_signature_invalid` | 400 | (Stripe only) |
+| `webhook_signature_invalid` | 400 | (developer error: Stripe and Resend webhooks only) |
 | `subscription_not_found` | 404 | "No subscription found." |
-| `city_required` | 422 | (no copy yet; draft in §2.10) |
+| `city_required` | 422 | "Choose your city first." |
+| `refund_not_eligible` | 422 | "This payment isn't eligible for a delayed-launch refund." |
+| `refund_window_closed` | 422 | "The delayed-launch refund window has closed." |
+| `already_refunded` | 409 | "This payment has already been refunded." |
 | `population_locked` | 422 | "Locked for Founding Partner sales" |
 | `checkout_amount_mismatch` / `checkout_session_mismatch` | 409 | (developer error: Stripe webhook only) |
 
@@ -405,52 +454,16 @@ Over the limit → **429 `rate_limited`**, `Retry-After` header, `error.retry_af
 | `appeal_exists` | 409 | "This decision has already been appealed." |
 | `appeal_window_closed` | 422 | "The time to appeal this decision has passed." |
 | `invalid_method` | 422 | (developer error: partner payout method) |
-| `cannot_deactivate_self` | 422 | (no copy yet; draft in §2.10) |
+| `cannot_deactivate_self` | 422 | "You can't remove your own admin access." |
 | `invalid_change_size` / `invalid_visibility` | 422 | (developer error: admin edit and case messages) |
-| `no_changes` | 422 | (no copy yet; draft in §2.10) |
-| `invalid_range` | 422 | (silent: the dashboard falls back to the default range) |
+| `no_changes` | 422 | "Nothing has changed." |
+| `age_confirmation_required` | 422 | "You must be {min_age} or over to become a STUCO partner." |
+| `undo_expired` | 422 | "The time to undo this has passed." |
+| `undo_conflict` | 422 | "This can't be undone because something has changed since." |
 
-### 2.10 Decided catalogue changes (D74, INF-49; land with errors.ts in Phase 2)
+### 2.10 Applied changes (2026-12-08 decisions)
 
-Decided by the founder on 2026-12-08 (§3.1 of the decisions file; [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)). Each change lands in §2.1–§2.9 **and** `errors.ts` in the same Phase 2 PR, because the drift test compares the two verbatim (OQ-GAP-83). The copy is a draft: the founder reviews every string before launch. **Change**: *Add* a new code · *Split* an existing code · *Status* change of HTTP status · *Copy* new or changed copy for an existing code · *Rename* a SQL code.
-
-| Change | Code | HTTP | Draft copy | Notes |
-|---|---|---|---|---|
-| Add | `reauth_required` | 422 | "For your security, please sign in again to continue." | Replaces 422 `validation_failed` on `reauth_token` in `account-delete` and `business-close` (§4.9, Appendix A5; OQ-GAP-63). Copy fixed by the founder |
-| Add | `swipe_not_allowed` | 422 | Student: "This offer needs staff to scan your code. Show your ID QR at the till." · Staff: "This offer is staff scan only. Scan the student's code." | Swipe on a `staff_scan`-only offer (D11). SQL raises `swipe_disabled` today; the rename and its exact rules are settled in `0022` (OQ-GAP-82) |
-| Rename | `swipe_disabled` → `swipe_not_allowed` | 422 | — | Retire `swipe_disabled` from §2.5 once `0022` raises the new name (OQ-GAP-82) |
-| Add | `refund_window_closed` | 422 | "The delayed-launch refund window has closed." | D28 window: from `published_launch_at_purchase` + 60 days to `cities.launch_at` + 14 days (Part 3 §10.8, Appendix A5) |
-| Copy | `refund_not_eligible` | 422 | "This payment isn't eligible for a delayed-launch refund." | Already in `errors.ts` without copy |
-| Add | `branch_location_required` | 422 | "Add the branch's location on the map before you continue." | Raised by `private.insert_branch` instead of `location_required`; discovery keeps the silent `location_required` (§2.3; OQ-GAP-33) |
-| Add | `payload_too_large` | 413 | "That's too much to send in one go. Try a smaller file or shorter text." | Oversized bodies (by `Content-Length` or while streaming), today 422 `validation_failed` with root field `""` (OQ-GAP-43). Unsupported methods stay 404 `not_found` with `Allow` |
-| Split | `email_in_use` → `university_email_in_use` | 409 | "This university email is already verified on another account. Contact support if that's not you." | University email already verified elsewhere (`verify-uni-*`) |
-| Split | `email_in_use` → `login_email_in_use` | 409 | "This email is already used to sign in to another STUCO account. Sign in with it instead." | Login email owned by another profile (`0017` `auth_email_sync`; OQ-GAP-28). `email_in_use` is retired once both SQL raises are renamed |
-| Copy | `plan_limit_locations` | 422 | "The Free plan includes 1 location. Become a Founding Partner to add more." | D27; `branch-create`, `svc_add_branch` (OQ-GAP-36) |
-| Copy | `plan_limit_devices` | 422 | "The Free plan includes 1 staff device. Remove one or become a Founding Partner." | D27; `device-link-claim` (OQ-GAP-36) |
-| Copy | `plan_required` | 422 | "Punch cards are part of the Founding Partner plan." | Loyalty on Free (OQ-GAP-36) |
-| Add | `owner_unconfirmed` | 422 | "The owner needs to confirm this account first. Invite them from Team." | **P1b**, with the acting-owner path: capability checks on `owner_confirmed` (no publishing, billing or team invites; D62). Not raised at launch |
-| Copy | `under_minimum_age` | 422 | "You need to be {min_age} or over to use STUCO." | `{min_age}` from `account.min_age` (D01; OQ-GAP-42) |
-| Copy | `age_confirmation_required` | 422 | "You must be {min_age} or over to become a STUCO partner." | `{min_age}` from `partner.min_age` (D36; PTR-01; the DETAIL already carries `min_age`) |
-| Status | `slug_taken` | 422 → 409 | "That web address is taken. Try another." | Reaches the client only after the server's retries (OQ-GAP-34, OQ-GAP-40) |
-| Status | `already_member` | 422 → 409 | "You're already a member of this business." | `invite-accept` (OQ-GAP-40) |
-| Status | `already_linked` | 422 → 409 | "This device is already linked." | `device-link-claim` (OQ-GAP-40) |
-| Status | `already_claimed` | 422 → 409 | "This business has already been claimed." | `invite-accept` (OQ-GAP-40) |
-| Status | `request_pending` | 422 → 409 | "You've already asked to join. We'll tell you when the owner replies." | Join brand, **P1b** (OQ-GAP-40) |
-| Status | `already_refunded` | 422 → 409 | "This payment has already been refunded." | Delayed-launch refund tool, **P1b** (OQ-GAP-40) |
-| Status | `already_closed` | 422 → 409 | "This account is already closed." | Kept in the catalogue, but `business-close` on a closed business is a replay (200 with zero counts) and does not raise it (Appendix A5; OQ-GAP-80) |
-| Copy | `invalid_email` | 422 | "That doesn't look like an email address." | `verify-uni-start` (OQ-GAP-39) |
-| Copy | `city_required` | 422 | "Choose your city first." | `stripe-checkout` reservation (OQ-GAP-39) |
-| Copy | `invite_email_mismatch` | 422 | "This invite was sent to a different email. Sign in with that email, or ask for a new invite." | Allowed only for `whatsapp_link` invites once `0022` records the channel (D64; Part 2 §9.5) |
-| Copy | `invite_used` | 422 | "This invite has already been used. Ask for a new one." | `invite-accept` |
-| Copy | `link_expired` | 422 | "This link has expired. Ask your manager to show a new code." | `device-link-claim` (unknown, used or expired; Part 2 §9.8) |
-| Copy | `not_awaiting_owner` | 422 | "This doesn't need your approval any more." | Owner approval of manager content (P1b, D35) |
-| Copy | `cannot_deactivate_self` | 422 | "You can't remove your own admin access." | Admin UI |
-| Copy | `no_changes` | 422 | "Nothing has changed." | Admin edit |
-| Copy | `undo_expired` | 422 | "The time to undo this has passed." | Admin branch move, **P1b** |
-| Copy | `undo_conflict` | 422 | "This can't be undone because something has changed since." | Admin branch move, **P1b** |
-| Copy | `rate_limited` on `privacy-complaint-submit` | 429 | "You've sent several complaints today. Email privacy@stuco.app instead." | Screen-specific copy so the complainant is never silently blocked (D76; Appendix A10) |
-
-Unchanged by the decisions: `ends_before_start` keeps "The end date must be after the start date."; `too_many_stamps` already uses `{max}`.
+The catalogue changes decided by the founder on 2026-12-08 (§3.1 of the decisions file; [ADR-019](../decisions/adr/ADR-019-stage-g-decisions.md)) landed in §2.1–§2.9 and `errors.ts` together in Stage G (OQ-GAP-83 closed). New codes: `reauth_required` (403) and `payload_too_large` (413) in §2.1; `university_email_in_use` and `login_email_in_use` (both 409, split from the retired `email_in_use`), `referral_already_recorded` (409) and `referral_window_closed` (422, `{days}`) in §2.2; `swipe_not_allowed` in §2.5 (replaces the retired `swipe_disabled`; staff never receive it, because staff scans are accepted on `staff_scan` offers, so it has no staff copy); `owner_unconfirmed` (403, P1b, not raised at launch) and `branch_location_required` in §2.7; `refund_window_closed` (P1b tool) in §2.8. Status changes to 409: `slug_taken`, `already_member`, `already_linked`, `already_claimed`, `request_pending`, `already_refunded`, `already_closed`. Copy added for every code that had none, and `{min_age}` replaces the hard-coded ages in `under_minimum_age` and `age_confirmation_required`. `ends_before_start` keeps "The end date must be after the start date."; `too_many_stamps` already uses `{max}`. Over the `privacy-complaint-submit` limit the 429 carries the rule's `overLimitMessage` ("You've sent several complaints recently. Email privacy@stuco.app instead.") rather than the generic copy (D76; Appendix A10).
 
 ---
 
@@ -559,9 +572,9 @@ export const ProfileBootstrapRes = z.object({
 ```
 | | |
 |---|---|
-| **Errors** | `under_minimum_age`, `profile_exists` (409, app just continues), `partner_code_invalid` (profile still created, `partner_applied: false`), `install_signup_limit`, `validation_failed` |
-| **Referral rule (D38a, 2026-12-08)** | An invalid code **never blocks sign-up**: the profile is created with `partner_applied: false` (OQ-GAP-27). The code comes from the URL or session on web sign-up (no persistent referral cookie, D57) or is typed by hand. A student with no recorded code may **add one once, within 7 days of sign-up**, through the new `referral-attach` function (Stage G; `0022` support), only while `referral_recorded_at` is null. A recorded code is never changed |
-| **Privacy version** | `consents.privacy_version` is recorded on the `privacy` consent row once `0022` adds `p_privacy_version` to `svc_profile_bootstrap` (OQ-GAP-30 closed); until then the RPC records the terms version |
+| **Errors** | `under_minimum_age` (`details.min_age` from `account.min_age`; the copy fills `{min_age}`), `profile_exists` (409, app just continues), `login_email_in_use` (409: the login email already signs in to another account; `0022`, replaces the retired `email_in_use`), `partner_code_invalid` (profile still created, `partner_applied: false`), `install_signup_limit`, `validation_failed` |
+| **Referral rule (D38a, 2026-12-08)** | An invalid code **never blocks sign-up**: the profile is created with `partner_applied: false` (OQ-GAP-27). That includes a code in the wrong format: `profile-bootstrap` trims and upper-cases `partner_code` and drops one that still does not match `^[A-Z0-9]{4,12}$` before calling SQL, never answering 422 for it (`referral-attach` keeps the strict format). The code comes from the URL or session on web sign-up (no persistent referral cookie, D57) or is typed by hand. A student with no recorded code may **add one once, within 7 days of sign-up**, through the new `referral-attach` function (Stage G; `0022` support), only while `referral_recorded_at` is null. A recorded code is never changed |
+| **Privacy version** | `consents.privacy_version` is recorded on the `privacy` consent row: `profile-bootstrap` sends it as `p_privacy_version` to `svc_profile_bootstrap` (`0022`; OQ-GAP-30 closed), on the retry without a code too. When a guest's waitlist entry is linked at sign-up, its consent rows move to the new account |
 | **Side effects** | Inserts `profiles` (`show_student_offers = student_intent`), `consent_records` (terms, privacy, marketing), `referrals` (if valid code, `city_id` from home city or partner's city), `private.installation_signups`. Member code retried on the rare clash |
 | **Idempotency** | Required. Replays return the existing profile |
 | **Rate limit** | 2 new accounts per installation hash per 30 days |
@@ -574,7 +587,7 @@ export const ProfileBootstrapRes = z.object({
 | **Purpose** | Change student intent, the "show student-only offers" toggle, hometown, interests, personal email, names |
 | **Call** | `PATCH /rest/v1/profiles?id=eq.{uid}` with RLS policy `profiles_own_update` |
 | **Allowed fields** | `first_name, last_name, personal_email, student_intent, show_student_offers, home_city_id, hometown_city, hometown_country, interests, marketing_opt_in` |
-| **Blocked fields** | `tier, status, university_id, partner_id, login_email, member_code, deletion_requested_at, terms_version` (protected-column trigger → 403 `forbidden`) [2] |
+| **Blocked fields** | `tier, status, university_id, partner_id, login_email, member_code, deletion_requested_at, terms_version`, and since Stage G review 2 `date_of_birth, last_active_at, inactive_warned_at` (protected-column trigger → 403 `forbidden`) [2]. The date of birth is set once at sign-up (`profile-bootstrap`) and drives the D60 18+ gate, so a correction goes through support; activity columns are written only by `touch_activity` and the retention job |
 | **Links** | F02, F21 · STU-08, 19, 20, 30, 79 |
 | **Note** | Changing `marketing_opt_in` must **also insert a `consent_records` row** (`document = 'marketing'`). `packages/api` does both in one call via RPC `set_marketing_consent(p_granted boolean)` (new, §14) |
 
@@ -615,8 +628,8 @@ export const VerifyUniStartRes = z.discriminatedUnion("result", [
 ```
 | | |
 |---|---|
-| **Logic** | Match the domain or a parent domain in `university_domains` (`dept.bath.ac.uk` → `bath.ac.uk`). `is_student = false` → `staff_domain`. Already verified on another account → `email_in_use`. A pending code less than 60 s old → `verification_pending` |
-| **Errors** | `staff_domain`, `email_in_use`, `verification_pending`, `invalid_email`, `account_inactive`, `rate_limited` |
+| **Logic** | Match the domain or a parent domain in `university_domains` (`dept.bath.ac.uk` → `bath.ac.uk`). `is_student = false` → `staff_domain`. Already verified on another account → `university_email_in_use`. A pending code less than 60 s old → `verification_pending` |
+| **Errors** | `staff_domain`, `university_email_in_use`, `verification_pending`, `invalid_email`, `account_inactive`, `rate_limited` |
 | **Side effects** | Inserts `verifications (pending)` and `private.verification_codes` (hash = SHA-256 of code + Vault pepper, expiry 10 min). `svc_start_uni_verification` enqueues the `verify.code` email for `notify` (essential type, no limits) **inside the same transaction** and does **not** return the code (Stage F, `0021`): the code never reaches the Edge Function, its response or the idempotency store. `notify` blanks the message payload once it is final |
 | **Unknown domain** | Not an error. The app then calls `POST /rest/v1/domain_requests` (`domain`, `university_name`) using the RLS insert policy |
 | **Idempotency** | Required |
@@ -639,7 +652,7 @@ export const VerifyUniConfirmRes = z.discriminatedUnion("ok", [
 | | |
 |---|---|
 | **Purpose** | Confirms the code and upgrades the student |
-| **Errors** | `code_expired`, `too_many_attempts`, `email_in_use`, `not_found` |
+| **Errors** | `code_expired`, `too_many_attempts`, `university_email_in_use`, `not_found` |
 | **Wrong code** | **Returned, not raised** (`ok: false`), so the attempt counter is committed [2] |
 | **Side effects** | `verifications → verified` (+12 months), older verified rows → expired, `profiles.tier = verified_student`, university set, `student_intent = true`, referral `verified_at` set, **partner earning #1 (5p, pending)**, inbox message `verify.result`. After success the app calls `device-register` again so the 2-device limit applies (D07) |
 | **Idempotency** | Required. A replay after success returns the same `ok: true` |
@@ -683,15 +696,17 @@ export const DeviceRegisterRes = z.object({
 | Call | Purpose |
 |---|---|
 | `GET /rest/v1/student_devices?select=id,platform,label,last_seen_at,revoked_at&revoked_at=is.null` | Settings → Devices (RLS: own rows) |
-| `POST functions/v1/student-device-revoke` `{ device_id }` (new, §14) | Signs out one of your own devices. Clears its secret and broadcasts `revoked`. There's no client update policy on `student_devices`, so this needs an Edge Function |
+| `POST functions/v1/student-device-revoke` `{ device_id }` (built in Stage G; [Appendix A4](appendix-a.md#student-device-revoke)) | Signs out one of your own devices. Clears its secret and broadcasts `revoked`. There's no client update policy on `student_devices`, so this needs an Edge Function |
+
+**`student-device-revoke` as built (`0022`, STU-82).** Request `StudentDeviceRevokeReq { device_id }`; response `StudentDeviceRevokeRes { device_id, revoked_at }` (`@stuco/core` `schemas/auth.ts`). `svc_revoke_student_device(p_user = caller, p_device)` takes the same per-account lock as `device-register`, sets `revoked_at`, deletes the QR secret and writes the audit row (ids only). Another user's device, or an unknown id, is **404 `not_found`**; any other caller (staff device, business user) only ever gets `not_found`. A device already revoked is an SQL replay that returns **200 with the original `revoked_at`**, not an error. After the commit, and only for a new revocation, `device:{id}` `revoked` `{ reason: "signed_out" }` is sent so the phone wipes its secret and signs out; revoking the current device signs it out too. Its ID QR is then `qr_invalid` in `scan`, and `redeem-swipe` / `reveal-code` answer `device_revoked`. Idempotency required; 20 per hour per user, counted after the replay lookup. The Auth session's refresh token is not revoked yet (OQ-GAP-85).
 
 ### 4.9 Account deletion and data export
 | Function | Request | Behaviour |
 |---|---|---|
-| `account-delete` | `{ reason?: string(≤500), reauth_token: string }` | Re-authentication required (fresh OTP or provider login less than 5 min old). Missing or stale → `reauth_required` (decided, D74; §2.10; today 422 `validation_failed` on `reauth_token`). Sets `status = pending_deletion`, `deletion_requested_at = now()`, signs out all devices, queues `account.deletion` email. Final deletion after 7 days by cron (D05) |
+| `account-delete` | `{ reason?: string(≤500), reauth_token: string }` | Re-authentication required (fresh OTP or provider login less than 5 min old). Missing or stale → 403 `reauth_required` (D74; ADR-019 §5). Sets `status = pending_deletion`, `deletion_requested_at = now()`, signs out all devices, queues `account.deletion` email. Final deletion after 7 days by cron (D05) |
 | `account-delete-cancel` (new, §14) | `{}` | Allowed only within 7 days. Restores the status held before the request (`active`, or `suspended` for a suspended student; `0021`, Appendix A4). Signing in again inside the 7 days does the same (access-token hook) |
-| `data-export` | `{}` (admin mode at launch; self-service is **P1b**) | Calls `svc_export_user_data`, writes JSON to Storage `exports/data/{uid}/…`, returns a **24 h signed URL** and emails a link. 1 per 24 h |
-| **Links** | F21, F30 · STU-22 · INF-20 · D05, D50 | Stage F: `account-delete` and `account-delete-cancel` are built; `data-export` (admin mode) is deferred to Stage G (OQ-SCOPE-20) |
+| `data-export` | Admin mode (built in Stage G): `DataExportReq { user_id, reason }` → `DataExportRes { export_id, url, expires_at }`. Self-service is **P1b**: any non-admin caller, or an admin call without `user_id`, gets 403 `feature_disabled` | aal2 `super_admin` or `support` (`mfa_required`, `forbidden`; shared admin limit). `svc_admin_start_data_export` re-checks the admin (`not_allowed`), the reason (`reason_required`, at least 3 characters) and the subject (`not_found`), allows **one finished export per person per 24 h** (`rate_limited` → 429 with `Retry-After`, never stored) and returns the `svc_export_user_data` JSON. The function uploads it to the private `exports` bucket at `data/{user_id}/{export_id}.json`, creates a **24 h signed link** and calls `svc_finish_data_export` (audit `privacy.data_export`). A Storage failure → 503 `dependency_unavailable` (not stored; retry with the same key). **The link is returned to the admin, not emailed** (OQ-GAP-101); it is kept in the 48 h idempotency store so a retry returns the same link. The file is deleted by `retention_storage` after expiry, or at once on account deletion. Stage G review 2: no export starts for a person whose account deletion has been prepared (`not_found`), and an export whose upload lands after that is cancelled by `svc_finish_data_export` (`cancelled: true`, the file queued for deletion) → 404 `not_found`, with no link. Guest waitlist entries under the person's proven login email are included in the export and deleted with the account |
+| **Links** | F21, F30 · STU-22 · INF-20 · D05, D50 | Stage F: `account-delete` and `account-delete-cancel` are built; Stage G: `data-export` (admin mode) is built, self-service stays P1b (OQ-SCOPE-20) |
 
 ---
 
@@ -800,9 +815,11 @@ These replace 3–5 separate view reads with one call each (helps the < 2 s targ
 |---|---|---|---|
 | `get_brand_page(p_brand_slug)` | slug | Brand fields from `v_public_businesses`, branches (from `v_public_branches`, with `lat/lng`), brand-wide live offers, punch cards valid everywhere, follower state for the caller, `single_location` flag (if true, the app renders the combined page) | F35 · STU-40 |
 | `get_branch_page(p_brand_slug, p_branch_slug)` | slugs | Branch fields with brand fallbacks, `open_now`, offers valid here (with per-branch `left`), punch cards valid here (+ caller's progress), events (P1b), follow state | F35 · STU-71 |
-| `get_offer_detail(p_offer_id, p_branch_id?)` | IDs | Offer fields from `v_public_offers`, branches where valid (with `left_branch`, `sold_out`), business summary, **`state`** = `get_offer_state()` result for the caller (`blocked_reason`, `available_again_at`), `save` state | F04 · STU-39, 76 |
+| `get_offer_detail(p_offer_id, p_branch_id?)` | IDs | An 18+ offer answers `not_found` unless the caller is a signed-in adult (D60; Stage G review 2), like the feed, search and page loaders. Offer fields from `v_public_offers`, branches where valid (with `left_branch`, `sold_out`), business summary, **`state`** = `get_offer_state()` result for the caller (`blocked_reason`, `available_again_at`), `save` state | F04 · STU-39, 76 |
 
 **Errors:** `not_found` (also for draft, paused, rejected or deleted content: never reveal it exists). **Never returned:** `till_code`, `url`, `pending_changes`, affiliate `url_template` [2].
+
+**Built in Stage G (`0022`).** The three loaders exist with these names, granted to `anon` and `authenticated`; their result shapes are `BrandPage`, `BranchPage` and `OfferDetail` in `@stuco/core` `schemas/discovery.ts` (offer cards are `PageOfferCard` with `redemption_mode`, punch cards `PagePunchCard`). Events stay out while `events_tab` is off (P1b).
 
 ### 5.7 Other discovery reads
 | Call | Type | Purpose | Links |
@@ -811,7 +828,7 @@ These replace 3–5 separate view reads with one call each (helps the < 2 s targ
 | `record_offer_view(p_offer, p_session?)` | RPC, anon + auth | Counts a view once per viewer per offer per hour. Guests pass a random session ID. **Estimate only, never billing** | F23 · INF-08 |
 | `GET /rest/v1/v_public_affiliate_offers?category_id=eq.X` | View | Brands & Online list | F16 · STU-38 |
 | `GET /rest/v1/v_public_cities` | View | City picker, launch pages, places left | F13 · STU-23 |
-| Realtime `stock:offer:{id}` | Broadcast (public) | Live "X left" while the deal page is open. Unsubscribe on leave or background | F06 · STU-46 |
+| Realtime `stock:offer:{id}` | Broadcast (private, receive-only; subscribe with `{ config: { private: true } }`) | Live "X left" while the deal page is open. Unsubscribe on leave or background | F06 · STU-46 |
 
 ### 5.8 Favourites and follows (PostgREST, own rows)
 | Action | Call |
@@ -918,6 +935,8 @@ export const ScanRes = z.object({
 | **Rate limit** | 60 per minute per scanner; backup codes also 5 per minute per scanner and 10 per minute per student (§1.10) |
 
 The actions after a scan (`redeem`, `stamp`, `redeem_reward`) are `scan-action`, specified in Part 2 §7.2 and §8.
+
+**Training mode (BA-18, built in Stage G).** The practice card encodes the fixed token `TRAINING_QR_TOKEN` (`STUCO-TRAINING-1`, `@stuco/core/qr`). `scan` recognises it **before** `svc_assert_scanner` and any QR parsing, counts the normal `scan` limit, and calls `svc_open_training_session(scanner, branch)`, which opens a row in `private.training_sessions` (a staff device or an owner/manager of the branch; pending branches allowed; OQ-GAP-104) with a practice badge and options. `ScanRes` gains `training: boolean` (default `false`; `true` here). A keyed replay goes through `svc_training_session_replay`. Nothing a training session does reaches redemptions, stamps, cards, counters, partner earnings, audit, broadcasts or analytics; rows purge themselves an hour after expiry.
 
 ### 6.4 Server time (clock offset)
 | Call | Response | Use |

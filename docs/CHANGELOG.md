@@ -8,6 +8,179 @@ first deployed version. Detail lives in the files linked; this log only points a
 
 Nothing yet.
 
+## [Stage G] – 2026-12-09: backend completion
+
+The Stage G backend from [founder decisions](decisions/2026-12-08-founder-decisions.md) §4 and §6:
+migration `0022_stage_g_support.sql`, 20 new Edge Functions, and the `_shared`, `@stuco/core` and
+`@stuco/api` changes. Third-party services are mocked in tests; nothing is deployed. Decisions:
+**[ADR-020](decisions/adr/ADR-020-stage-g-backend-contracts.md)**.
+
+### Added
+
+- **Migration `0022_stage_g_support.sql`** (never deployed; review fixes folded in as sections `17`,
+  `37` and `97`). Every object is listed in [migrations README §8 (0022)](../supabase/migrations/README.md).
+  - Redemption modes: enum `public.redemption_mode` on offers and businesses (default `both`), the
+    ADR-019 backfill and the CHECK `offers_redemption_mode_consistent`; `swipe_not_allowed`; the
+    per-branch daily limit pre-check; training sessions; `svc_undo`, `svc_correct_stamps`,
+    `svc_revoke_student_device`, `get_device_today`.
+  - Realtime Authorization: five SELECT policies on `realtime.messages` (wallet, device, business,
+    admin queue, and `stock:offer` for guests too); no client can send.
+  - Business and team: invite channel (`email` / `whatsapp_link`) and the ownership check flag, manager
+    invites, `svc_remove_team_member`, admin callers in `svc_add_branch`, `svc_set_branch_status`,
+    manual location billing (`svc_queue_branch_billing_manual`, `admin_settle_branch_billing`), admin
+    business create and import, `duplicate_offer`, `set_template_paused`, the page loaders
+    `get_brand_page`, `get_branch_page`, `get_offer_detail`, and `admin_mark_owner_verified`.
+  - Admin and city: `admin_set_city_launch_date` with `fp_refund_eligibility` and the hourly
+    `stuco_billing_schedule_shift`, revalidation tags, `svc_recover_owner`, admin data exports and the
+    `exports` bucket, the read-only `v_admin_fraud_flags` view, the merged `job_fraud_flags`, UUID-only
+    audit request ids, and `admin_restore_version` rules.
+  - Students, cases and consent: waitlist join and suggestions (`lead_suggestions`), the ADM-33 launch
+    alert, referral attach, `get_my_reports`, `get_business_cases`, `get_business_decisions`, analytics
+    opt-in for business and partner users with `set_analytics_consent`, and `p_privacy_version` in
+    `svc_profile_bootstrap`.
+  - Cron and infrastructure: the broadcast relay for pg_cron jobs, the weekly
+    `stuco_staff_user_cleanup`, deadline reminders and escalation (`admin.case_escalated`).
+  - Integrations: online and affiliate clicks, media access, encrypted payout details with `method` and
+    `last4`, the Resend event ledger and the private `case-attachments` bucket (orphan photos purged).
+  - Flags `partner_budget_expiry`, `guarantee_automation` and `location_billing_auto` (P1b, all off),
+    four settings, six notification types, and QR setting locks.
+- **20 Edge Functions** (each with a header comment and Deno tests): `undo`, `stamp-correct`,
+  `student-device-revoke`, `team-remove`, `branch-set-status`, `offer-live-edit`,
+  `admin-business-create`, `admin-business-import`, `admin-city-launch-date`, `admin-restore`,
+  `admin-owner-recovery`, `data-export` (admin mode), `revalidate-web`, `waitlist-join`,
+  `referral-attach`, `places-proxy`, `media-sign`, `affiliate-click`, `resend-webhook`,
+  `partner-payout-details`. `cron-dispatch` gains `staff_user_cleanup`, `broadcast_relay` and
+  `billing_schedule_shift`.
+- **New `_shared` modules:** `realtime`, `sentry`, `revalidate`, `analytics`, `business-caller`,
+  `staff-devices`, `csv`, `places`, `cloudinary` and `svix`.
+- **`@stuco/core`:** `time` (`Z` timestamps), `domain/redemption-mode.ts`, schemas `admin`, `cases`,
+  `discovery`, `growth` and `integrations`, the training QR token and locked QR settings, and the
+  Stage G rate limits, flags and settings.
+- **pgTAP `16_stage_g_support.test.sql`**, with the integration gates (ADR-020 §16).
+- **[ADR-020](decisions/adr/ADR-020-stage-g-backend-contracts.md)**, with a table mapping the build
+  references in code comments (R1–R28, G1–G6, the per-stream corrections) to its sections.
+- Open questions OQ-VER-37–40, OQ-SCOPE-25, OQ-GAP-84–113 (OQ-GAP-103 closed at once) and OQ-LEG-13
+  ([open-questions.md](decisions/open-questions.md)).
+
+### Changed
+
+- **Error catalogue** (INF-49): 157 codes. New: `reauth_required` (403), `payload_too_large` (413),
+  `university_email_in_use`, `login_email_in_use`, `swipe_not_allowed`, `branch_location_required`,
+  `refund_window_closed`, `owner_unconfirmed`, `referral_already_recorded`, `referral_window_closed`.
+  `email_in_use` and `swipe_disabled` are retired, not aliased. `slug_taken`, `already_member`,
+  `already_linked`, `already_claimed`, `request_pending`, `already_refunded` and `already_closed` are
+  409. API Part 1 §2.10 is now prose only (OQ-GAP-83 closed).
+- **Edge harness:** timestamps normalised to `Z`; replays keep their stored status with
+  `meta.replayed`; guest idempotency scope (`g1.` keys); 413 for oversized bodies; 403 for stale
+  re-authentication; Sentry for 5xx responses; broadcasts only through `_shared/realtime.ts` after the
+  RPC (ADR-020 §4–§9).
+- **`@stuco/api`:** `invokeEdge` retries an in-progress 409 after 1 s, 2 s and 4 s with the same key;
+  `assertPublishableKey` accepts only `sb_publishable_…` keys and legacy anon JWTs; the `brand` query
+  key and the decided stale times.
+- **Analytics dictionary:** the D69 renames, row splits and closed enums applied with the catalogue
+  (analytics-events.md §9a); staff devices never send.
+- **Modified functions:** `scan`, `scan-action`, `redeem-swipe`, `reveal-code`, `invite-send`,
+  `invite-accept`, `branch-create`, `device-link-create`, `device-revoke`, `business-close`,
+  `profile-bootstrap`, `appeal-submit`, `privacy-complaint-submit`, `cron-dispatch` and `notify`.
+- **`supabase/config.jsonc`:** the 20 functions use `verify_jwt: false` and check the caller inside
+  the function (ADR-020 §8; OQ-VER-40 for the existing 25). Local Vault `edge_base_url` points at Kong
+  (OQ-GAP-103).
+- **P1b behaviour gated** (ADR-020 §3): the INF-48 and ADM-47 jobs stay scheduled but do nothing while
+  their flags are off; a new paid location goes to the admin queue for a manual invoice while
+  `location_billing_auto` is off (OQ-SCOPE-23, OQ-SCOPE-24 closed).
+- **Decisions:** D11 and D75 reworded to record what `0022` built (no value changed); ADR-019
+  consequences point at the P1b flags; OQ-GAP-82, OQ-GAP-83, OQ-GAP-103, OQ-SCOPE-23 and OQ-SCOPE-24
+  closed on 2026-12-09.
+- **PRQ:** 4 rows set to **Done** (INF-49, INF-10, INF-20, BP-45) and 45 to **In Progress**, as listed
+  in [prq/README.md](prq/README.md).
+- **Tests**, all passing at the end of the second Stage G review: pgTAP **17 files, 1,758 tests**
+  (`16_stage_g_support` 1,098); Deno **911 passed** with **16 DB-gated tests** skipped (all 927 pass
+  with `STUCO_DB_TESTS=1`); Vitest **`@stuco/core` 589**, **`@stuco/api` 75**, **`@stuco/config` 64**;
+  `supabase db lint --fail-on error` clean; `packages/api/supabase/types.ts` regenerated.
+
+### Fixed
+
+Stage G security review (25 findings; 24 fixed, one recorded as OQ-LEG-13):
+
+- **Public views were writable** (pre-existing since `0012`): any signed-in session, including an
+  anonymous one, could UPDATE, INSERT or DELETE businesses, cities, events and affiliate offers
+  through the auto-updatable public views. Clients now hold only SELECT on every public view and
+  materialised view (ADR-020 §18).
+- Owner recovery left the password and any pending email change in place; it now clears them and every
+  recovery token, passkey and recovery code.
+- A removed co-owner's unused invites stayed valid; they are revoked, and acceptance re-checks the
+  sender.
+- Per-business rate limits were counted before authorisation, so anyone could lock owners out of
+  `team-remove`, `branch-set-status` and `invite-send`.
+- A manager who was also an admin could revoke devices outside their branches without MFA
+  (`svc_revoke_device` gains `p_as_admin`).
+- A legacy-shaped live edit or restore could turn a `staff_scan` or `code` offer into `both`.
+- A `per_branch` offer with `total_quantity` failed with a raw CHECK error after N redemptions.
+- Undoing a first-ever redemption lost the partner's first-redemption earning for good.
+- Reactivating a paid branch was never billed when its slot had been reused; a retry after a 5xx also
+  skipped the billing.
+- Launch-date schedule shifts: a reused Stripe idempotency key, a stale outcome closing a newer move,
+  and a schedule recorded after a move were all mishandled (per-row `generation`, read-back check).
+- The waitlist launch alert checked marketing consent instead of the waitlist consent; a guest's email
+  stayed in failed messages; linked guest consents were invisible to the student and the export.
+- `profile-bootstrap` refused sign-up for a badly formatted partner code (founder decisions §2.4).
+- A typed waitlist city name reached PostHog; it is now the stored city name or `other`.
+- Account deletion failed on NO ACTION foreign keys to `auth.users` (now SET NULL or CASCADE); a
+  personal partner's bank details and an admin export file survived deletion.
+- Every maintenance 503 was sent to Sentry.
+- The P1b owner approval of manager content could be switched on without its flag.
+- Appeals notified no admin (new `admin.appeal_received`).
+
+Second review (17 findings, two of them the same issue; 15 fixed, partner-only account deletion
+recorded as OQ-GAP-111; ADR-020 §21):
+
+- A student could PATCH their own date of birth and unlock 18+ offers; `date_of_birth`,
+  `last_active_at` and `inactive_warned_at` are now server-only.
+- `get_offer_detail` returned 18+ deal pages to guests and under-18s; it now answers `not_found`
+  (the public view is OQ-GAP-113).
+- Anyone with the publishable key could broadcast fake stock or sold-out events on the public
+  `stock:offer:{id}` channel; it is now private and receive-only, and Realtime public access is off.
+- Revoking a staff device erased which redemptions it made; the device row now survives its Auth user.
+- A deactivated branch's open billing claim let another live branch go unbilled; a waiver made a paid
+  branch be re-claimed; a re-opened claim reused the first charge's Stripe keys and could be recorded
+  paid with no money taken (new `claim_no` in every location key).
+- A stale launch-date schedule pass could write an older date over a newer move in Stripe (new
+  `svc_begin_schedule_shift` lease).
+- An owner could PATCH any Google place id onto their branch and block admin create and import for the
+  real business (owner address edits are OQ-GAP-112).
+- U+0000 in any free-text field gave 500 and a Sentry event; it is now 422 `validation_failed`.
+- First-ever partner bookkeeping raced with a redemption at another business, and stamp undo raced with
+  a reward redemption; both now take the missing locks.
+- An admin export landing after account deletion survived in Storage; guest waitlist entries under the
+  person's own email survived deletion and were missing from the export; a withdrawn launch alert was
+  still sent when another waitlist entry was opted in.
+
+### Security
+
+Needs the second AI review (CLAUDE.md Rule 0). Each item shipped with pgTAP or Deno tests:
+
+- **Auth:** owner recovery (`svc_recover_owner`, `admin-owner-recovery`); `reauth_required`;
+  `assertPublishableKey`; `verify_jwt: false` on the 20 Stage G functions and their in-function caller
+  checks; admin callers in `svc_add_branch`, `branch-create`, `branch-set-status`; managers on device
+  functions and `device-revoke` `p_as_admin`; invites, the WhatsApp claim mismatch and
+  `admin_mark_owner_verified`; `team-remove`; guest idempotency isolation; the appeal manager scope.
+- **RLS:** read-only public views; Realtime Authorization policies, including the private
+  `stock:offer` channel; analytics consent guards on `profiles`, `business_users` and `partner_users`;
+  the reporter `cases_read` branch (OQ-GAP-92); the server-only `profiles` and `branches` columns.
+- **QR signing:** the CHECK-locked QR settings and the training QR path in `scan` / `scan-action`.
+- **Redemption counting:** `redeem_offer` modes, `offer_block_reason`, `undo` and `reverse_redemption`,
+  `svc_correct_stamps`, training never counted, `svc_online_offer_click`, `svc_geofence_result`
+  (mocked location never blocks).
+- **Billing and webhooks:** the launch-date schedule shift and its lease, manual location billing
+  claims, waivers, per-claim Stripe keys and branch reactivation billing; the `resend-webhook` Svix
+  signature on the raw body.
+- **Consent:** waitlist consent rows and the launch alert, `set_analytics_consent`, the privacy
+  version, `_shared/analytics.ts`, Resend complaint withdrawal.
+- **Deletion:** the staff-user clean-up (deletes Auth users, keeps device rows), foreign keys to
+  `auth.users`, partner data, export files and guest waitlist entries on account deletion, data-export
+  expiry, the orphan photo purge.
+- **Privacy:** Sentry scrubbing, encrypted payout details (only `method` and `last4` returned).
+
 ## [Founder decisions, Phase 1] – 2026-12-08: scope v2, PRQ v11.1 and documentation
 
 Documentation, PRQ and open questions only: no migration, TypeScript, Edge Function or UI changed.

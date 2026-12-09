@@ -1,26 +1,49 @@
-// API error catalogue, SQL → API mapping and message formatting (ADR-017).
+// API error catalogue, SQL → API mapping and message formatting (ADR-017, ADR-019 §5).
 //
 // Sources, in order of authority for each field:
-//   - Code, HTTP status and copy: docs/api/edge-functions-part-1.md §2 (§2.1–2.9).
-//   - Additions: API Part 2 (G8 `location_stale`, §9.15 `invalid_range`), API Part 3 §12.1
-//     (`age_confirmation_required`) and docs/api/appendix-a.md (codes marked "new").
+//   - Code, HTTP status and copy: docs/api/edge-functions-part-1.md §2.1–§2.9. Every entry here
+//     has a §2 row and every §2 row has an entry (test/constants/errors.test.ts checks both ways).
+//   - Founder decisions 2026-12-08 §3.1 (D74, INF-49): new codes, the 409 statuses, the 413, the
+//     `{min_age}` / `{max}` placeholders; ADR-019 §5: `reauth_required` and `owner_unconfirmed`
+//     are 403. Copy for every reachable code is a draft the founder reviews before launch.
 //   - Every code raised by SQL in supabase/migrations/*.sql (`private.fail('…')` at
-//     0013_rpc_core.sql:19-23, the `private.offer_block_reason` results at 0013:221-299,
-//     `population_locked` 0002:80, `last_owner` 0016:157, `slug_reserved` 0004:71). These get
-//     HTTP 422 by the §1.5 rule ("P0001 with message X → code X, HTTP 422 unless §2 says
-//     otherwise"); copy is null unless README §7 or docs/features documents it.
-//   - Where the API spec and Stage C decisions or migrations disagree, the decisions and
-//     migrations win (docs/api/edge-functions-part-1.md header); conflicts are listed in ADR-017.
-// test/constants/errors.test.ts re-reads the migrations and §2 and fails on drift.
+//     0013_rpc_core.sql:19-23, the `private.offer_block_reason` results, `population_locked`
+//     0002:80, `last_owner` 0016:157, `slug_reserved` 0004:71). These get HTTP 422 by the §1.5
+//     rule ("P0001 with message X → code X, HTTP 422 unless §2 says otherwise").
+//   - Where the API spec and decisions or migrations disagree, the decisions and migrations win
+//     (docs/api/edge-functions-part-1.md header); conflicts are listed in ADR-017.
 //
-// Copy placeholders are `{name}` tokens ({n}, {time}, {days}, {from}, {to}, {date}, {branch},
-// {max}, {city}); formatMessage() fills them. Copy is verbatim from the source, British English.
+// Retired codes (RETIRED_SQL_ERROR_CODES): migrations are forward-only, so a code a later
+// migration renamed is still written in the older files. It is not an alias: the live schema
+// never raises it (pgTAP gate), and only files older than `retiredIn` may contain it.
+//
+// Copy placeholders are `{name}` tokens from ERROR_COPY_PLACEHOLDERS. formatMessage() fills them
+// from explicit params; toErrorEnvelope() also fills them from the primitive values in `details`
+// (for example `details.min_age`, `details.max`, `details.days`). Copy is British English.
 
 import type { ApiSuccess } from "./api.ts";
 
 /** HTTP statuses an error may carry. Source: API Part 1 §1.5 status table. */
-export const HTTP_ERROR_STATUSES = [400, 401, 403, 404, 409, 422, 426, 429, 500, 502, 503] as const;
+export const HTTP_ERROR_STATUSES = [400, 401, 403, 404, 409, 413, 422, 426, 429, 500, 502, 503] as const;
 export type HttpErrorStatus = (typeof HTTP_ERROR_STATUSES)[number];
+
+/**
+ * `{name}` tokens allowed in catalogue copy. The server fills them from the error's `details`
+ * (or values the Edge Function supplies); see API Part 1 §2 intro.
+ */
+export const ERROR_COPY_PLACEHOLDERS = [
+  "n",
+  "time",
+  "days",
+  "from",
+  "to",
+  "date",
+  "branch",
+  "max",
+  "city",
+  "min_age",
+] as const;
+export type ErrorCopyPlaceholder = (typeof ERROR_COPY_PLACEHOLDERS)[number];
 
 /** Catalogue groups, following API Part 1 §2.1–2.9. */
 export type ErrorGroup =
@@ -57,6 +80,7 @@ export interface ErrorDefinition {
 }
 
 const P1 = "API Part 1";
+const D74 = "founder decisions 2026-12-08 §3.1 (D74)";
 
 export const ERROR_CATALOGUE = {
   // ---------- §2.1 Generic ----------
@@ -120,14 +144,14 @@ export const ERROR_CATALOGUE = {
     presentation: "developer",
     group: "generic",
     source: `${P1} §2.1, §1.6; 0020, 0021 §20B`,
-    note: "Same key, different body; or details.in_progress: the first request with this key is still running (retry with the same key)",
+    note: "Same key, different body; or details.in_progress: the first request with this key is still running. invokeEdge retries 3 times (1 s, 2 s, 4 s) with the same key, then shows STILL_WORKING_MESSAGE (D75)",
   },
   rate_limited: {
     http: 429,
     message: "Too many attempts. Try again in a minute.",
     group: "generic",
     source: `${P1} §2.1, §1.10`,
-    note: "retry_after in seconds plus Retry-After header",
+    note: "retry_after in seconds plus Retry-After header. A rule with overLimitMessage (privacy-complaint-submit) sends that copy instead (D76)",
   },
   feature_disabled: {
     http: 403,
@@ -135,11 +159,25 @@ export const ERROR_CATALOGUE = {
     group: "generic",
     source: `${P1} §2.1, §1.12`,
   },
+  reauth_required: {
+    http: 403,
+    message: "For your security, please sign in again to continue.",
+    group: "generic",
+    source: `${P1} §2.1; ${D74}; ADR-019 §5 (403); OQ-GAP-63`,
+    note: "account-delete and business-close without a fresh re-authentication (_shared/reauth.ts)",
+  },
   upgrade_required: {
     http: 426,
     message: "Please update STUCO to continue.",
     group: "generic",
     source: `${P1} §2.1, §1.4`,
+  },
+  payload_too_large: {
+    http: 413,
+    message: "That's too much to send in one go. Try a smaller file or shorter text.",
+    group: "generic",
+    source: `${P1} §2.1, §1.5; ${D74}; OQ-GAP-43`,
+    note: "Body over the size limit, by Content-Length or while streaming (_shared/validate.ts)",
   },
   maintenance: {
     http: 503,
@@ -180,10 +218,10 @@ export const ERROR_CATALOGUE = {
   },
   under_minimum_age: {
     http: 422,
-    message: "You need to be 16 or over to use STUCO.",
+    message: "You need to be {min_age} or over to use STUCO.",
     group: "account",
-    source: `${P1} §2.2; SQL raises under_age (0017 svc_profile_bootstrap)`,
-    note: "16 matches D01 / account.min_age; the copy hard-codes it",
+    source: `${P1} §2.2; SQL raises under_age (svc_profile_bootstrap) with details.min_age; D01; OQ-GAP-42`,
+    note: "{min_age} comes from details.min_age (setting account.min_age)",
   },
   profile_exists: {
     http: 409,
@@ -229,13 +267,20 @@ export const ERROR_CATALOGUE = {
     group: "account",
     source: `${P1} §2.2, §4.5; 0021 svc_start_uni_verification (OQ-GAP-31)`,
   },
-  email_in_use: {
+  university_email_in_use: {
     http: 409,
     message:
       "This university email is already verified on another account. Contact support if that's not you.",
     group: "account",
-    source: `${P1} §2.2; 0013 svc_confirm_uni_code, 0017 svc_start_uni_verification / svc_profile_bootstrap`,
-    note: "0017 svc_profile_bootstrap also raises it for a login email already on another profile, where this copy does not fit (ADR-017)",
+    source: `${P1} §2.2; ${D74}; OQ-GAP-28; 0022 svc_confirm_uni_code, svc_start_uni_verification`,
+    note: "Split from the retired email_in_use",
+  },
+  login_email_in_use: {
+    http: 409,
+    message: "This email is already used to sign in to another STUCO account. Sign in with it instead.",
+    group: "account",
+    source: `${P1} §2.2; ${D74}; OQ-GAP-28; 0022 svc_profile_bootstrap, svc_recover_owner`,
+    note: "Split from the retired email_in_use: a login email already on another profile",
   },
   code_expired: {
     http: 422,
@@ -273,9 +318,23 @@ export const ERROR_CATALOGUE = {
   },
   invalid_email: {
     http: 422,
-    message: null,
+    message: "That doesn't look like an email address.",
     group: "account",
-    source: "0017_service_rpcs.sql:273 svc_start_uni_verification",
+    source: "0017_service_rpcs.sql:273 svc_start_uni_verification; OQ-GAP-39",
+  },
+  referral_already_recorded: {
+    http: 409,
+    message: "You've already added a code to your account, and it can't be changed.",
+    group: "account",
+    source: `${P1} §2.2; founder decisions 2026-12-08 §2.4 (D38a); 0022 svc_attach_referral`,
+    note: "referral-attach when referral_recorded_at is already set",
+  },
+  referral_window_closed: {
+    http: 422,
+    message: "Codes can only be added within {days} days of signing up.",
+    group: "account",
+    source: `${P1} §2.2; founder decisions 2026-12-08 §2.4 (D38a); 0022 svc_attach_referral`,
+    note: "{days} comes from details.days (setting referral.attach_window_days)",
   },
 
   // ---------- §2.3 Discovery ----------
@@ -284,8 +343,8 @@ export const ERROR_CATALOGUE = {
     message: null,
     presentation: "silent",
     group: "discovery",
-    source: `${P1} §2.3; 0017_service_rpcs.sql:66 private.insert_branch`,
-    note: "Discovery: app shows city picker. SQL raises it when a branch has no coordinates (business sign-up), where 'silent' does not fit (ADR-017)",
+    source: `${P1} §2.3`,
+    note: "Discovery only: the app shows the city picker. Branches without coordinates raise branch_location_required (OQ-GAP-33)",
   },
   invalid_bounds: {
     http: 422,
@@ -516,13 +575,14 @@ export const ERROR_CATALOGUE = {
     source: "API Part 2 G8, §7.1 step 4; API Part 3 §14",
     note: "Raised by the Edge Function when location.captured_at is older than 60 s",
   },
-  swipe_disabled: {
+  swipe_not_allowed: {
     http: 422,
-    message: null,
-    presentation: "silent",
+    message: "This offer needs staff to scan your code. Show your ID QR at the till.",
+    student: "This offer needs staff to scan your code. Show your ID QR at the till.",
+    staff: null,
     group: "redemption",
-    source: `${P1} §2.5; 0013, 0020`,
-    note: "App shows the correct method",
+    source: `${P1} §2.5; ${D74}, D11; ADR-019; 0022 redeem_offer`,
+    note: "A swipe on a staff_scan offer. Staff never receive it: staff scans are accepted on staff_scan (replaces the retired swipe_disabled)",
   },
   method_not_allowed: {
     http: 422,
@@ -682,6 +742,13 @@ export const ERROR_CATALOGUE = {
     group: "business",
     source: `${P1} §2.7`,
   },
+  owner_unconfirmed: {
+    http: 403,
+    message: "The owner needs to confirm this account first. Invite them from Team.",
+    group: "business",
+    source: `${P1} §2.7; ${D74}; ADR-019 §5 (403); D62`,
+    note: "P1b acting-owner path (capability checks on owner_confirmed); not raised at launch. Overlaps owner_not_confirmed (OQ-GAP-96)",
+  },
   plan_limit: {
     http: 422,
     message: "The Free plan allows 1 live offer. Pause another one or become a Founding Partner.",
@@ -778,120 +845,132 @@ export const ERROR_CATALOGUE = {
   },
   last_branch: {
     http: 422,
-    message: "Deactivate the business instead, or change your plan first",
+    message: "Deactivate the business instead, or change your plan first.",
     group: "business",
     source: "Appendix A §A3 branch-set-status",
     note: "HTTP not documented: 422 by the §1.5 rule",
   },
   confirmation_mismatch: {
     http: 422,
-    message: null,
+    message: "The name you typed doesn't match your business name.",
     group: "business",
-    source: "Appendix A §A5 business-close (new)",
+    source: "Appendix A §A5 business-close (confirm_name)",
     note: "HTTP not documented: 422 by the §1.5 rule",
   },
   already_closed: {
-    http: 422,
-    message: null,
+    http: 409,
+    message: "This account is already closed.",
     group: "business",
-    source: "Appendix A §A5 business-close (new)",
-    note: "HTTP not documented: 422 by the §1.5 rule",
+    source: "Appendix A §A5 business-close; Founder decisions 2026-12-08 §3.1 (D74) (409)",
+    note: "business-close on a closed business replays 200 instead of raising it (OQ-GAP-80)",
   },
   already_claimed: {
-    http: 422,
-    message: null,
+    http: 409,
+    message: "This business has already been claimed.",
     group: "business",
-    source: "0017_service_rpcs.sql:483 svc_accept_invite (claim_business)",
+    source:
+      "0017_service_rpcs.sql:483 svc_accept_invite (claim_business); Founder decisions 2026-12-08 §3.1 (D74) (409)",
   },
   already_linked: {
-    http: 422,
-    message: null,
+    http: 409,
+    message: "This device is already linked.",
     group: "business",
-    source: "0017_service_rpcs.sql:617 svc_claim_device_link",
+    source: "0017_service_rpcs.sql:617 svc_claim_device_link; Founder decisions 2026-12-08 §3.1 (D74) (409)",
   },
   already_member: {
-    http: 422,
-    message: null,
+    http: 409,
+    message: "You're already a member of this business.",
     group: "business",
-    source: "0017_service_rpcs.sql:491 svc_accept_invite (manager)",
+    source:
+      "0017_service_rpcs.sql:491 svc_accept_invite (manager); Founder decisions 2026-12-08 §3.1 (D74) (409)",
   },
   business_required: {
     http: 422,
     message: null,
+    presentation: "developer",
     group: "business",
     source: "0014_rpc_discovery_workflow.sql:1212 create_report",
   },
   invalid_kind: {
     http: 422,
     message: null,
+    presentation: "developer",
     group: "business",
     source: "0017_service_rpcs.sql:436 svc_create_invite, :476 svc_accept_invite",
   },
   invite_email_mismatch: {
     http: 422,
-    message: null,
+    message: "This invite was sent to a different email. Sign in with that email, or ask for a new invite.",
     group: "business",
-    source: "0017_service_rpcs.sql:475 svc_accept_invite",
-    note: "API Part 2 §9.5 documents this case as `forbidden`; not aliased (ADR-017)",
+    source: "0017_service_rpcs.sql:475 svc_accept_invite; D64",
+    note: "Allowed only for whatsapp_link invites from 0022 (Part 2 §9.5)",
   },
   invite_used: {
     http: 422,
-    message: null,
+    message: "This invite has already been used. Ask for a new one.",
     group: "business",
     source: "0017_service_rpcs.sql:472 svc_accept_invite",
-    note: "API Part 2 §9.5 documents single use under `invite_invalid`; not aliased (ADR-017)",
   },
   link_expired: {
     http: 422,
-    message: null,
+    message: "This link has expired. Ask your manager to show a new code.",
     group: "business",
     source: "0017_service_rpcs.sql:615 svc_claim_device_link",
-    note: "Covers unknown, used and expired link tokens; API Part 2 §9.8 splits these into invite_expired / invite_invalid; not aliased (ADR-017)",
+    note: "Covers unknown, used and expired link tokens (Part 2 §9.8)",
   },
   mismatched_business: {
     http: 422,
     message: null,
+    presentation: "developer",
     group: "business",
     source: "0014_rpc_discovery_workflow.sql:1215 create_report; 0017_service_rpcs.sql:441 svc_create_invite",
   },
   not_awaiting_owner: {
     http: 422,
-    message: null,
+    message: "This doesn't need your approval any more.",
     group: "business",
     source: "0014_rpc_discovery_workflow.sql:788 owner_review_offer",
+    note: "P1b (D35)",
   },
   plan_limit_devices: {
     http: 422,
-    message: null,
+    message: "The Free plan includes 1 staff device. Remove one or become a Founding Partner.",
     group: "business",
     source: "0017_service_rpcs.sql:622 svc_claim_device_link; D27 (plan.free_staff_devices)",
-    note: "API Part 2 §9.8 documents `plan_limit`, whose copy is about live offers; not aliased (ADR-017)",
   },
   plan_limit_locations: {
     http: 422,
-    message: null,
+    message: "The Free plan includes 1 location. Become a Founding Partner to add more.",
     group: "business",
     source: "0017_service_rpcs.sql:399 svc_add_branch; D27 (plan.free_locations)",
-    note: "API Part 2 §9.6 documents `plan_limit`, whose copy is about live offers; not aliased (ADR-017)",
   },
   plan_required: {
     http: 422,
-    message: null,
+    message: "Punch cards are part of the Founding Partner plan.",
     group: "business",
     source: "0017_service_rpcs.sql:965 set_loyalty",
   },
   request_pending: {
-    http: 422,
-    message: null,
+    http: 409,
+    message: "You've already asked to join. We'll tell you when the owner replies.",
     group: "business",
-    source: "0017_service_rpcs.sql:540 svc_request_join_brand",
+    source: "0017_service_rpcs.sql:540 svc_request_join_brand; Founder decisions 2026-12-08 §3.1 (D74) (409)",
+    note: "P1b (join brand)",
   },
   slug_taken: {
-    http: 422,
-    message: null,
+    http: 409,
+    message: "That web address is taken. Try another.",
     group: "business",
-    source: "0017_service_rpcs.sql:81 private.insert_branch, :373 svc_business_signup (unique_violation)",
-    note: "A slug race, not a reserved slug; not aliased to slug_reserved (ADR-017)",
+    source:
+      "0017_service_rpcs.sql:81 private.insert_branch, :373 svc_business_signup (unique_violation); Founder decisions 2026-12-08 §3.1 (D74) (409); OQ-GAP-40",
+    note: "A slug race after the server's retries, not a reserved slug; not aliased to slug_reserved (ADR-017)",
+  },
+  branch_location_required: {
+    http: 422,
+    message: "Add the branch's location on the map before you continue.",
+    group: "business",
+    source: `${P1} §2.7; ${D74}; OQ-GAP-33; 0022 private.insert_branch`,
+    note: "Replaces location_required for a branch without coordinates",
   },
 
   // ---------- §2.8 Billing ----------
@@ -946,7 +1025,7 @@ export const ERROR_CATALOGUE = {
     presentation: "developer",
     group: "billing",
     source: `${P1} §2.8`,
-    note: "Stripe only",
+    note: "Stripe and Resend webhooks only",
   },
   subscription_not_found: {
     http: 404,
@@ -956,23 +1035,30 @@ export const ERROR_CATALOGUE = {
   },
   city_required: {
     http: 422,
-    message: null,
+    message: "Choose your city first.",
     group: "billing",
-    source: "0017_service_rpcs.sql:759 svc_reserve_fp_place",
+    source: "0017_service_rpcs.sql:759 svc_reserve_fp_place; OQ-GAP-39",
   },
   refund_not_eligible: {
     http: 422,
-    message: null,
+    message: "This payment isn't eligible for a delayed-launch refund.",
     group: "billing",
-    source: "Appendix A §A5 admin-refund-delayed-launch (new)",
-    note: "HTTP not documented: 422 by the §1.5 rule",
+    source: "Appendix A §A5 admin-refund-delayed-launch; D28",
+    note: "P1b tool; HTTP not documented: 422 by the §1.5 rule",
   },
   already_refunded: {
-    http: 422,
-    message: null,
+    http: 409,
+    message: "This payment has already been refunded.",
     group: "billing",
-    source: "Appendix A §A5 admin-refund-delayed-launch (new)",
-    note: "HTTP not documented: 422 by the §1.5 rule",
+    source: "Appendix A §A5 admin-refund-delayed-launch; Founder decisions 2026-12-08 §3.1 (D74) (409)",
+    note: "P1b tool",
+  },
+  refund_window_closed: {
+    http: 422,
+    message: "The delayed-launch refund window has closed.",
+    group: "billing",
+    source: `${P1} §2.8; ${D74}; founder decisions 2026-12-08 §2.5 (D28)`,
+    note: "P1b tool (catalogued, not raised at launch). Window: published_launch_at_purchase + 60 days to cities.launch_at + 14 days",
   },
 
   // ---------- §2.9 Admin, partner, notifications ----------
@@ -1046,11 +1132,10 @@ export const ERROR_CATALOGUE = {
   },
   age_confirmation_required: {
     http: 422,
-    message: "You must be 18 or over",
+    message: "You must be {min_age} or over to become a STUCO partner.",
     group: "admin_partner",
-    source:
-      "API Part 3 §12.1; copy: supabase/migrations/README.md §7; 0017 svc_partner_apply (details.min_age); D36, PTR-14",
-    note: "HTTP not documented: 422 by the §1.5 rule",
+    source: "API Part 3 §12.1; 0017 svc_partner_apply (details.min_age); D36, PTR-01",
+    note: "{min_age} comes from details.min_age (setting partner.min_age); HTTP not documented: 422 by the §1.5 rule",
   },
   population_locked: {
     http: 422,
@@ -1060,21 +1145,21 @@ export const ERROR_CATALOGUE = {
   },
   undo_expired: {
     http: 422,
-    message: null,
+    message: "The time to undo this has passed.",
     group: "admin_partner",
     source: "Appendix A §A6 admin-branch-move",
-    note: "HTTP not documented: 422 by the §1.5 rule",
+    note: "P1b; HTTP not documented: 422 by the §1.5 rule",
   },
   undo_conflict: {
     http: 422,
-    message: null,
+    message: "This can't be undone because something has changed since.",
     group: "admin_partner",
     source: "Appendix A §A6 admin-branch-move",
-    note: "HTTP not documented: 422 by the §1.5 rule",
+    note: "P1b; HTTP not documented: 422 by the §1.5 rule",
   },
   no_changes: {
     http: 422,
-    message: null,
+    message: "Nothing has changed.",
     group: "admin_partner",
     source: "Appendix A §A6 admin-edit; 0014 private.apply_admin_edit",
   },
@@ -1095,25 +1180,28 @@ export const ERROR_CATALOGUE = {
   },
   cannot_deactivate_self: {
     http: 422,
-    message: null,
+    message: "You can't remove your own admin access.",
     group: "admin_partner",
     source: "0017_service_rpcs.sql:1319 admin_set_admin",
   },
   invalid_change_size: {
     http: 422,
     message: null,
+    presentation: "developer",
     group: "admin_partner",
     source: "0014_rpc_discovery_workflow.sql:961 private.apply_admin_edit",
   },
   invalid_method: {
     http: 422,
     message: null,
+    presentation: "developer",
     group: "admin_partner",
     source: "0017_service_rpcs.sql:1092 svc_set_partner_payout_details",
   },
   invalid_visibility: {
     http: 422,
     message: null,
+    presentation: "developer",
     group: "admin_partner",
     source: "0014_rpc_discovery_workflow.sql:1316 admin_case_message",
   },
@@ -1156,6 +1244,35 @@ export const SQL_ERROR_ALIASES = {
 
 export type SqlErrorAlias = keyof typeof SQL_ERROR_ALIASES;
 
+/** A code that earlier migrations raise and a later migration renamed. */
+export interface RetiredSqlErrorCode {
+  /** Migration prefix that stopped raising it, e.g. "0022". Only older files may contain it. */
+  readonly retiredIn: string;
+  readonly replacedBy: readonly ErrorCode[];
+  readonly source: string;
+}
+
+/**
+ * Codes the live schema never raises any more (founder: no aliases). They are still written in
+ * the superseded function bodies of older, forward-only migrations; the SQL drift test accepts
+ * them only from files whose prefix is lower than `retiredIn`, and a pgTAP gate proves no live
+ * function contains them. `normaliseErrorCode` treats them as unknown (`internal_error`).
+ */
+export const RETIRED_SQL_ERROR_CODES = {
+  email_in_use: {
+    retiredIn: "0022",
+    replacedBy: ["university_email_in_use", "login_email_in_use"],
+    source: "D74; OQ-GAP-28",
+  },
+  swipe_disabled: {
+    retiredIn: "0022",
+    replacedBy: ["swipe_not_allowed"],
+    source: "D74, D11; ADR-019; OQ-GAP-82",
+  },
+} as const satisfies Record<string, RetiredSqlErrorCode>;
+
+export type RetiredSqlErrorCodeName = keyof typeof RETIRED_SQL_ERROR_CODES;
+
 export function isErrorCode(code: string): code is ErrorCode {
   return Object.hasOwn(ERROR_CATALOGUE, code);
 }
@@ -1188,13 +1305,30 @@ export type MessageParams = Readonly<Record<string, string | number>>;
 const PLACEHOLDER = /\{([a-z_]+)\}/g;
 
 /**
+ * The `string | number` values of an error's `details`, used to fill copy placeholders (for
+ * example `details.min_age` → `{min_age}`). Other values (objects, booleans, null) are ignored.
+ */
+export function primitiveDetails(
+  details?: Readonly<Record<string, unknown>> | null,
+): Record<string, string | number> {
+  const params: Record<string, string | number> = {};
+  if (details === undefined || details === null) return params;
+  for (const [key, value] of Object.entries(details)) {
+    if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value)))
+      params[key] = value;
+  }
+  return params;
+}
+
+/**
  * User-facing message for a code.
  *
  * Picks the audience copy (student F04 / staff F11) when the catalogue has one, otherwise the
  * default message; when no copy is documented (developer, silent and SQL-only codes) it falls
  * back to the `internal_error` message. Unknown codes resolve to `internal_error` (§1.4) —
  * a client that has the server's `error.message` should show that instead.
- * `{name}` tokens are replaced from `params`; tokens without a value are left as they are.
+ * `{name}` tokens are replaced from `params`; tokens without a value are left as they are (so a
+ * missing value stays visible in tests). toErrorEnvelope() adds the primitive `details` values.
  */
 export function formatMessage(
   code: string,
@@ -1222,6 +1356,8 @@ export interface ApiErrorBody {
 
 export interface ApiErrorEnvelope {
   readonly error: ApiErrorBody;
+  /** Set on an idempotent replay of a stored error (`meta.replayed = true`, D75, API Part 1 §1.5). */
+  readonly meta?: { readonly request_id?: string; readonly replayed?: boolean };
 }
 
 export type { ApiSuccess };
@@ -1231,6 +1367,7 @@ export interface ErrorBodyOptions {
   readonly details?: Readonly<Record<string, unknown>>;
   readonly retryAfter?: number | null;
   readonly audience?: MessageAudience;
+  /** Placeholder values; they win over the primitive values of `details`. */
   readonly params?: MessageParams;
   /** Overrides the catalogue copy, e.g. the configured `maintenance` message (§1.12). */
   readonly message?: string;
@@ -1244,7 +1381,9 @@ export function toErrorEnvelope(
   const apiCode = normaliseErrorCode(code);
   const error: ApiErrorBody = {
     code: apiCode,
-    message: options.message ?? formatMessage(apiCode, options.audience, options.params),
+    message:
+      options.message ??
+      formatMessage(apiCode, options.audience, { ...primitiveDetails(options.details), ...options.params }),
     ...(options.details === undefined ? {} : { details: options.details }),
     request_id: options.requestId,
     retry_after: options.retryAfter ?? null,
@@ -1296,6 +1435,9 @@ function mapped(code: ErrorCode, details?: Record<string, unknown>): MappedPostg
  * - `23514` with message `slug_reserved` (0004_businesses.sql:71) → 409 `slug_reserved`; any
  *   other check violation → 422 `validation_failed` (API Part 2 §8.6: "out-of-range values
  *   return validation_failed").
+ * - `22P05` (untranslatable character, e.g. U+0000 in text) and `22021` (invalid byte sequence)
+ *   → 422 `validation_failed`: client text Postgres cannot store. The Edge harness rejects NUL
+ *   first (validate.ts); this is defence in depth so such input is never a 500.
  * - Anything else → 500 `internal_error`.
  *
  * Only P0001 details are passed on: they are built by our own SQL. Postgres DETAIL text for
@@ -1315,6 +1457,9 @@ export function fromPostgrestError(error: PostgrestErrorLike): MappedPostgrestEr
       return mapped("conflict");
     case "23514":
       return mapped(message === "slug_reserved" ? "slug_reserved" : "validation_failed");
+    case "22P05":
+    case "22021":
+      return mapped("validation_failed");
     default:
       return mapped("internal_error");
   }

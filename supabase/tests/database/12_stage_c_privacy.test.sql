@@ -79,7 +79,8 @@ select throws_ok($$update public.profiles set referral_recorded_at = now() where
                  '42501', null, 'A student cannot set referral_recorded_at');
 select throws_ok($$update public.profiles set analytics_opt_in_at = now() - interval '1 year' where id = (select auth.uid())$$,
                  '42501', null, 'A student cannot backdate analytics_opt_in_at');
-update public.profiles set analytics_opt_in = true where id = tests.id('student');
+-- 0022 (STU-83, OQ-SCC-6): the toggle goes through set_analytics_consent, which logs consent.
+select public.set_analytics_consent('student', true, 'privacy-1.0');
 select tests.as_owner();
 select isnt((select analytics_opt_in_at from public.profiles where id = tests.id('student')), null,
             'Opting in to analytics stamps analytics_opt_in_at server-side');

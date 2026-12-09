@@ -4,9 +4,12 @@
 // it into the §1.5 envelope with the catalogue HTTP status and copy from @stuco/core. Anything
 // that is not an ApiError becomes 500 `internal_error` with the request id and nothing else:
 // no exception text, stack, SQL or Postgres detail ever reaches the client.
+// Timestamps inside `details` are sent as UTC `Z` (D75; @stuco/core/time), so a stored error and
+// its replay are identical.
 
 import {
   fromPostgrestError,
+  HTTP_ERROR_STATUSES,
   httpStatusFor,
   normaliseErrorCode,
   toErrorEnvelope,
@@ -17,6 +20,7 @@ import {
   type MessageParams,
   type PostgrestErrorLike,
 } from "@stuco/core/constants/index.ts";
+import { normaliseTimestamps } from "@stuco/core/time/index.ts";
 
 export interface ApiErrorOptions {
   readonly details?: Readonly<Record<string, unknown>>;
@@ -28,8 +32,18 @@ export interface ApiErrorOptions {
   readonly message?: string;
   /** Extra response headers. */
   readonly headers?: Readonly<Record<string, string>>;
-  /** Original error, kept for the local debug log only. Never serialised. */
+  /** Original error, kept for the local debug log and the scrubbed Sentry event only. Never serialised. */
   readonly cause?: unknown;
+  /**
+   * Set by withIdempotency when it rebuilds a stored error: the envelope then carries
+   * `meta.replayed = true` (D75; API Part 1 §1.5, §1.6).
+   */
+  readonly replayed?: boolean;
+  /**
+   * The stored HTTP status of a replayed error (D75: a replay keeps its stored status, even if
+   * the catalogue status of the code has changed since). Ignored unless it is a catalogue status.
+   */
+  readonly status?: number;
 }
 
 /** An error with a catalogue code. Unknown codes are normalised to `internal_error` (§1.4). */
@@ -87,20 +101,34 @@ export interface ErrorBody {
 /** Builds the §1.5 error envelope, status and extra headers for an ApiError. */
 export function errorBody(error: ApiError, requestId: string, audience: MessageAudience): ErrorBody {
   const { details, retryAfter, params, message, headers } = error.options;
-  const { status, body } = toErrorEnvelope(error.code, {
+  const { status: catalogueStatus, body } = toErrorEnvelope(error.code, {
     requestId,
     audience,
-    ...(details === undefined ? {} : { details }),
+    ...(details === undefined ? {} : { details: normaliseTimestamps(details) }),
     ...(retryAfter === undefined ? {} : { retryAfter }),
     ...(params === undefined ? {} : { params }),
     ...(message === undefined ? {} : { message }),
   });
   const extra: Record<string, string> = { ...(headers ?? {}) };
   if (retryAfter !== undefined) extra["Retry-After"] = String(retryAfter);
-  return { status, body, headers: extra };
+  return { status: statusOf(error, catalogueStatus), body, headers: extra };
+}
+
+function isHttpErrorStatus(value: unknown): value is HttpErrorStatus {
+  return (HTTP_ERROR_STATUSES as readonly unknown[]).includes(value);
+}
+
+function statusOf(error: ApiError, catalogueStatus: HttpErrorStatus): HttpErrorStatus {
+  const stored = error.options.status;
+  return error.options.replayed === true && isHttpErrorStatus(stored) ? stored : catalogueStatus;
+}
+
+/** The HTTP status the error is sent with (a replay keeps its stored status). */
+export function errorStatus(error: ApiError): HttpErrorStatus {
+  return statusOf(error, httpStatusFor(error.code));
 }
 
 /** True when the error is a server-side failure (5xx). */
 export function isServerError(error: ApiError): boolean {
-  return httpStatusFor(error.code) >= 500;
+  return errorStatus(error) >= 500;
 }

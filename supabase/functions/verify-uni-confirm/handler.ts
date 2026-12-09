@@ -9,7 +9,7 @@
 //      verification must be this student's pending university-email row (`not_found`), the code
 //      unexpired (`code_expired`), fewer than `verify.max_attempts` wrong tries
 //      (`too_many_attempts`; this is the §1.10 "5 attempts per code" rule, counted in SQL),
-//      and the email not verified elsewhere (`email_in_use`). A wrong code is RETURNED as
+//      and the email not verified elsewhere (`university_email_in_use`). A wrong code is RETURNED as
 //      `{ ok: false, attempts_left }` (200), so the attempt counter commits [§4.6].
 //      On success it upgrades the tier, sets the university, records partner earning #1 and
 //      queues `verify.result`.

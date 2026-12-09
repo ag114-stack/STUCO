@@ -568,6 +568,49 @@ const TEMPLATES: Readonly<Record<string, Template>> = {
         };
   },
 
+  // 0022 business-team (BP-24, D63): svc_remove_team_member queues this for the person removed.
+  "team.removed": (p) => {
+    const name = str(p, "business_name", 80);
+    const business = name ?? "a business";
+    return {
+      subject: `You've been removed from ${business} on STUCO`,
+      paragraphs: [
+        `An owner removed your access to ${business}. You can no longer manage its offers or staff devices.`,
+        "If you think this is a mistake, contact the business owner.",
+      ],
+      title: "You've been removed from a business",
+      body: `You no longer have access to ${business}.`,
+    };
+  },
+
+  // 0022 business-team (BP-24, D63): inbox only, for the other owners.
+  "team.member_removed": (p) => {
+    const role = str(p, "role", 20);
+    const who = role === "owner" ? "An owner" : role === "manager" ? "A manager" : "A team member";
+    return {
+      subject: "Team member removed",
+      paragraphs: [`${who} was removed from your team. Their offers stay with the business.`],
+      title: "Team member removed",
+      body: `${who} was removed from your team. Their offers stay with the business.`,
+    };
+  },
+
+  // 0022 business-team (ADM-69, D65): an admin added a branch for the business.
+  "branch.added_by_stuco": (p) => {
+    const branch = str(p, "branch_name", 60);
+    const business = str(p, "business_name", 80);
+    const subject =
+      branch !== null && business !== null
+        ? `STUCO added ${branch} to ${business}`
+        : "STUCO added a location to your business";
+    return {
+      subject,
+      paragraphs: ["We've added this location to your account. Check its details in the Business portal."],
+      title: subject,
+      body: "Check the new location's details in the Business portal.",
+    };
+  },
+
   "partner.statement": (p) => {
     const amount = formatMoney(int(p, "amount_minor"));
     return {
@@ -605,6 +648,65 @@ const TEMPLATES: Readonly<Record<string, Template>> = {
           : `A privacy complaint has not been acknowledged yet. The deadline is ${due}.`,
         "Open the privacy complaints register in the admin console to acknowledge it.",
       ],
+    };
+  },
+
+  // BP-45 / D48: `private.job_case_deadlines` (0022 §CRON) escalates a case the business has not
+  // replied to by its 48 h deadline. Payload `{ case_id, priority }` (ids only); essential email
+  // to active super_admin, moderator and support admins.
+  "admin.case_escalated": (p) => {
+    const caseId = str(p, "case_id", 36);
+    if (caseId === null || !UUID.test(caseId)) return null;
+    const urgent = str(p, "priority", 20) === "high";
+    return {
+      subject: "Customer report: business has not replied",
+      paragraphs: [
+        "A business has not replied to a customer report within 48 hours.",
+        ...(urgent ? ["It is marked high priority."] : []),
+        "Open the case in the admin console to decide what happens next, for example pausing the offer.",
+      ],
+    };
+  },
+
+  // D47 / BP-104 (ADM-74 email workflow at launch; the admin screen is P1b): `svc_submit_appeal`
+  // (0022) tells STUCO about every new appeal. Payload `{ appeal_id, appellant_type,
+  // subject_type, reply_due_at }` (ids and codes only, never the appeal text); essential email to
+  // active super_admin and support admins.
+  "admin.appeal_received": (p) => {
+    const appealId = str(p, "appeal_id", 36);
+    if (appealId === null || !UUID.test(appealId)) return null;
+    const by = formatDate(p["reply_due_at"]);
+    const who = str(p, "appellant_type", 20) === "partner" ? "A partner" : "A business";
+    return {
+      subject: "New appeal: written reply due",
+      paragraphs: [
+        `${who} has appealed a decision.`,
+        by === null ? "A written reply is due within 10 working days." : `A written reply is due by ${by}.`,
+        "Find the appeal in the admin console. Someone who wasn't involved in the original decision should review it.",
+      ],
+    };
+  },
+
+  // ADM-33 / Flow 27 (integration §9.3, G3): one-off launch email to waitlist entries that
+  // ticked the launch alert, queued by `admin_send_waitlist_launch_alert` (0022). Payload
+  // `{ city_name, city_slug, waitlist_id }` (the entry id is for the send-time consent check
+  // only, never rendered), plus `email` for guest entries (recipient-less rows are sent to
+  // the payload address and the payload is blanked once final). Email only, no tracking.
+  "waitlist.launch_alert": (p, options) => {
+    const city = str(p, "city_name", 80);
+    const slug = str(p, "city_slug", 60);
+    if (city === null || slug === null || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
+    const url = link(options, `/${slug}`);
+    return {
+      subject: `STUCO is live in ${city}`,
+      paragraphs: [
+        url === null
+          ? `You asked us to tell you when STUCO launched in ${city}. It's live now: get the STUCO app to see student offers near you.`
+          : `You asked us to tell you when STUCO launched in ${city}. It's live now: get the app or visit ${url} to see student offers near you.`,
+        "This is a one-off email because you joined the waitlist. We won't email you about the waitlist again.",
+      ],
+      title: `STUCO is live in ${city}`,
+      body: "Student offers near you are live now.",
     };
   },
 };

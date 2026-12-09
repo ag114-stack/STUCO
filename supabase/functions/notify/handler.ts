@@ -26,7 +26,9 @@
 //          transactional types have no flag) — messageFlagAllows  → suppressed `flag_off`
 //        - svc_check_message: kill switch, type enabled, flag, preferences and marketing
 //          consent, mutes, quiet hours, limits                     → suppressed `<reason>`, or
-//          deferred to `defer_until` for `quiet_hours` (never dropped)
+//          deferred to `defer_until` for `quiet_hours` (never dropped). For
+//          `waitlist.launch_alert` the payload's `waitlist_id` goes with it (`p_waitlist`), so
+//          SQL re-checks that entry's own launch-alert consent at send time (Stage G review)
 //        - recipient deleted or not active (recipients.ts)        → suppressed `recipient_inactive`
 //        - email suppressed (svc_email_suppressed)                 → email channel dropped
 //        - render (templates.ts)                                   → suppressed `no_template` /
@@ -49,7 +51,8 @@
 // Payload privacy: `verify.code` carries the code and the university address. Its payload is
 // blanked (`p_blank_payload`) as soon as the message is final, and SQL also blanks it on every
 // final state. `team.invite` carries the raw invite token (0021 fn_integ #1) and is blanked the
-// same way, by this worker and by SQL.
+// same way, by this worker and by SQL. `waitlist.launch_alert` (ADM-33) carries a guest's email
+// address and is blanked by this worker once final.
 // Nothing from a payload or a provider response is ever logged.
 
 import { z } from "zod";
@@ -88,13 +91,24 @@ export const LOAD_DEFER_MS = 60_000;
 export const EMAIL_BACKOFF_MS = 5 * 60_000;
 
 /** Types whose payload is blanked once final (security correction 4.1). */
-const BLANK_PAYLOAD_TYPES = new Set(["verify.code", "team.invite"]);
+const BLANK_PAYLOAD_TYPES = new Set(["verify.code", "team.invite", "waitlist.launch_alert"]);
 /** Types sent to an address in the payload rather than the recipient's account address. */
 const PAYLOAD_EMAIL_TYPES = new Set(["verify.code"]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UuidLike = z.string().regex(UUID_RE);
 const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{1,63}$/;
+
+/**
+ * The waitlist entry a launch alert rests on (payload `waitlist_id`, 0022 review fix): consent is
+ * per entry, so SQL checks that entry only. Null for every other type or a malformed id (SQL then
+ * refuses a guest alert and falls back to any entry for an account holder).
+ */
+export function waitlistIdOf(typeKey: string, payload: Record<string, unknown>): string | null {
+  if (typeKey !== "waitlist.launch_alert") return null;
+  const id = payload["waitlist_id"];
+  return typeof id === "string" && UUID_RE.test(id) ? id : null;
+}
 
 export const NotifyReq = z.object({});
 
@@ -302,6 +316,7 @@ async function processMessage(
       p_user: row.recipient_id,
       p_type: row.type_key,
       p_business: row.business_id,
+      p_waitlist: waitlistIdOf(row.type_key, payload),
     }),
   );
   if (!check.success) throw new ApiError("internal_error", { cause: "svc_check_message shape" });

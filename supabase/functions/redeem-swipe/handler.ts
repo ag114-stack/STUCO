@@ -24,9 +24,16 @@
 //  10. `redeem_offer(p_user, offer, branch, 'swipe', key, geo, distance, accuracy)`. SQL decides
 //      everything else: audience, tier, age, status, timing, valid times, frequency, cooldown,
 //      overall / per-branch / daily limits and the atomic first-N quantity (`sold_out`), and
-//      refuses `too_far` and (when the business disallows it) `location_unconfirmed`. It also
-//      broadcasts `stock:offer:{id}` and accrues partner earning #2.
-//  11. `svc_attach_location_sample`: links the redemption, or records the refusal code.
+//      refuses `too_far` and (when the business disallows it) `location_unconfirmed`. It
+//      accrues partner earning #2. Since 0022 the method rule reads `offers.redemption_mode`
+//      (OQ-GAP-82; D11): a `staff_scan` offer refuses with 422 `swipe_not_allowed` (passed
+//      through as it is: the app shows the ID QR route), a `code` offer `method_not_allowed`.
+//  11. `_broadcasts` is taken off the result before it is parsed, returned or stored (D75;
+//      ruling R4), and the result is checked against `RedeemSwipeRes`.
+//  12. `svc_attach_location_sample`: links the redemption, or records the refusal code.
+//  13. The broadcasts (`stock:offer:{id}` `stock` when the offer or branch has a quantity) are
+//      sent after the commit, from here and never from SQL. Best effort; a same-key replay never
+//      re-enters the action, so it never broadcasts again.
 // Refusals `too_far` / `location_unconfirmed` carry `details.fallback = "offer_qr"`.
 //
 // Coordinates are never logged, stored outside private.location_samples, or echoed back.
@@ -40,6 +47,7 @@ import type { Handler, ServeOptions } from "../_shared/http.ts";
 import { requireIdempotencyKey, withIdempotency } from "../_shared/idempotency.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
 import { ok } from "../_shared/result.ts";
+import { sendBroadcasts, takeBroadcasts } from "../_shared/realtime.ts";
 import { parseBody } from "../_shared/validate.ts";
 import {
   attachSample,
@@ -85,9 +93,12 @@ export const handler: Handler = async (ctx) => {
       throw withLocationFallback(error);
     }
 
-    const result = RedeemSwipeRes.safeParse(raw);
+    // Committed. Strip the broadcasts before anything is parsed, returned or stored.
+    const { data, messages } = takeBroadcasts(raw);
+    const result = RedeemSwipeRes.safeParse(data);
     if (!result.success) throw new ApiError("internal_error", { cause: "redeem_offer shape" });
     await attachSample(ctx, loc.sampleId, user.id, { redemptionId: result.data.redemption_id });
+    if (!result.data.replayed) await sendBroadcasts(ctx, messages);
     return ok(result.data);
   });
 };

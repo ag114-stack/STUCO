@@ -78,5 +78,5 @@ The backend is built ([ADR-018](../decisions/adr/ADR-018-stage-f-edge-function-c
 * **Method C:** `reveal-code` (§7.3). A code already revealed is shown again without counting, after the same account, tier, live and location checks.
 * **Kill switches:** `kill_swipe_redemption` and `kill_code_reveal` are seeded off. Switching one on stops that method with `feature_disabled`, so staff fall back to method B.
 * **Retries:** a retried swipe or reveal returns the original code. A key reused for another offer → `idempotency_conflict`.
-* **Today's refusal code:** a swipe on a scan-only offer is refused with `swipe_disabled`; the decided code is `swipe_not_allowed` (D74), which lands with migration `0022` (OQ-GAP-82). The `both` setting is added in `0022` too; today the default `swipe` with `allow_swipe` on already behaves as A+B.
-* **Not built yet (Stage G):** `affiliate-click` (online links, `kill_affiliate`) and `undo`.
+* **Refusal code (Stage G, `0022`):** a swipe on a `staff_scan`-only offer is refused with `swipe_not_allowed` (D74; `swipe_disabled` is retired). `offers.redemption_mode` (`swipe`, `staff_scan`, `both`, `code`; default `both`) is the source of truth, and `check_method` keeps the detail (ADR-019, OQ-GAP-82). The broadcasts that follow a redemption are sent by the Edge Function after the RPC has committed, never from SQL (D75).
+* **Built in Stage G:** `affiliate-click` (online links, `kill_affiliate`; API Part 2 §7.4) and `undo` (§7.5).

@@ -18,6 +18,10 @@
 //   - the test environment (testing/env.ts; override with `{ env: { NAME: "value" | null } }`),
 //   - the fetch stub (`t.net`) with the Supabase fake (`t.db`) registered on it,
 //   - console capture (`t.logs`; set `{ printLogs: true }` while debugging),
+//   - nothing for Sentry: SENTRY_DSN is unset by default, so captures are no-ops. To test a
+//     capture, pass `{ env: { SENTRY_DSN: TEST_SENTRY_DSN } }`, call stubSentry(t.net) and read
+//     sentryEnvelopes(t.net); t.invoke waits for background Sentry sends before returning.
+//   - Realtime broadcasts are accepted by the fake (`t.db.broadcasts`; broadcastCalls(t.net)).
 // and clears the module caches (app_config, feature flags, settings, Stripe prices and client).
 
 import type { RequestContext } from "../context.ts";
@@ -26,6 +30,7 @@ import { resetBillingPriceCache } from "../billing-sync.ts";
 import { resetFlagCache } from "../flags.ts";
 import { createHandler, type Handler, type ServeOptions } from "../http.ts";
 import { IDEMPOTENCY_WAIT } from "../idempotency.ts";
+import { flushSentry } from "../sentry.ts";
 import { resetSettingCache } from "../settings.ts";
 import { resetStripeClient } from "../stripe.ts";
 import { useTestEnv } from "./env.ts";
@@ -142,6 +147,7 @@ export function createTestHarness(options: TestHarnessOptions = {}): TestHarness
       const before = (logs ?? noLogs).lines.length;
       const response = await createHandler(serveOptions, handler)(req);
       const text = await response.text();
+      await flushSentry();
       const body: unknown = text === "" ? null : JSON.parse(text);
       const envelope = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
       const lines = (logs ?? noLogs).lines.slice(before).flatMap((line) => {

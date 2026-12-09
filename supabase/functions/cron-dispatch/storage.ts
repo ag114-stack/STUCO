@@ -23,8 +23,11 @@ import type { RequestContext } from "../_shared/context.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
 import { errorCode, parseRpc } from "./common.ts";
 
-/** Buckets that hold personal files (database.md retention table; 0021 storage_deletions CHECK). */
-export const PERSONAL_BUCKETS = ["case-attachments", "id-photos"] as const;
+/**
+ * Buckets that hold personal files (database.md retention table; storage_deletions CHECK, widened
+ * in 0022 for `exports`: admin data-export files, INF-20).
+ */
+export const PERSONAL_BUCKETS = ["case-attachments", "id-photos", "exports"] as const;
 /** Pending objects handled per sweep (svc_pending_storage_deletions default). */
 export const STORAGE_BATCH = 200;
 /** Report photos queued per retention run (svc_queue_retention_storage default). */

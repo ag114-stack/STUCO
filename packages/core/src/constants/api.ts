@@ -41,6 +41,14 @@ export const INSTALLATION_HEADER_FUNCTIONS = [
   "affiliate-click",
 ] as const;
 
+/**
+ * Guest endpoints that accept `X-Stuco-Installation` without requiring it: the web has no
+ * installation ID and sends a session ID in the same header, or nothing (ruling R26). When the
+ * header is valid it scopes the guest `Idempotency-Key` and the installation rate limit.
+ * Source: API Part 1 §1.3 ("guest endpoints (`waitlist-join`)"), §1.6.
+ */
+export const INSTALLATION_HEADER_OPTIONAL_FUNCTIONS = ["waitlist-join"] as const;
+
 /** API version for v1.0 (`X-Stuco-Api`). Source: API Part 1 §1.3, §1.4 (decision A5). */
 export const API_VERSION = "2026-05";
 
@@ -72,6 +80,39 @@ export function isValidIdempotencyKey(value: unknown): value is string {
     value.length >= IDEMPOTENCY_KEY_MIN_LENGTH &&
     value.length <= IDEMPOTENCY_KEY_MAX_LENGTH
   );
+}
+
+/**
+ * A same-key, same-body request that finds the key claimed waits this long for the first
+ * request's stored result before answering 409 `idempotency_conflict` with
+ * `details.in_progress`. Source: API Part 1 §1.6 (8 s; D75, OQ-GAP-81).
+ */
+export const IDEMPOTENCY_IN_FLIGHT_WAIT_MS = 8000;
+
+/**
+ * A claim older than this (a crashed worker) is taken over by the next request.
+ * Source: API Part 1 §1.6 (5 min; D75); 0021 `svc_idempotency_claim` (`interval '5 minutes'`).
+ */
+export const IDEMPOTENCY_STALE_CLAIM_SECONDS = 300;
+
+/**
+ * `invokeEdge` waits before retrying an in-progress 409, always with the **same**
+ * Idempotency-Key. Source: API Part 1 §1.6 ("up to 3 times, after 1 s, 2 s and 4 s"; D75).
+ */
+export const IDEMPOTENCY_IN_PROGRESS_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
+
+/** Shown when the in-progress retries run out (founder decisions 2026-12-08 §3.2; D75). */
+export const STILL_WORKING_MESSAGE = "Still working, check back in a moment.";
+
+/**
+ * True for the 409 `idempotency_conflict` that means "the first request with this key is still
+ * running" (`details.in_progress = true`). It is not final: retry with the same key (§1.6).
+ */
+export function isInProgressConflict(error: {
+  readonly code?: string | null;
+  readonly details?: Readonly<Record<string, unknown>> | null;
+}): boolean {
+  return error.code === "idempotency_conflict" && error.details?.["in_progress"] === true;
 }
 
 /** Page size: default and maximum 30 (INF-11). Source: API Part 1 §1.7. */

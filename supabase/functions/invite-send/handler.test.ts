@@ -1,4 +1,4 @@
-// Tests for `invite-send` (API Part 2 §9.5), claim_business only in Bath Lite.
+// Tests for `invite-send` (API Part 2 §9.5): manager (owner) and claim_business (admin) kinds.
 
 import { assert, assertEquals, assertExists } from "@std/assert";
 import { createTestHarness, sqlError, type TestHarness } from "../_shared/testing/mod.ts";
@@ -32,7 +32,7 @@ Deno.test("invite-send: claim by email via the service RPC; no link returned", a
   const admin = t.db.addUser({ aal: "aal2", adminRole: "sales" });
   const res = await t.invoke(options, handler, { body: claim(), user: admin });
   assertEquals(res.status, 201);
-  assertEquals(res.data, { invite_id: INVITE, expires_at: "2026-12-22T10:00:00+00:00", link: null });
+  assertEquals(res.data, { invite_id: INVITE, expires_at: "2026-12-22T10:00:00Z", link: null });
   const call = t.db.rpcCalls("svc_create_invite")[0];
   assertExists(call);
   assertEquals(call.role, "service");
@@ -43,6 +43,7 @@ Deno.test("invite-send: claim by email via the service RPC; no link returned", a
     p_email: EMAIL,
     p_branch_ids: [],
     p_days: null,
+    p_channel: "email",
   });
   assertEquals(res.logLine?.["entity_id"], BIZ);
   assertEquals(res.logLine?.["user_type"], "admin");
@@ -95,17 +96,20 @@ Deno.test("invite-send: non-admin, wrong role and aal1 admin are refused before 
   assertEquals(t.db.rpcCalls("svc_create_invite").length, 0);
 });
 
-Deno.test("invite-send: manager, owner_handover and join_brand are switched off in Bath Lite", async () => {
-  using t = createTestHarness();
-  setup(t);
-  const owner = t.db.addUser();
-  for (const kind of ["manager", "owner_handover", "join_brand"]) {
-    const res = await t.invoke(options, handler, { body: { kind, business_id: BIZ }, user: owner });
-    assertEquals(res.status, 403, kind);
-    assertEquals(res.error?.code, "feature_disabled");
-  }
-  assertEquals(t.db.rpcCalls("svc_create_invite").length, 0);
-});
+Deno.test(
+  "invite-send: owner_handover and join_brand stay P1b (403 feature_disabled before validation)",
+  async () => {
+    using t = createTestHarness();
+    setup(t);
+    const owner = t.db.addUser();
+    for (const kind of ["owner_handover", "join_brand"]) {
+      const res = await t.invoke(options, handler, { body: { kind, business_id: BIZ }, user: owner });
+      assertEquals(res.status, 403, kind);
+      assertEquals(res.error?.code, "feature_disabled");
+    }
+    assertEquals(t.db.rpcCalls("svc_create_invite").length, 0);
+  },
+);
 
 Deno.test("invite-send: validation failures are 422", async () => {
   using t = createTestHarness();
@@ -147,21 +151,15 @@ Deno.test("invite-send: 20 per hour per business", async () => {
   assert([...t.db.rateLimitHits.keys()].some((k) => k.startsWith("invite-send:business:")));
 });
 
-Deno.test("invite-send: unknown or deleted business is 404 before SQL", async () => {
-  using t = createTestHarness();
-  setup(t);
-  const admin = t.db.addUser({ aal: "aal2", adminRole: "sales" });
-  t.db.setTable("businesses", [{ id: BIZ, deleted_at: "2026-12-01T00:00:00Z" }]);
-  const res = await t.invoke(options, handler, { body: claim(), user: admin });
-  assertEquals(res.status, 404);
-  assertEquals(res.error?.code, "not_found");
-  assertEquals(t.db.rpcCalls("svc_create_invite").length, 0);
-});
-
 Deno.test("invite-send: SQL refusals keep their catalogue codes", async () => {
   for (const [code, status] of [
     ["not_allowed", 403],
     ["mismatched_business", 422],
+    ["not_found", 404],
+    ["already_claimed", 409],
+    ["already_member", 409],
+    ["invalid_kind", 422],
+    ["validation_failed", 422],
   ] as const) {
     using t = createTestHarness();
     setup(t);
@@ -171,50 +169,12 @@ Deno.test("invite-send: SQL refusals keep their catalogue codes", async () => {
     const admin = t.db.addUser({ aal: "aal2", adminRole: "sales" });
     const res = await t.invoke(options, handler, { body: claim(), user: admin });
     assertEquals([res.status, res.error?.code], [status, code]);
+    // The Edge no longer reads the business or its owners: SQL decides (0022).
+    assertEquals(
+      t.db.calls.filter((c) => c.kind === "select" && c.name !== "admin_users" && c.name !== "app_config"),
+      [],
+    );
   }
-});
-
-Deno.test("invite-send: a business that already has an owner is 422 already_claimed before SQL", async () => {
-  using t = createTestHarness();
-  setup(t);
-  const admin = t.db.addUser({ aal: "aal2", adminRole: "sales" });
-  const owner = "99999999-9999-4999-8999-999999999999";
-  t.db.setTable("team_members", [
-    {
-      business_id: BIZ,
-      user_id: owner,
-      role: "owner",
-      removed_at: null,
-      accepted_at: "2026-12-01T00:00:00Z",
-    },
-  ]);
-  const res = await t.invoke(options, handler, { body: claim(), user: admin });
-  assertEquals([res.status, res.error?.code], [422, "already_claimed"]);
-  assertEquals(t.db.rpcCalls("svc_create_invite").length, 0);
-});
-
-Deno.test("invite-send: a removed or never-accepted owner does not block a claim invite", async () => {
-  using t = createTestHarness();
-  setup(t);
-  const admin = t.db.addUser({ aal: "aal2", adminRole: "sales" });
-  t.db.setTable("team_members", [
-    {
-      business_id: BIZ,
-      user_id: "99999999-9999-4999-8999-999999999999",
-      role: "owner",
-      removed_at: "2026-12-02T00:00:00Z",
-      accepted_at: "2026-12-01T00:00:00Z",
-    },
-    {
-      business_id: BIZ,
-      user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      role: "owner",
-      removed_at: null,
-      accepted_at: null,
-    },
-  ]);
-  const res = await t.invoke(options, handler, { body: claim(), user: admin });
-  assertEquals(res.status, 201);
 });
 
 Deno.test("invite-send: a bad WEB_URL fails closed before any invite is created", async () => {
@@ -229,3 +189,194 @@ Deno.test("invite-send: a bad WEB_URL fails closed before any invite is created"
   const email = await t.invoke(options, handler, { body: claim(), user: admin });
   assertEquals(email.status, 201);
 });
+
+// ---------- Stage G: manager invites (D63) and WhatsApp claims without an email (D64) ----------
+
+const BRANCH_A = "aaaaaaaa-0000-4000-8000-00000000000a";
+const manager = (over: Record<string, unknown> = {}) => ({
+  kind: "manager",
+  business_id: BIZ,
+  email: "Manager@Sally-Lunns.example",
+  all_branches: true,
+  ...over,
+});
+
+/** A user who is an accepted, not removed owner of BIZ (the Edge owner check reads this). */
+function addOwner(t: TestHarness, options: Parameters<TestHarness["db"]["addUser"]>[0] = {}) {
+  const owner = t.db.addUser(options);
+  t.db.setTable("team_members", [
+    ...t.db.table("team_members"),
+    {
+      business_id: BIZ,
+      user_id: owner.id,
+      role: "owner",
+      removed_at: null,
+      accepted_at: "2026-12-01T00:00:00Z",
+    },
+  ]);
+  return owner;
+}
+
+Deno.test(
+  "invite-send: owner invites a manager for all branches; no admin check, email channel",
+  async () => {
+    using t = createTestHarness();
+    setup(t);
+    const owner = addOwner(t, { claim: { roles: ["business_user"] } });
+    const res = await t.invoke(options, handler, { body: manager({ branch_ids: [BRANCH_A] }), user: owner });
+    assertEquals(res.status, 201);
+    assertEquals(res.data, { invite_id: INVITE, expires_at: "2026-12-22T10:00:00Z", link: null });
+    assertEquals(t.db.rpcCalls("svc_create_invite")[0]?.args, {
+      p_actor: owner.id,
+      p_kind: "manager",
+      p_business: BIZ,
+      p_email: "manager@sally-lunns.example",
+      p_branch_ids: [], // all branches
+      p_days: null,
+      p_channel: "email",
+    });
+    // No admin_users read and no admin rate limit for the owner path.
+    assertEquals(
+      t.db.calls.some((c) => c.kind === "select" && c.name === "admin_users"),
+      false,
+    );
+    assertEquals(
+      [...t.db.rateLimitHits.keys()].some((k) => k.startsWith("admin:")),
+      false,
+    );
+    t.logs.assertNotContains("manager@sally-lunns.example", TOKEN);
+  },
+);
+
+Deno.test("invite-send: manager for chosen branches; none chosen → 422 on branch_ids", async () => {
+  using t = createTestHarness();
+  setup(t);
+  const owner = addOwner(t);
+  const chosen = await t.invoke(options, handler, {
+    body: manager({ all_branches: false, branch_ids: [BRANCH_A] }),
+    user: owner,
+  });
+  assertEquals(chosen.status, 201);
+  assertEquals(t.db.rpcCalls("svc_create_invite")[0]?.args["p_branch_ids"], [BRANCH_A]);
+  const none = await t.invoke(options, handler, { body: manager({ all_branches: false }), user: owner });
+  assertEquals([none.status, none.error?.code], [422, "validation_failed"]);
+  assertExists((none.error?.details?.["fields"] as Record<string, string>)["branch_ids"]);
+  assertEquals(t.db.rpcCalls("svc_create_invite").length, 1);
+});
+
+Deno.test("invite-send: a staff device (anonymous) → 403 forbidden for every kind", async () => {
+  using t = createTestHarness();
+  setup(t);
+  const device = t.db.addUser({ isAnonymous: true, claim: { roles: ["staff_device"] } });
+  for (const body of [manager(), claim()]) {
+    const res = await t.invoke(options, handler, { body, user: device });
+    assertEquals([res.status, res.error?.code], [403, "forbidden"]);
+  }
+  assertEquals(t.db.rpcCalls("svc_create_invite").length, 0);
+});
+
+Deno.test(
+  "invite-send: manager SQL refusals pass through (not_allowed 403, already_member 409)",
+  async () => {
+    for (const [code, status] of [
+      ["not_allowed", 403],
+      ["already_member", 409],
+      ["mismatched_business", 422],
+    ] as const) {
+      using t = createTestHarness();
+      setup(t);
+      t.db.onRpc("svc_create_invite", () => {
+        throw sqlError(code);
+      });
+      const owner = addOwner(t);
+      const res = await t.invoke(options, handler, { body: manager(), user: owner });
+      assertEquals([res.status, res.error?.code], [status, code]);
+    }
+  },
+);
+
+Deno.test(
+  "invite-send: email claim without an email → 422; WhatsApp claim without one → 201 with link",
+  async () => {
+    using t = createTestHarness();
+    setup(t);
+    const admin = t.db.addUser({ aal: "aal2", adminRole: "sales" });
+    const noEmail = await t.invoke(options, handler, { body: claim({ email: undefined }), user: admin });
+    assertEquals([noEmail.status, noEmail.error?.code], [422, "validation_failed"]);
+    const key = crypto.randomUUID();
+    const body = claim({ email: undefined, channel: "whatsapp_link" });
+    const whatsapp = await t.invoke(options, handler, { body, user: admin, idempotencyKey: key });
+    assertEquals(whatsapp.status, 201);
+    assertEquals(
+      (whatsapp.data as { link: string }).link,
+      `https://staging.stuco.app/business/claim/${TOKEN}`,
+    );
+    const call = t.db.rpcCalls("svc_create_invite")[0];
+    assertEquals(call?.args["p_email"], null);
+    assertEquals(call?.args["p_channel"], "whatsapp_link");
+    const replay = await t.invoke(options, handler, { body, user: admin, idempotencyKey: key });
+    assertEquals(replay.meta?.replayed, true);
+    assertEquals((replay.data as { link: unknown }).link, null);
+    assertEquals(t.db.rpcCalls("svc_create_invite").length, 1);
+  },
+);
+
+Deno.test("invite-send: the rate limit is counted after a replay miss only", async () => {
+  using t = createTestHarness();
+  setup(t);
+  const owner = addOwner(t);
+  const key = crypto.randomUUID();
+  await t.invoke(options, handler, { body: manager(), user: owner, idempotencyKey: key });
+  await t.invoke(options, handler, { body: manager(), user: owner, idempotencyKey: key });
+  const hits = [...t.db.rateLimitHits.entries()].filter(([k]) => k.startsWith("invite-send:"));
+  assertEquals(
+    hits.map(([, n]) => n),
+    [1],
+  );
+});
+
+Deno.test(
+  "invite-send: manager kind from a non-owner → 403 not_allowed before the rate limit, never stored",
+  async () => {
+    using t = createTestHarness();
+    setup(t);
+    const owner = addOwner(t);
+    const student = t.db.addUser();
+    const teamManager = t.db.addUser({ claim: { roles: ["business_user"] } });
+    const removedOwner = t.db.addUser({ claim: { roles: ["business_user"] } });
+    t.db.setTable("team_members", [
+      ...t.db.table("team_members"),
+      {
+        business_id: BIZ,
+        user_id: teamManager.id,
+        role: "manager",
+        removed_at: null,
+        accepted_at: "2026-12-01T00:00:00Z",
+      },
+      {
+        business_id: BIZ,
+        user_id: removedOwner.id,
+        role: "owner",
+        removed_at: "2026-12-05T00:00:00Z",
+        accepted_at: "2026-12-01T00:00:00Z",
+      },
+    ]);
+    // Business ids are public: 25 refusals each (over the shared 20/h quota) must cost nothing.
+    for (const user of [student, teamManager, removedOwner]) {
+      for (let i = 0; i < 25; i += 1) {
+        const res = await t.invoke(options, handler, { body: manager(), user });
+        assertEquals([res.status, res.error?.code], [403, "not_allowed"]);
+      }
+    }
+    assertEquals(
+      [...t.db.rateLimitHits.keys()].filter((k) => k.startsWith("invite-send:")),
+      [],
+    );
+    assertEquals(t.db.rpcCalls("svc_create_invite").length, 0);
+    assertEquals(t.db.idempotency.size, 0);
+    // The owner's invite and sales' claim invite still go through.
+    assertEquals((await t.invoke(options, handler, { body: manager(), user: owner })).status, 201);
+    const admin = t.db.addUser({ aal: "aal2", adminRole: "sales" });
+    assertEquals((await t.invoke(options, handler, { body: claim(), user: admin })).status, 201);
+  },
+);

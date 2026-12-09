@@ -78,6 +78,9 @@ S1.{t}.{d}.{w}.{o}.{n}.{mac}
 | `affiliate-click` | 30 per minute per user |
 | `privacy-complaint-submit` | 10 per day per signed-in user; 20 per hour per IP when signed out, with CAPTCHA (D76, confirmed 2026-12-08). Never silently blocked: over the limit the form says "Email privacy@stuco.app instead" (D58) |
 | `appeal-submit` | 3 per day per user (D76, 2026-12-08; was a provisional 10) |
+| Stage G functions | `stamp-correct` 30 per hour per user; `student-device-revoke` 20 per hour per user; `team-remove` 30 and `branch-set-status` 20 per hour per business; `media-sign` 60 per hour per user; `admin-business-import` 5 real imports per day per admin; `data-export` 1 per person per day (in SQL). Provisional, marked "⚠️ To set" until the founder confirms (OQ-GAP-94): `waitlist-join` (20 per hour per user; guests 30 per hour per IP and 10 per hour per installation), `referral-attach` 5 per hour, anonymous `places-proxy` 120 per hour per IP, `duplicate_offer` 30 per hour |
+
+The full table, which `packages/core/src/constants/rate-limits.ts` is drift-tested against, is [API Part 1 §1.10](../api/edge-functions-part-1.md#110-rate-limits). On business-scoped limits (`team-remove`, `branch-set-status`, `invite-send` manager invites, `device-link-create`), the caller's right to act for the business is checked from the tables **before** the quota is counted, so a manager or stranger cannot use up an owner's quota (Stage G review).
 
 Until `TRUSTED_PROXY_HOPS` is verified on staging (OQ-GAP-64), per-user and per-device limits stay in place alongside every IP limit (D76).
 
@@ -92,12 +95,14 @@ Going over a limit returns **429** with `retry_after`, and the event is logged s
 | QR master encryption key | Supabase **Vault** | Read only inside a `SECURITY DEFINER` function | Yearly. `key_version` lets old secrets be re-encrypted gradually |
 | Supabase service role / secret key | Edge Function env (automatic), GitHub Actions (migrations only) | Founder, developer | On staff change |
 | Stripe secret key and webhook secret | Edge Function secrets | Founder | Yearly, or straight away if leaked |
-| Resend, Cloudinary secret, Google server key, PostHog personal key | Edge Function secrets | Founder, developer | Yearly |
+| Resend API key, Resend webhook secret (`RESEND_WEBHOOK_SECRET`), Cloudinary API secret, Google Places server key, PostHog personal key | Edge Function secrets | Founder, developer | Yearly |
 | `CRON_SHARED_SECRET`, `REVALIDATE_SECRET` | Edge secrets + Vercel env | — | Yearly |
 | EAS credentials, Apple and Google signing keys | EAS (managed) | Founder (account owner) | Per Apple and Google rules |
-| Public keys (Supabase anon/publishable, PostHog project key, Sentry DSN, Maps keys) | App config | Public | Maps keys **restricted** by bundle ID, SHA-1 and HTTP referrer |
+| Public keys (Supabase anon/publishable, PostHog project key, Sentry DSN, Maps keys) | App config; the Edge copies of the PostHog project key and the Sentry DSN (`POSTHOG_PROJECT_API_KEY`, `SENTRY_DSN`) are Edge Function secrets | Public | Maps keys **restricted** by bundle ID, SHA-1 and HTTP referrer |
 
 **Decided (D75, OQ-ARCH-08 closed):** hosted projects use Supabase's new **publishable** (`sb_publishable_…`) and **secret** (`sb_secret_…`) API keys. `assertPublishableKey` in `@stuco/api` accepts only `sb_publishable_…` keys and legacy anon JWTs, so a secret key can never be shipped in an app bundle (tightened in Stage G; OQ-VER-35 verifies the shapes on staging).
+
+**Gateway JWT check (Stage G).** Every Stage G Edge Function is registered with `verify_jwt: false` for compatibility with the new publishable and secret keys, which are not JWTs. Each one verifies its caller inside the function (`requireUser` / `requireAdmin` with `auth.getUser`, `optionalUser` plus CAPTCHA for guests, the `x-revalidate-secret` shared secret, or the Svix signature), and authorisation stays in SQL, so the gateway check was defence in depth only ([functions README](../../supabase/functions/README.md)).
 
 **Account hygiene:** every vendor account is **owned by the company email**, with 2FA turned on. The developer gets their own seat, never shared logins. Secrets are never put in code, PRs, chat or tickets, and `gitleaks` runs in CI.
 
@@ -135,6 +140,6 @@ Going over a limit returns **429** with `retry_after`, and the event is logged s
 | A07 Identification and authentication failures | Supabase Auth, OTP rate limits, MFA for admins, device limits, anonymous staff devices that can be revoked |
 | A08 Software and data integrity failures | Stripe webhook signatures, event IDs stored once, signed QR tokens, EAS code signing, protected `main` branch with required reviews, OTA limited to JS |
 | A09 Logging and monitoring failures | Audit log, structured Edge Function logs, Sentry, alerts (Part 3, §12) |
-| A10 Server-side request forgery | Edge Functions only call allow-listed hosts: Stripe (`api.stripe.com`), Resend (`api.resend.com`) and Expo Push (`exp.host`), both from `notify` only, PostHog EU (`eu.posthog.com`, person deletion from `cron-dispatch` only, D57, ADR-018 decision E), Cloudflare Turnstile (`challenges.cloudflare.com`, server-side CAPTCHA check, ADR-018 decision G), Cloudinary, Google and Vercel, plus the project's own Supabase API. No user-supplied URLs are fetched. Affiliate URLs are stored, never fetched |
+| A10 Server-side request forgery | Edge Functions only call allow-listed hosts: Stripe (`api.stripe.com`), Resend (`api.resend.com`) and Expo Push (`exp.host`), both from `notify` only, PostHog EU (`eu.posthog.com`, person deletion from `cron-dispatch` only, D57, ADR-018 decision E; `eu.i.posthog.com`, consent-gated capture from `_shared/analytics.ts` only), Cloudflare Turnstile (`challenges.cloudflare.com`, server-side CAPTCHA check, ADR-018 decision G), Google Places (`places.googleapis.com`, `places-proxy` only), Sentry (the DSN's host), the web app's revalidation route (`{WEB_URL}/api/revalidate`), plus the project's own Supabase API (including Realtime broadcast and Storage). Cloudinary uploads are signed locally, so no call goes to Cloudinary. No user-supplied URLs are fetched. Affiliate URLs are stored, never fetched |
 
 **Mobile (OWASP MASVS, summary):** secrets in Keychain or Keystore only. No personal data in logs, and Sentry scrubbing turned on. Certificate pinning is **not** used in P1 (it's operationally risky with managed vendors). Root and jailbreak and mock-location signals are recorded as fraud flags, never hard blocks (a mocked location is a fraud signal only, D75). Screens showing QR codes stay on with raised brightness and aren't cached in the app switcher (`expo-screen-capture` blurs them in the background, ⚠️ verify).

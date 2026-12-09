@@ -8,25 +8,25 @@ INF-06,F31,Security,Device checks,App+Backend,Should,P1,In Progress,• As in D0
 INF-07,F05,Data,Redemption records,Backend,Must,P1,Done,• Counted once • Location-confirmed flag
 INF-08,F23,Data,View counts,Backend,Must,P1,Not Started,• Once per hour
 INF-09,F19,Data,Event interest,Backend,Should,P1b,Not Started,• One per person
-INF-10,F16,Data,Affiliate tracking,Backend,Must,P1,Not Started,• Click IDs
+INF-10,F16,Data,Affiliate tracking,Backend,Must,P1,Done,• Click IDs
 INF-11,F32,Data,Results loaded in pages,Backend,Must,P1,Not Started,• 30 at a time
 INF-12,F32,Data,Product analytics,All,Must,P1,Not Started,"• No personal data • PostHog EU strict opt-in, default Off on web and mobile; only initialises after consent • Turning it off stops capture immediately • Identified only by analytics_id, never the Supabase user ID"
 INF-13,F12,Data,Content version storage,Backend,Must,P1,Not Started,• Every change saved
 INF-14,F34,Data,Reporting database,Backend,Should,P2,Not Started,• Separate copy for reporting
 INF-15,F32,Jobs,Scheduled jobs,Backend,Must,P1,Not Started,• Scheduled offers go live • Expiries • Renewals • Alerts on failure • Location purge every 5 minutes • Nightly referral decoupling and budget-queue expiry • Day-21 privacy complaint alert
 INF-16,F20,Jobs,Deep links,Backend,Must,P1,Not Started,"• Work even if the app is installed after tapping the link • stuco.app/r/{code} passes ?ref= into web sign-up via URL/session, no persistent cookie • App paths: Play Install Referrer / iOS paste, with manual code fallback"
-INF-17,F30,Privacy,Cookie banner,Web,Must,P1,Not Started,"• Equal-weight Accept all / Reject all / Customise • Only Strictly Necessary cookies before consent; Preferences and Analytics Off by default • No referral or marketing cookies • Re-prompt every 12 months • Footer ""Cookie settings"" to withdraw • Covers business portal and partner pages (business/partner analytics consent on web)"
+INF-17,F30,Privacy,Cookie banner,Web,Must,P1,In Progress,"• Equal-weight Accept all / Reject all / Customise • Only Strictly Necessary cookies before consent; Preferences and Analytics Off by default • No referral or marketing cookies • Re-prompt every 12 months • Footer ""Cookie settings"" to withdraw • Covers business portal and partner pages (business/partner analytics consent on web)"
 INF-18,F30,Privacy,Consent,All,Must,P1,Not Started,"• Policies always reachable • Marketing, analytics and waitlist consents unticked by default and logged in consent_records • Withdrawal takes effect immediately"
 INF-19,F30,Privacy,Location kept only briefly,Backend,Must,P1,Not Started,• 24 h maximum
-INF-20,F30,Privacy,Deletion and export,Backend,Must,P1,In Progress,• As in D05 • Deletion blocked with last_owner while the user is a business's only owner; the finalise job skips such users
+INF-20,F30,Privacy,Deletion and export,Backend,Must,P1,Done,• As in D05 • Deletion blocked with last_owner while the user is a business's only owner; the finalise job skips such users
 INF-21,"F30, F33",Privacy,Data protection laws,All,Must,P1 / P3,Not Started,"• UK GDPR, India DPDP, Swiss nFADP • DPA 2018 s. 164A complaints handled (INF-46) • PECR consent for cookies and marketing"
 INF-22,F30,Privacy,ID photo storage,Backend,Must,P2,Not Started,• Encrypted
 INF-23,F30,Privacy,Retention rules,Backend,Should,P1b,Not Started,• As in D50 • Raw swipe GPS hard-capped at ≤24 h in SQL • Privacy complaints deleted 24 months after closure • Financial records kept 6 years (no automatic deletion)
-INF-24,F32,Media,Images,Backend,Must,P1,Not Started,• Served from a CDN
+INF-24,F32,Media,Images,Backend,Must,P1,In Progress,• Served from a CDN
 INF-25,F33,Markets,"Languages, currencies, time zones",All,Must,P3,Not Started,• As in D53
 INF-26,F33,Markets,Payment providers,Backend,Must,P1 / P3,Not Started,• Stripe in P1
 INF-27,F24,Markets,Keep in sync with Stripe,Backend,Must,P1,In Progress,"• Each Stripe event processed once • Renewals via Subscription Schedule from launch + 12 months • Additions and Loyalty on invoiced immediately; removals and Loyalty off take effect at renewal • Discount set to 0 permanently on Free, closure or unpaid after retries"
-INF-28,F32,Operations,Monitoring and backups,All,Must,P1,Not Started,• As in D55
+INF-28,F32,Operations,Monitoring and backups,All,Must,P1,In Progress,• As in D55
 INF-29,F27,Operations,Sponsored placement system,Backend,Should,P2,Not Started,• Budget spread evenly
 INF-30,F32,Operations,Map costs,Backend,Should,P1,Not Started,• Caching
 INF-31,F32,Operations,Feature switches,All,Must,P1,Not Started,• Per city and per notification type
@@ -46,5 +46,5 @@ INF-44,"F07, F31",Security,Stamp and redemption fraud flags,Backend,Should,P1b,N
 INF-45,"F01, F31",Accounts,Login identities and linking,Backend,Must,P1,In Progress,"• Apple, Google, email • Same email merged • Unlink in Settings"
 INF-46,F30,Privacy,Data protection complaints mechanism (s. 164A DPA 2018),Web+Backend,Must,P1,In Progress,• /legal/privacy-complaint + email • 16+ wording • 30-day ack tracking
 INF-47,"F14, F30",Privacy,Automated referral link decoupling,Backend,Must,P1,Not Started,• Nightly pg_cron 04:15 UTC clears referrals.user_id & profiles.partner_id on settlement or 12 months max
-INF-48,"F14, F32",Jobs,Budget queue expiry,Backend,Must,P1b,Not Started,• Nightly pg_cron 04:30 UTC sets budget-held earnings unpaid 12 months after hold_until to expired_converted • Flags partner for priority non-cash reward
-INF-49,F32,Operations,"Error catalogue, shared Edge harness and health check",Backend,Must,P1,In Progress,"• ADR-017 • Every SQL/Edge error code catalogued with user copy ({min_age}) • _shared/ request, auth and error handling • /health for uptime monitoring • 426 forced-update check maps to INF-32 (harness, catalogue and health built in Stages E–F; full copy outstanding) • New codes from founder decisions 2026-12-08 §3.1: reauth_required, swipe_not_allowed, refund_window_closed, refund_not_eligible, branch_location_required, payload_too_large (413), university_email_in_use, login_email_in_use (split from email_in_use), plan_limit_locations, plan_limit_devices, plan_required, owner_unconfirmed (P1b)"
+INF-48,"F14, F32",Jobs,Budget queue expiry,Backend,Must,P1b,In Progress,• Nightly pg_cron 04:30 UTC sets budget-held earnings unpaid 12 months after hold_until to expired_converted • Flags partner for priority non-cash reward
+INF-49,F32,Operations,"Error catalogue, shared Edge harness and health check",Backend,Must,P1,Done,"• ADR-017 • Every SQL/Edge error code catalogued with user copy ({min_age}) • _shared/ request, auth and error handling • /health for uptime monitoring • 426 forced-update check maps to INF-32 (harness, catalogue and health built in Stages E–F; full copy outstanding) • New codes from founder decisions 2026-12-08 §3.1: reauth_required, swipe_not_allowed, refund_window_closed, refund_not_eligible, branch_location_required, payload_too_large (413), university_email_in_use, login_email_in_use (split from email_in_use), plan_limit_locations, plan_limit_devices, plan_required, owner_unconfirmed (P1b)"

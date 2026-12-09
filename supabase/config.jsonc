@@ -482,9 +482,15 @@
   // Secrets and env vars: docs/runbooks/environment-setup.md.
   // verify_jwt is chosen per function and commented. `true` makes the gateway refuse calls
   // without a valid Supabase JWT before the function runs (defence in depth: every function
-  // still verifies the caller itself with auth.getUser, _shared/auth.ts). `false` only where
-  // the caller cannot hold a JWT: providers (stripe-webhook), pg_cron (notify, cron-dispatch,
-  // health) and public forms (privacy-complaint-submit).
+  // still verifies the caller itself with auth.getUser, _shared/auth.ts). For Stage F
+  // functions, `false` only where the caller cannot hold a JWT: guest forms (waitlist-join, privacy-complaint-submit),
+  // providers (stripe-webhook, resend-webhook), internal secrets (revalidate-web) and pg_cron
+  // (notify, cron-dispatch, health).
+  // Every Stage G function is registered with `verify_jwt: false`: the gateway JWT check is
+  // off for compatibility with the new publishable (`sb_publishable_`) and secret
+  // (`sb_secret_`) API keys, which are not JWTs. Each one verifies its caller inside the
+  // function (_shared/auth.ts requireUser / requireAdmin / optionalUser, a shared secret or a
+  // Svix signature). Stage F entries keep their existing setting.
   "functions": {
     "health": {
       // `?time=1` is a public clock check (API Part 1 §6.4). The full check authenticates
@@ -523,6 +529,23 @@
       "verify_jwt": true,
       "import_map": "./functions/deno.json"
     },
+    "student-device-revoke": {
+      // Signed-in student, own devices only. Stage G: API Part 1 §4.8, Appendix A4.
+      // The caller is verified inside the function (_shared/auth.ts requireUser); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "referral-attach": {
+      // Signed-in student (not anonymous), once, within referral.attach_window_days.
+      // Stage G: Appendix A11, Part 1 §4.2 "Referral rule".
+      // The caller is verified inside the function (_shared/auth.ts requireUser); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
     "account-delete-cancel": {
       // Signed-in user in the 7-day grace period, Appendix A4.
       "enabled": true,
@@ -541,6 +564,14 @@
       "verify_jwt": true,
       "import_map": "./functions/deno.json"
     },
+    "affiliate-click": {
+      // Signed-in student (not anonymous). Stage G: API Part 2 §7.4.
+      // The caller is verified inside the function (_shared/auth.ts requireUser); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
     "scan": {
       // Staff device (anonymous session) or owner/manager, P1 §6.3.
       "enabled": true,
@@ -551,6 +582,24 @@
       // Staff device or owner/manager, P2 §7.2.
       "enabled": true,
       "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "undo": {
+      // Scanner: a staff device (its own actions only) or an owner/manager of the branch.
+      // Stage G: API Part 2 §7.5.
+      // The caller is verified inside the function (_shared/auth.ts requireUser); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "stamp-correct": {
+      // Owner, or a manager on their own branches; staff devices never. Stage G: API
+      // Part 2 §8.3.
+      // The caller is verified inside the function (_shared/auth.ts requireUser); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
       "import_map": "./functions/deno.json"
     },
     "business-signup": {
@@ -566,8 +615,36 @@
       "verify_jwt": true,
       "import_map": "./functions/deno.json"
     },
+    "places-proxy": {
+      // Signed-in user, including the anonymous wizard session; staff devices refused.
+      // Read only. Stage G: API Part 2 §9.2.
+      // The caller is verified inside the function (_shared/auth.ts requireUser); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "media-sign": {
+      // Signed-in business user or student (not anonymous); aal2 on the admin path.
+      // Stage G: API Part 2 §9.9.
+      // The caller is verified inside the function (_shared/auth.ts requireUser (requireAdmin on
+      // the admin path)); the gateway JWT check is off for compatibility with the new
+      // publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "offer-live-edit": {
+      // Owner, or a manager whose content scope covers every branch of the offer;
+      // staff devices never. Stage G: API Part 2 §9.13, §9.10.
+      // The caller is verified inside the function (_shared/auth.ts requireUser); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
     "invite-send": {
-      // aal2 admin only (super_admin, sales), claim_business only; every other kind
+      // manager: owner; claim_business: aal2 admin (super_admin, sales). Any other kind
       // answers feature_disabled in Bath Lite, P2 §9.5.
       "enabled": true,
       "verify_jwt": true,
@@ -579,8 +656,16 @@
       "verify_jwt": true,
       "import_map": "./functions/deno.json"
     },
+    "team-remove": {
+      // Owner only (D63; checked in SQL). Stage G: Appendix A3, Part 2 §9.7.
+      // The caller is verified inside the function (_shared/auth.ts requireUser); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
     "device-link-create": {
-      // Owner only (Bath Lite Flow 15; managers are LATER), P2 §9.8.
+      // Owner, or manager with devices scope (SQL decides the branch scope), P2 §9.8.
       "enabled": true,
       "verify_jwt": true,
       "import_map": "./functions/deno.json"
@@ -593,21 +678,83 @@
       "import_map": "./functions/deno.json"
     },
     "device-revoke": {
-      // Owner (Bath Lite Flow 15), or an aal2 super_admin/support admin, P2 §9.8.
+      // Owner, or manager with devices scope, or an aal2 super_admin/support admin, P2 §9.8.
       "enabled": true,
       "verify_jwt": true,
       "import_map": "./functions/deno.json"
     },
     "branch-create": {
-      // Owner or acting owner, P2 §9.6 (calls the internal billing-sync module, P3 §10.4).
+      // Owner, or aal2 super_admin/sales, P2 §9.6 (calls the internal billing-sync module,
+      // P3 §10.4).
       "enabled": true,
       "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "branch-set-status": {
+      // Owner (checked in SQL), or an aal2 super_admin/sales admin. Stage G: Appendix A3,
+      // Part 2 §9.6.
+      // The caller is verified inside the function (_shared/auth.ts requireUser / requireAdmin);
+      // the gateway JWT check is off for compatibility with the new publishable/secret API keys
+      // (header note).
+      "enabled": true,
+      "verify_jwt": false,
       "import_map": "./functions/deno.json"
     },
     "business-close": {
       // Owner, or an aal2 admin, Appendix A5.
       "enabled": true,
       "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "admin-business-create": {
+      // aal2 admin (super_admin, sales). Stage G: Appendix A6, Part 3 §11.5.
+      // The caller is verified inside the function (_shared/auth.ts requireAdmin); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "admin-business-import": {
+      // aal2 admin (super_admin, sales). Stage G: Appendix A6, Part 3 §11.5.
+      // The caller is verified inside the function (_shared/auth.ts requireAdmin); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "admin-city-launch-date": {
+      // aal2 admin (super_admin, sales). Stage G: API Part 3 §10.3, §11.6.
+      // The caller is verified inside the function (_shared/auth.ts requireAdmin); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "admin-restore": {
+      // aal2 admin (super_admin, moderator, sales). Stage G: API Part 3 §11.2, Appendix A6.
+      // The caller is verified inside the function (_shared/auth.ts requireAdmin); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "admin-owner-recovery": {
+      // aal2 super_admin only. Stage G: API Part 3 §11.5 "Owner recovery", founder
+      // decisions 2026-12-08 §2.10.
+      // The caller is verified inside the function (_shared/auth.ts requireAdmin); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "data-export": {
+      // aal2 admin (super_admin, support); every other caller gets feature_disabled
+      // (self-service export is P1b). Stage G: API Part 1 §4.9.
+      // The caller is verified inside the function (_shared/auth.ts requireUser then requireAdmin);
+      // the gateway JWT check is off for compatibility with the new publishable/secret API keys
+      // (header note).
+      "enabled": true,
+      "verify_jwt": false,
       "import_map": "./functions/deno.json"
     },
     "billing-loyalty-toggle": {
@@ -626,6 +773,16 @@
       // Called by Stripe, which sends no Supabase JWT. Authenticated inside the
       // function by the Stripe-Signature check on the raw body (P3 §10.2). Skips
       // maintenance and idempotency headers (documented exceptions).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "resend-webhook": {
+      // Called by Resend (through Svix), which sends no Supabase JWT. Skips maintenance
+      // and idempotency headers (provider event id instead). Stage G: Appendix A8, Part 3 §13.5.
+      // The caller is verified inside the function (Svix signature on the raw body,
+      // _shared/svix.ts); the gateway JWT check is off for compatibility with the new
+      // publishable/secret API keys (header note).
       "enabled": true,
       "verify_jwt": false,
       "import_map": "./functions/deno.json"
@@ -657,10 +814,27 @@
       "verify_jwt": false,
       "import_map": "./functions/deno.json"
     },
+    "waitlist-join": {
+      // Public: guests (email + CAPTCHA) and signed-in students. Stage G: Appendix A11.
+      // The caller is verified inside the function (_shared/auth.ts optionalUser; guests need
+      // CAPTCHA); the gateway JWT check is off for compatibility with the new publishable/secret
+      // API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
     "partner-apply": {
       // Signed-in user (B5), plus CAPTCHA, P3 §12.1.
       "enabled": true,
       "verify_jwt": true,
+      "import_map": "./functions/deno.json"
+    },
+    "partner-payout-details": {
+      // Partner lead (checked in SQL). Stage G: API Part 3 §12.3.
+      // The caller is verified inside the function (_shared/auth.ts requireUser); the gateway JWT
+      // check is off for compatibility with the new publishable/secret API keys (header note).
+      "enabled": true,
+      "verify_jwt": false,
       "import_map": "./functions/deno.json"
     },
     "notify": {
@@ -673,6 +847,16 @@
     "cron-dispatch": {
       // Internal: pg_cron via pg_net with x-cron-secret only (Appendix A1).
       // Never called by clients. Skips maintenance and idempotency headers.
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    },
+    "revalidate-web": {
+      // Internal: other server callers with x-revalidate-secret only; never clients.
+      // Stage G: Appendix A2, Part 3 §11.0.
+      // The caller is verified inside the function (x-revalidate-secret shared secret, constant-
+      // time compare); the gateway JWT check is off for compatibility with the new
+      // publishable/secret API keys (header note).
       "enabled": true,
       "verify_jwt": false,
       "import_map": "./functions/deno.json"

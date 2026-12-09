@@ -53,9 +53,13 @@
 //      It NEVER throws: the branch already
 //      exists, and a Stripe outage must never block a business (§10.4) or turn a created
 //      branch into a retried, duplicated one.
-//    - Every Stripe write carries a deterministic idempotency key on the branch id, so a
-//      retried request can never charge the same location twice (integrations.md; Stage F
-//      security correction 5.2).
+//    - Every Stripe write carries a deterministic idempotency key on the branch id AND the
+//      claim number (`c{claim_no}`), so a retried request for the same claim can never charge
+//      the same location twice (integrations.md; Stage F security correction 5.2), while a new
+//      claim for the same branch (a re-claim after 'failed', or a reactivated paid branch whose
+//      slot was reused, review fix 9) is a new charge, never a replay of the old one's paid
+//      invoice (Stage G review 2, finding 2). A charging quote without a claim number is a
+//      contract break: refused before any Stripe write and recorded 'failed'.
 
 import { z } from "zod";
 import { SETTINGS } from "@stuco/core/constants/settings.ts";
@@ -394,8 +398,27 @@ export const BranchBillingQuote = z.object({
   subscription_id: z.uuid().nullable(),
   year1_start_at: z.string().nullable(),
   year1_end_at: z.string().nullable(),
+  /**
+   * The claim's number in `private.branch_billing_charges` (1 for the first claim, +1 on every
+   * re-claim of the same branch); null when this call opened no claim. Part of every location
+   * Stripe idempotency key, so each claim is its own charge (Stage G review 2, finding 2).
+   */
+  claim_no: z.number().int().min(1).nullable().optional(),
 });
 export type BranchBillingQuote = z.output<typeof BranchBillingQuote>;
+
+/**
+ * The Stripe key part naming this claim, `c{claim_no}`. A charging quote without one is a
+ * contract break: throw before any Stripe write (recorded 'failed', nothing taken), never fall
+ * back to a branch-only key that a re-claim would replay.
+ */
+export function claimKeyPart(quote: BranchBillingQuote): string {
+  const claim = quote.claim_no;
+  if (claim === null || claim === undefined) {
+    throw new ApiError("internal_error", { cause: "svc_branch_billing_quote claim_no" });
+  }
+  return `c${claim}`;
+}
 
 export interface BranchBillingResult {
   /** True when the Stripe update failed and the branch is flagged for the admin queue. */
@@ -447,6 +470,7 @@ async function chargeFpYear1Location(
     extra: { branch_id: quote.branch_id, stuco_kind: "location_change" },
   });
   const branch = quote.branch_id;
+  const claim = claimKeyPart(quote);
   const invoice = await stripeCall((stripe) =>
     stripe.invoices.create(
       {
@@ -459,7 +483,7 @@ async function chargeFpYear1Location(
         description: FP_LOCATION_DESCRIPTION,
         metadata,
       },
-      stripeRequestOptions("loc-invoice", branch),
+      stripeRequestOptions("loc-invoice", branch, claim),
     ),
   );
   const invoiceId = invoice.id;
@@ -474,7 +498,7 @@ async function chargeFpYear1Location(
         description: FP_LOCATION_DESCRIPTION,
         metadata,
       },
-      stripeRequestOptions("loc-item", branch),
+      stripeRequestOptions("loc-item", branch, claim),
     ),
   );
   if (invoice.status === "draft") {
@@ -482,13 +506,13 @@ async function chargeFpYear1Location(
       stripe.invoices.finalizeInvoice(
         invoiceId,
         { auto_advance: false },
-        stripeRequestOptions("loc-finalize", branch),
+        stripeRequestOptions("loc-finalize", branch, claim),
       ),
     );
   }
   progress.payAttempted = true;
   const paid = await stripeCall((stripe) =>
-    stripe.invoices.pay(invoiceId, {}, stripeRequestOptions("loc-pay", branch)),
+    stripe.invoices.pay(invoiceId, {}, stripeRequestOptions("loc-pay", branch, claim)),
   );
   if (paid.status !== "paid") throw new ApiError("stripe_error", { cause: "location_invoice_unpaid" });
 }
@@ -497,6 +521,7 @@ async function chargeFpYear1Location(
 async function raiseSubscriptionQuantity(quote: BranchBillingQuote, prices: PlanPrices): Promise<void> {
   const subscriptionId = quote.stripe_subscription_id;
   if (subscriptionId === null) throw new ApiError("internal_error", { cause: "stripe_subscription_missing" });
+  const claim = claimKeyPart(quote);
   const subscription = await stripeCall((stripe) => stripe.subscriptions.retrieve(subscriptionId));
   const extraItem = subscription.items.data.find((item) => item.price.id === prices.proExtra.id);
   const quantity = quote.extra_locations_required;
@@ -506,7 +531,7 @@ async function raiseSubscriptionQuantity(quote: BranchBillingQuote, prices: Plan
       stripe.subscriptionItems.update(
         extraItem.id,
         { quantity, proration_behavior: "always_invoice" },
-        stripeRequestOptions("loc-sub-item", quote.branch_id),
+        stripeRequestOptions("loc-sub-item", quote.branch_id, claim),
       ),
     );
     return;
@@ -520,7 +545,7 @@ async function raiseSubscriptionQuantity(quote: BranchBillingQuote, prices: Plan
         quantity,
         proration_behavior: "always_invoice",
       },
-      stripeRequestOptions("loc-sub-item", quote.branch_id),
+      stripeRequestOptions("loc-sub-item", quote.branch_id, claim),
     ),
   );
 }
@@ -622,6 +647,7 @@ export async function syncBranchBilling(ctx: RequestContext, branchId: string): 
           }),
           "loc-schedule",
           quote.branch_id,
+          claimKeyPart(quote),
         );
       }
     } else {
@@ -647,4 +673,335 @@ export async function syncBranchBilling(ctx: RequestContext, branchId: string): 
   const recorded = await setBranchBilling(ctx, branchId, false, paidExtra, "paid");
   if (!recorded) await setBranchBilling(ctx, branchId, true, paidExtra, "paid");
   return { billing_pending: !recorded, action: quote.action, amount_minor: amount };
+}
+
+// ---------- billing-sync: the launch date moved (ADM-31, D28; Part 3 §10.4) ----------
+//
+// `admin_set_city_launch_date` moves Year 1 of every Founding Partner in the city and queues a
+// row in `private.billing_schedule_shifts` for each renewal schedule recorded on them. The
+// renewal schedule must then start at the new `year1_end_at` (= launch + 12 months). The target
+// is always re-read from the subscription (`svc_pending_schedule_shifts`), never stored, so a
+// later move simply changes it. Callers: `admin-city-launch-date` (straight after the move,
+// one city, time-boxed) and the hourly `cron-dispatch` job `billing_schedule_shift` (retries).
+
+/**
+ * Rebuilds a schedule's phases for `subscriptionSchedules.update`, mapping every phase boundary
+ * through `shift` (Unix seconds → Unix seconds): the first phase's start and every phase's end
+ * (later starts follow the previous end). Items, discounts (the `fp_lifetime_30` coupon),
+ * metadata and automatic tax are carried over (Stripe resets omitted phase fields);
+ * `proration_behavior: none` on every phase. Shared by the Guarantee extension (6 calendar
+ * months, cron-dispatch/guarantee.ts) and the launch-date shift (a fixed number of seconds).
+ */
+export function rebuildPhases(
+  schedule: Stripe.SubscriptionSchedule,
+  shift: (unixS: number) => number,
+): Stripe.SubscriptionScheduleUpdateParams.Phase[] {
+  return schedule.phases.map((phase, index) => {
+    const discounts = (phase.discounts ?? []).flatMap(
+      (d): Stripe.SubscriptionScheduleUpdateParams.Phase.Discount[] => {
+        const coupon = stripeId(d.coupon as string | { id: string } | null);
+        if (coupon !== null) return [{ coupon }];
+        const discount = stripeId(d.discount as string | { id: string } | null);
+        return discount !== null ? [{ discount }] : [];
+      },
+    );
+    return {
+      items: phase.items.map((item) => {
+        const price = stripeId(item.price as string | { id: string } | null);
+        return { ...(price === null ? {} : { price }), quantity: item.quantity ?? 1 };
+      }),
+      ...(index === 0 ? { start_date: shift(phase.start_date) } : {}),
+      end_date: shift(phase.end_date),
+      ...(discounts.length > 0 ? { discounts } : {}),
+      ...(phase.metadata && Object.keys(phase.metadata).length > 0 ? { metadata: phase.metadata } : {}),
+      ...(phase.automatic_tax ? { automatic_tax: { enabled: phase.automatic_tax.enabled } } : {}),
+      proration_behavior: "none" as const,
+    };
+  });
+}
+
+/** `shifted`: Stripe updated; `already`: it already starts there; `not_editable`: started or empty. */
+export type ScheduleShiftOutcome = "shifted" | "already" | "not_editable";
+
+/** Within this many seconds of the target, a schedule counts as already moved (no write). */
+export const SCHEDULE_SHIFT_TOLERANCE_S = 60;
+
+/**
+ * Moves a not-started renewal schedule so its first phase starts at `targetStartIso`; every
+ * later phase boundary moves by the same number of seconds (rebuildPhases). Idempotency key
+ * `launch-shift:{schedule}:g{generation}:{current start unix}:{target unix}`: `generation` is
+ * the queue row's counter, bumped by `admin_set_city_launch_date` on every new move, so a retry
+ * of the same move replays while A→B→A→B within Stripe's 24 h key window is a fresh write each
+ * time (the body alone is identical for both A→B moves). After the write the schedule is
+ * re-read; one that does not start at the target throws `stripe_error`, so a replayed or
+ * ignored update is recorded `failed`, never `done`. Throws the scrubbed Stripe ApiError on
+ * failure, and `dependency_unavailable` (no write) when `writeDeadlineMs` has passed before the
+ * update would be sent.
+ */
+export async function shiftRenewalScheduleStart(
+  scheduleId: string,
+  targetStartIso: string,
+  generation: number,
+  /** Epoch ms after which the update must not be sent (the row's lease is about to lapse). */
+  writeDeadlineMs?: number,
+): Promise<ScheduleShiftOutcome> {
+  const targetS = unixSeconds(targetStartIso);
+  if (!Number.isFinite(targetS)) throw new ApiError("internal_error", { cause: "schedule shift target" });
+  if (!Number.isSafeInteger(generation) || generation < 0) {
+    throw new ApiError("internal_error", { cause: "schedule shift generation" });
+  }
+  const schedule = await stripeCall((stripe) => stripe.subscriptionSchedules.retrieve(scheduleId));
+  const first = schedule.phases[0];
+  if (!EDITABLE_SCHEDULE.has(schedule.status) || first === undefined) return "not_editable";
+  if (Math.abs(first.start_date - targetS) <= SCHEDULE_SHIFT_TOLERANCE_S) return "already";
+  const delta = targetS - first.start_date;
+  // Past the deadline another processor may soon lease the row for a newer move: writing now
+  // could land after its write and undo it (Stage G review 2, finding 3). Nothing was written.
+  if (writeDeadlineMs !== undefined && Date.now() > writeDeadlineMs) {
+    throw new ApiError("dependency_unavailable", { cause: "schedule shift lease lapsing" });
+  }
+  await stripeCall((stripe) =>
+    stripe.subscriptionSchedules.update(
+      scheduleId,
+      { phases: rebuildPhases(schedule, (s) => s + delta), proration_behavior: "none" },
+      stripeRequestOptions(
+        "launch-shift",
+        scheduleId,
+        `g${generation}`,
+        String(first.start_date),
+        String(targetS),
+      ),
+    ),
+  );
+  // Verify against Stripe's state, not the update response (a replay returns the cached body).
+  const after = await stripeCall((stripe) => stripe.subscriptionSchedules.retrieve(scheduleId));
+  const afterStart = after.phases[0]?.start_date;
+  if (afterStart === undefined || Math.abs(afterStart - targetS) > SCHEDULE_SHIFT_TOLERANCE_S) {
+    throw new ApiError("stripe_error", { cause: "schedule shift not applied" });
+  }
+  return "shifted";
+}
+
+/** `svc_pending_schedule_shifts(p_city, p_limit)` rows (0022 §C). */
+export const PendingScheduleShifts = z.array(
+  z.object({
+    id: z.number().int(),
+    business_id: z.string(),
+    subscription_id: z.string(),
+    stripe_schedule_id: z.string().regex(/^sub_sched_[A-Za-z0-9]{1,250}$/),
+    target_start_at: z.string().nullable(),
+    attempts: z.number().int(),
+    /** Bumped on every new move of this row (0022 §C); part of the Stripe idempotency key. */
+    generation: z.number().int().nonnegative(),
+  }),
+);
+
+/**
+ * `svc_begin_schedule_shift(p_id, p_generation)` result: null when the row is no longer pending,
+ * has moved to a newer generation, or is leased by another processor (skip it). Otherwise the
+ * row is now leased to this processor for `lease_seconds`, and `target_start_at` is re-read from
+ * the subscription at this moment, not taken from the (possibly stale) listing.
+ */
+const BegunScheduleShift = z
+  .object({
+    target_start_at: z.string().nullable(),
+    generation: z.number().int().nonnegative(),
+    lease_seconds: z.number().int().positive(),
+  })
+  .nullable();
+
+/**
+ * Worst case for one Stripe write (3 attempts of up to 20 s, plus back-off) and slack: the
+ * update is never sent later than this before the lease lapses.
+ */
+export const SCHEDULE_SHIFT_WRITE_MARGIN_MS = 90_000;
+
+export interface ScheduleShiftCounts {
+  /** Rows moved (or already at the target) and recorded `done`. */
+  readonly shifted: number;
+  /** Rows whose Stripe call or record failed; retried by the hourly job (5 attempts). */
+  readonly failed: number;
+  /** Rows Stripe no longer lets us edit (started schedule): recorded `skipped`. */
+  readonly skipped: number;
+  /**
+   * Rows listed but not attempted before the deadline, or found superseded or leased by another
+   * processor when begun (left pending for the hourly job).
+   */
+  readonly pending: number;
+  /** False when the pending list itself could not be read (nothing was attempted). */
+  readonly listed: boolean;
+}
+
+export interface ProcessScheduleShiftsOptions {
+  /** Only this city's businesses (admin-city-launch-date); all cities when omitted. */
+  readonly cityId?: string;
+  /** Rows to read at most (SQL caps it at 200). */
+  readonly limit: number;
+  /** Epoch milliseconds after which no further row is started. */
+  readonly deadlineMs?: number;
+}
+
+async function finishShift(
+  ctx: RequestContext,
+  id: number,
+  outcome: "done" | "failed" | "skipped",
+  errorCode: string | null,
+  generation: number,
+): Promise<boolean> {
+  try {
+    // p_generation: SQL ignores an outcome for an older generation (the launch date moved again
+    // after this row was listed), so a stale pass can never close the newer move.
+    await rpc(serviceClient(ctx), "svc_finish_schedule_shift", {
+      p_id: id,
+      p_outcome: outcome,
+      p_error_code: errorCode,
+      p_generation: generation,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Leases one row just before its Stripe write (Stage G review 2, finding 3). Returns null to
+ * skip it (superseded, done or leased elsewhere), or throws when the RPC itself fails.
+ */
+async function beginShift(
+  ctx: RequestContext,
+  id: number,
+  generation: number,
+): Promise<z.output<typeof BegunScheduleShift>> {
+  const parsed = BegunScheduleShift.safeParse(
+    await rpc(serviceClient(ctx), "svc_begin_schedule_shift", { p_id: id, p_generation: generation }),
+  );
+  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_begin_schedule_shift shape" });
+  if (parsed.data !== null && parsed.data.generation !== generation) return null;
+  return parsed.data;
+}
+
+/**
+ * Processes pending schedule moves: each row is leased with `svc_begin_schedule_shift` just
+ * before its Stripe write (skipped when it has been superseded by a newer move or is leased by
+ * another processor; the target is the one re-read there), moved with
+ * shiftRenewalScheduleStart, and recorded with `svc_finish_schedule_shift`, which clears the
+ * lease (`shifted`/`already` → done; `not_editable` → skipped; a Stripe error → failed with its
+ * catalogue code, never a message). The lease means a newer processor never writes a schedule
+ * an older one is still writing, so a stale target can never land after a newer move; a stale
+ * outcome is ignored by SQL and the row stays pending for the newer move (Stage G review 2,
+ * finding 3). A row whose begin or record fails stays pending in SQL and is counted as failed.
+ * Never throws.
+ */
+export async function processScheduleShifts(
+  ctx: RequestContext,
+  opts: ProcessScheduleShiftsOptions,
+): Promise<ScheduleShiftCounts> {
+  let rows: z.output<typeof PendingScheduleShifts>;
+  try {
+    const parsed = PendingScheduleShifts.safeParse(
+      await rpc(serviceClient(ctx), "svc_pending_schedule_shifts", {
+        p_city: opts.cityId ?? null,
+        p_limit: opts.limit,
+      }),
+    );
+    if (!parsed.success) return { shifted: 0, failed: 0, skipped: 0, pending: 0, listed: false };
+    rows = parsed.data;
+  } catch {
+    return { shifted: 0, failed: 0, skipped: 0, pending: 0, listed: false };
+  }
+
+  let shifted = 0;
+  let failed = 0;
+  let skipped = 0;
+  let attempted = 0;
+  let superseded = 0;
+  for (const row of rows) {
+    if (opts.deadlineMs !== undefined && Date.now() > opts.deadlineMs) break;
+    attempted += 1;
+    const begunAt = Date.now();
+    let begun: z.output<typeof BegunScheduleShift>;
+    try {
+      begun = await beginShift(ctx, row.id, row.generation);
+    } catch {
+      failed += 1; // nothing leased or written; the row stays pending
+      continue;
+    }
+    if (begun === null) {
+      superseded += 1;
+      continue;
+    }
+    if (begun.target_start_at === null) {
+      // No Year 1 end recorded: nothing to move to.
+      if (await finishShift(ctx, row.id, "skipped", null, row.generation)) skipped += 1;
+      else failed += 1;
+      continue;
+    }
+    let outcome: ScheduleShiftOutcome;
+    try {
+      outcome = await shiftRenewalScheduleStart(
+        row.stripe_schedule_id,
+        begun.target_start_at,
+        row.generation,
+        begunAt + begun.lease_seconds * 1000 - SCHEDULE_SHIFT_WRITE_MARGIN_MS,
+      );
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : "internal_error";
+      await finishShift(ctx, row.id, "failed", code, row.generation);
+      failed += 1;
+      continue;
+    }
+    const recorded = await finishShift(
+      ctx,
+      row.id,
+      outcome === "not_editable" ? "skipped" : "done",
+      null,
+      row.generation,
+    );
+    if (!recorded) failed += 1;
+    else if (outcome === "not_editable") skipped += 1;
+    else shifted += 1;
+  }
+  return { shifted, failed, skipped, pending: rows.length - attempted + superseded, listed: true };
+}
+
+// ---------- BP-106 flag off: manual location billing (business-team, OQ-SCOPE-24) ----------
+
+/** `svc_queue_branch_billing_manual` result (0022 business-team BT6). */
+const ManualBillingResult = z.object({
+  billing_pending: z.boolean(),
+  action: z.enum(["manual_invoice", "none"]),
+  amount_minor: z.number().int().min(0),
+  reason: z.string().nullable(),
+});
+
+/**
+ * What `branch-create` and `branch-set-status` (reactivation) call instead of syncBranchBilling
+ * while the P1b flag `location_billing_auto` is off (BP-106, OQ-SCOPE-24): the 0021 quote decides
+ * whether this branch adds a paid location and claims it, and SQL turns the claim into
+ * `manual_invoice`, so nothing can charge it automatically later and the branch stays
+ * `billing_pending` in the admin queue until `admin_settle_branch_billing`. **No Stripe call is
+ * made.** Never throws: on any failure the branch is flagged with
+ * `svc_set_branch_billing(branch, true, null, 'failed')`, as syncBranchBilling's quote-failure
+ * path does, and `billing_pending` is true. The caller sends the `admin:queue billing_pending`
+ * broadcast after this returns (D75).
+ */
+export async function queueManualBranchBilling(
+  ctx: RequestContext,
+  branchId: string,
+): Promise<BranchBillingResult> {
+  try {
+    const parsed = ManualBillingResult.safeParse(
+      await rpc(serviceClient(ctx), "svc_queue_branch_billing_manual", { p_branch: branchId }),
+    );
+    if (!parsed.success)
+      throw new ApiError("internal_error", { cause: "svc_queue_branch_billing_manual shape" });
+    const result = parsed.data;
+    if (result.reason === "business_closed") {
+      return { billing_pending: false, action: "business_closed", amount_minor: 0 };
+    }
+    return { billing_pending: result.billing_pending, action: "none", amount_minor: 0 };
+  } catch {
+    await setBranchBilling(ctx, branchId, true, null, "failed"); // no Stripe call was made
+    return { billing_pending: true, action: "unknown", amount_minor: 0 };
+  }
 }

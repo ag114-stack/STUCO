@@ -12,14 +12,14 @@
 //   2. withIdempotency (§1.6). A replay of a request that already ran returns the stored result
 //      here, before the rate limit, so a retry after a dropped connection is never refused with
 //      429 and never spends quota (CLAUDE.md rule 2).
-//   3. Rate limit `appeal-submit` per user (RATE_LIMITS; the number is provisional because
-//      Appendix A9 says "⚠️ To set") → 429 `rate_limited`. A 429 is never stored as the
+//   3. Rate limit `appeal-submit` per user (RATE_LIMITS: 3 per day, D76) → 429 `rate_limited`. A 429 is never stored as the
 //      idempotent result, so the same key can be retried once the window has passed.
 //   4. Validate the body (422 `validation_failed`).
-//   5. `public.svc_submit_appeal(p_actor, …)` (0021_api_support.sql §13) through the service
-//      client, with the verified user id as the actor. SQL decides:
-//        - who may appeal: business owner, or a manager with the reply-to-issues permission;
-//          partner lead (`not_allowed`; Appendix A9 lists `forbidden`. Not aliased here,
+//   5. `public.svc_submit_appeal(p_actor, …)` (0022 [SCC-5e], replacing 0021 §13) through the
+//      service client, with the verified user id as the actor. SQL decides:
+//        - who may appeal: business owner, or an Issues manager for a subject on their own
+//          branches (founder §2.3; a branch-less case or a strike without an offer is
+//          owner-only); partner lead (`not_allowed`; Appendix A9 lists `forbidden`. Not aliased here,
 //          ADR-017: the spec/SQL mismatch awaits a recorded decision, OQ-GAP-76). `appeal_exists`
 //          is now listed in Appendix A9;
 //        - business subjects for business appellants only, partner subjects for partners only
@@ -29,21 +29,25 @@
 //        - the 14-day window (`appeals.window_days`, capped at 14) → `appeal_window_closed`;
 //        - one open appeal per subject → `appeal_exists`;
 //        - `reply_due_at` = 10 working days (`appeals.reply_working_days`).
-//      It writes the audit row (`appeal.submit`), queues `appeal.received` and broadcasts to
-//      the admin queue.
-//   6. The result is validated and trimmed to the Appendix A9 response (the RPC also returns
+//      It writes the audit row (`appeal.submit`) and queues `appeal.received`. It no longer
+//      broadcasts from SQL (D75; integration rulings R4/R5, SCC-C2): it returns
+//      `_broadcasts` (`admin:queue` / `queue_changed` / `{ entity: "appeal", id }`).
+//   6. `_broadcasts` is stripped (takeBroadcasts) before anything parses or stores the result,
+//      then sent from here after the RPC has committed (sendBroadcasts; best effort, never
+//      fails the request). A replay never re-enters this action, so it never re-broadcasts.
+//   7. The result is validated and trimmed to the Appendix A9 response (the RPC also returns
 //      `decision_at`, which is not part of the contract).
 //
 // The appeal body is free text: it is never logged (the log line carries the appeal id only).
 
-import { z } from "zod";
-import { IsoDateTime, Uuid } from "@stuco/core/schemas/shared.ts";
+import { AppealSubmitReq, AppealSubmitRes } from "@stuco/core/schemas/cases.ts";
 import { requireUser } from "../_shared/auth.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
 import { ApiError } from "../_shared/errors.ts";
 import type { Handler, ServeOptions } from "../_shared/http.ts";
 import { withIdempotency } from "../_shared/idempotency.ts";
 import { enforceRateLimit } from "../_shared/rate-limit.ts";
+import { sendBroadcasts, takeBroadcasts } from "../_shared/realtime.ts";
 import { ok } from "../_shared/result.ts";
 import { parseBody } from "../_shared/validate.ts";
 
@@ -53,23 +57,8 @@ export const options = {
   clientVersion: true,
 } as const satisfies ServeOptions;
 
-/** Appendix A9 request. Not in @stuco/core yet (reported); mirrors the spec exactly. */
-export const AppealSubmitReq = z.object({
-  appellant_type: z.enum(["business", "partner"]),
-  appellant_id: Uuid, // businesses.id or partners.id
-  subject_type: z.enum(["case", "strike", "auto_pause", "earning", "partner_suspension"]),
-  subject_id: Uuid,
-  body: z.string().trim().min(1).max(10000),
-});
-export type AppealSubmitReq = z.infer<typeof AppealSubmitReq>;
-
-/** Appendix A9 response. `reply_due_at` is normalised to UTC `…Z` (Part 1 §1.8). */
-export const AppealSubmitRes = z.object({
-  appeal_id: Uuid,
-  status: z.literal("submitted"),
-  reply_due_at: IsoDateTime,
-});
-export type AppealSubmitRes = z.infer<typeof AppealSubmitRes>;
+// Appendix A9 schemas live in @stuco/core (schemas/cases.ts); re-exported for existing imports.
+export { AppealSubmitReq, AppealSubmitRes };
 
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
@@ -77,17 +66,20 @@ export const handler: Handler = async (ctx) => {
   return withIdempotency(ctx, { userId: user.id }, async () => {
     await enforceRateLimit(ctx, "appeal-submit", user.id);
     const body = await parseBody(ctx, AppealSubmitReq);
-    const raw = await rpc(serviceClient(ctx), "svc_submit_appeal", {
-      p_actor: user.id,
-      p_appellant_type: body.appellant_type,
-      p_appellant_id: body.appellant_id,
-      p_subject_type: body.subject_type,
-      p_subject_id: body.subject_id,
-      p_body: body.body,
-    });
+    const { data: raw, messages } = takeBroadcasts(
+      await rpc(serviceClient(ctx), "svc_submit_appeal", {
+        p_actor: user.id,
+        p_appellant_type: body.appellant_type,
+        p_appellant_id: body.appellant_id,
+        p_subject_type: body.subject_type,
+        p_subject_id: body.subject_id,
+        p_body: body.body,
+      }),
+    );
     const parsed = AppealSubmitRes.safeParse(raw);
     if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_submit_appeal shape" });
     ctx.log.entityId = parsed.data.appeal_id;
+    await sendBroadcasts(ctx, messages);
     const data: AppealSubmitRes = {
       appeal_id: parsed.data.appeal_id,
       status: parsed.data.status,

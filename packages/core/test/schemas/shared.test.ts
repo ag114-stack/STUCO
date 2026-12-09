@@ -9,10 +9,12 @@ import {
   GeoResult,
   HttpUrl,
   IsoDateTime,
+  IsoDateTimeZ,
   LocationFix,
   Money,
   OfferCard,
   RedemptionMethod,
+  RedemptionMode,
   RedemptionResult,
   StudentBadge,
   Tier,
@@ -25,6 +27,7 @@ import {
   CHECK_METHOD_VALUES,
   CONTENT_STATUS_VALUES,
   REDEMPTION_METHOD_VALUES,
+  REDEMPTION_MODE_VALUES,
   USE_FREQUENCY_VALUES,
   USER_TIER_VALUES,
 } from "../../src/domain/enums.ts";
@@ -39,6 +42,7 @@ describe("§3 enums are derived from domain (0001)", () => {
     ["Frequency", Frequency, USE_FREQUENCY_VALUES],
     ["ContentStatus", ContentStatus, CONTENT_STATUS_VALUES],
     ["RedemptionMethod", RedemptionMethod, REDEMPTION_METHOD_VALUES],
+    ["RedemptionMode", RedemptionMode, REDEMPTION_MODE_VALUES],
     ["GeoResult", GeoResult, GEO_RESULT_VALUES],
   ] as const)("%s", (_name, schema, values) => {
     expect(schema.options).toEqual([...values]);
@@ -57,6 +61,19 @@ describe("primitives", () => {
     expect(IsoDateTime.safeParse(NOW_PG).success).toBe(true);
     expect(IsoDateTime.safeParse("2027-09-20").success).toBe(false);
     expect(IsoDateTime.safeParse("yesterday").success).toBe(false);
+  });
+
+  it("IsoDateTimeZ accepts only UTC Z timestamps (Edge output, D75)", () => {
+    expect(IsoDateTimeZ.safeParse(NOW_Z).success).toBe(true);
+    expect(IsoDateTimeZ.safeParse("2027-09-20T11:02:07.412345Z").success).toBe(true);
+    expect(IsoDateTimeZ.safeParse(NOW_PG).success).toBe(false);
+    expect(IsoDateTimeZ.safeParse("2027-09-20T12:02:07+01:00").success).toBe(false);
+  });
+
+  it("OfferCard.redemption_mode is optional and closed", () => {
+    expect(OfferCard.safeParse({ ...OFFER_CARD, redemption_mode: "both" }).success).toBe(true);
+    expect(OfferCard.safeParse({ ...OFFER_CARD, redemption_mode: "offer_scan" }).success).toBe(false);
+    expect(OfferCard.safeParse(OFFER_CARD).success).toBe(true);
   });
 
   it("HttpUrl rejects non-http schemes", () => {

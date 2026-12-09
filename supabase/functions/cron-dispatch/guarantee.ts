@@ -40,6 +40,7 @@
 // extended subscriptions are no longer targets) and is the documented manual retry.
 
 import { z } from "zod";
+import { rebuildPhases } from "../_shared/billing-sync.ts";
 import type { RequestContext } from "../_shared/context.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
 import { type Stripe, stripeCall, stripeRequestOptions } from "../_shared/stripe.ts";
@@ -64,39 +65,15 @@ const toUnix = (date: Date) => Math.floor(date.getTime() / 1000);
 const fromUnix = (s: number) => new Date(s * 1000);
 const near = (a: number, b: number) => Math.abs(a - b) <= DATE_TOLERANCE_S;
 
-function idOf(value: string | { id: string } | null | undefined): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  return typeof value === "string" ? value : value.id;
-}
-
-/** Rebuilds the schedule's phases with every boundary moved by `months`. */
+/**
+ * Rebuilds the schedule's phases with every boundary moved by `months` (the phase rebuild
+ * itself is `rebuildPhases` in _shared/billing-sync.ts, shared with the launch-date shift).
+ */
 export function shiftedPhases(
   schedule: Stripe.SubscriptionSchedule,
   months: number,
 ): Stripe.SubscriptionScheduleUpdateParams.Phase[] {
-  const shift = (s: number) => toUnix(addMonthsUtc(fromUnix(s), months));
-  return schedule.phases.map((phase, index) => {
-    const discounts = (phase.discounts ?? []).flatMap(
-      (d): Stripe.SubscriptionScheduleUpdateParams.Phase.Discount[] => {
-        const coupon = idOf(d.coupon);
-        if (coupon !== undefined) return [{ coupon }];
-        const discount = idOf(d.discount);
-        return discount !== undefined ? [{ discount }] : [];
-      },
-    );
-    return {
-      items: phase.items.map((item) => {
-        const price = idOf(item.price);
-        return { ...(price === undefined ? {} : { price }), quantity: item.quantity ?? 1 };
-      }),
-      ...(index === 0 ? { start_date: shift(phase.start_date) } : {}),
-      end_date: shift(phase.end_date),
-      ...(discounts.length > 0 ? { discounts } : {}),
-      ...(phase.metadata && Object.keys(phase.metadata).length > 0 ? { metadata: phase.metadata } : {}),
-      ...(phase.automatic_tax ? { automatic_tax: { enabled: phase.automatic_tax.enabled } } : {}),
-      proration_behavior: "none" as const,
-    };
-  });
+  return rebuildPhases(schedule, (s) => toUnix(addMonthsUtc(fromUnix(s), months)));
 }
 
 type StepResult = "extended" | "failed";

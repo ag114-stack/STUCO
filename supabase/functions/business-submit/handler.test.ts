@@ -1,6 +1,7 @@
 // Tests for `business-submit` (API Part 2 §9.4).
 
 import { assertEquals, assertExists } from "@std/assert";
+import { normaliseTimestamps } from "@stuco/core/time/index.ts";
 import { createTestHarness, sqlError } from "../_shared/testing/mod.ts";
 import { handler, options } from "./handler.ts";
 
@@ -21,7 +22,7 @@ Deno.test("business-submit: happy path via the service RPC", async () => {
   const res = await t.invoke(options, handler, { body: { business_id: BIZ }, user: owner });
   assertEquals(res.status, 200);
   const { replayed: _r, ...expected } = SUBMITTED;
-  assertEquals(res.data, expected);
+  assertEquals(res.data, normaliseTimestamps(expected));
   const call = t.db.rpcCalls("svc_business_submit")[0];
   assertExists(call);
   assertEquals(call.role, "service");

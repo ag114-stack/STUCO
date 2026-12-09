@@ -17,8 +17,8 @@
 //          beyond CLOCK_SKEW_S).
 //      `iat` alone is NOT used: a token refresh issues a new `iat` without anyone signing in.
 //      Like auth.ts reading `aal`, the claims are read only from a token Auth has just verified
-//      and only to refuse, never to grant. Refusal: 422 `validation_failed` on `reauth_token`
-//      (no `reauth_*` code is catalogued yet; recorded as an open question). This runs BEFORE
+//      and only to refuse, never to grant. Refusal: 403 `reauth_required` (D74, ADR-019 §5).
+//      This runs BEFORE
 //      the idempotency layer, like the other caller checks, so a refusal is not stored and the
 //      app can retry the same action with a fresh token.
 //   4. withIdempotency (§1.6).
@@ -74,9 +74,6 @@ export const options = {
   clientVersion: true,
 } as const satisfies ServeOptions;
 
-/** Field message for a refused re-authentication. */
-const REAUTH_REFUSAL = "Log in again to confirm deleting your account.";
-
 export const AccountDeleteReq = z.object({
   reason: z.string().trim().max(500).optional(),
   reauth_token: ReauthToken,
@@ -113,7 +110,7 @@ async function signOutEverywhere(ctx: RequestContext, userId: string): Promise<v
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
   const body = await parseBody(ctx, AccountDeleteReq);
-  await requireFreshReauth(ctx, user.id, body.reauth_token, REAUTH_REFUSAL);
+  await requireFreshReauth(ctx, user.id, body.reauth_token);
   ctx.log.entityId = user.id;
 
   return withIdempotency(ctx, { userId: user.id }, async () => {

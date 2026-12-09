@@ -7,3 +7,4 @@ export * as domain from "./domain/index.ts";
 export * as flags from "./flags/index.ts";
 export * as qr from "./qr/index.ts";
 export * as schemas from "./schemas/index.ts";
+export * as time from "./time/index.ts";

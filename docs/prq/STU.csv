@@ -3,7 +3,7 @@ STU-01,F01,Sign-up,Short sign-up flow,App+Web,Must,P1,In Progress,• Under 60 s
 STU-02,F01,Sign-up,Email login with a one-time code,App+Web,Must,P1,Not Started,• Any email address • New accounts start as Member
 STU-03,"F01, F31",Sign-up,Code security,App+Web,Must,P1,Not Started,• Expires after 10 min • 5 wrong attempts lock for 15 min • Resend every 60 s
 STU-04,F01,Sign-up,Name and date of birth,App+Web,Must,P1,Not Started,• Minimum age 16 • Filled in from Apple or Google where possible
-STU-05,"F01, F14",Sign-up,Referral code,App+Web,Must,P1,Not Started,• URL/session on web sign-up (no persistent referral cookie) or typed manually • Invalid code never blocks sign-up (partner_applied: false) • Can be added once within 7 days if none recorded; never changed • Attribution notice shown • Decoupled per D38a
+STU-05,"F01, F14",Sign-up,Referral code,App+Web,Must,P1,In Progress,• URL/session on web sign-up (no persistent referral cookie) or typed manually • Invalid code never blocks sign-up (partner_applied: false) • Can be added once within 7 days if none recorded; never changed • Attribution notice shown • Decoupled per D38a
 STU-06,F01,Sign-up,Location permission screen,App,Must,P1,Not Started,"• Explains why first • ""Choose my city"" option"
 STU-07,"F01, F30",Sign-up,"Terms, marketing and analytics opt-in",App+Web,Must,P1,Not Started,• Version accepted is saved • Marketing box unticked by default • App analytics box unticked by default; PostHog only starts after opt-in (STU-83) • Consents logged in consent_records
 STU-08,F21,Sign-up,Choose interests,App,Should,P1b,Not Started,• Up to 5 • Can skip
@@ -34,11 +34,11 @@ STU-32,F03,Discovery,Discover rows,App,Must,P1,Not Started,• Order as in F03 �
 STU-33,F27,Discovery,Sponsored offers in the feed,App+Web,Must,P2,Not Started,• As in D44
 STU-34,F03,Discovery,18+ offers,App+Web,Must,P1,Not Started,• Hidden from under-18s
 STU-35,F29,Discovery,Hometown offers,App+Web,Should,P2,Not Started,• Row shown during holidays
-STU-36,F29,Discovery,Waitlist,App+Web,Should,P1,Not Started,• As in D51 • Launch-alert email needs an explicit unticked opt-in • Opt-in logged in consent_records (waitlist)
-STU-37,F29,Discovery,Suggest a business,App+Web,Should,P1,Not Started,• Goes to the leads list
-STU-38,F16,Discovery,Brands & Online,App+Web,Must,P1,Not Started,"• Tracked links • Not shown on the map • Header shows ""Ad · Affiliate link — STUCO may earn a commission at no extra cost to you"" • Same disclosure above every online offer button"
-STU-39,F04,Deals,Deal page,App+Web,Must,P1,Not Started,"• Layout and button states as in F04 • Limited counts and countdowns show ""Live count — not reserved; first N to redeem in store"" upfront, never behind a tap • Online offers show the affiliate disclosure above the button • 18+ offers DOB-gated"
-STU-40,F35,Deals,"Brand page, or combined page for one location",App+Web,Must,P1,Not Started,• Lists all locations
+STU-36,F29,Discovery,Waitlist,App+Web,Should,P1,In Progress,• As in D51 • Launch-alert email needs an explicit unticked opt-in • Opt-in logged in consent_records (waitlist)
+STU-37,F29,Discovery,Suggest a business,App+Web,Should,P1,In Progress,• Goes to the leads list
+STU-38,F16,Discovery,Brands & Online,App+Web,Must,P1,In Progress,"• Tracked links • Not shown on the map • Header shows ""Ad · Affiliate link — STUCO may earn a commission at no extra cost to you"" • Same disclosure above every online offer button"
+STU-39,F04,Deals,Deal page,App+Web,Must,P1,In Progress,"• Layout and button states as in F04 • Limited counts and countdowns show ""Live count — not reserved; first N to redeem in store"" upfront, never behind a tap • Online offers show the affiliate disclosure above the button • 18+ offers DOB-gated"
+STU-40,F35,Deals,"Brand page, or combined page for one location",App+Web,Must,P1,In Progress,• Lists all locations
 STU-41,F20,Deals,Favourites,App+Web,Should,P1,Not Started,• Saving doesn't reserve the offer
 STU-42,F20,Deals,Follow,App,Should,P1,Not Started,• Follows the branch by default
 STU-43,F04,Deals,"""Online"" badge",App+Web,Should,P1,Not Started,• Not shown on the map • Stays on online offers alongside the affiliate disclosure
@@ -56,9 +56,9 @@ STU-54,—,—,Claimed offers in the wallet,—,—,—,Cancelled,No claiming (D
 STU-55,F21,Wallet,History,App,Should,P1,Not Started,"• ""Report a problem"" on each entry"
 STU-56,F21,Wallet,Quick feedback,App,Should,P1b,Not Started,• 👍/👎 • Only verified students on non-reversed redemptions • One rating per redemption • Enforced on the server
 STU-57,F28,Wallet,Apple and Google Wallet passes,App,Could,P3,Not Started,• ID and brand codes
-STU-58,F08,Reports,Report an issue,App+Web,Must,P1,Not Started,• Reasons • Details attached automatically
+STU-58,F08,Reports,Report an issue,App+Web,Must,P1,In Progress,• Reasons • Details attached automatically
 STU-59,F08,Reports,"""Store wouldn't accept this""",App,Must,P1,Not Started,• 2 taps • High priority
-STU-60,F08,Reports,My reports,App,Must,P1,Not Started,• Status and outcome
+STU-60,F08,Reports,My reports,App,Must,P1,In Progress,• Status and outcome
 STU-61,F22,Support,Help centre,App+Web,Should,P1,Not Started,• Searchable FAQ
 STU-62,F22,Support,Contact support,App+Web,Should,P1,Not Started,• Goes to the shared inbox • Privacy complaints signposted to the /legal/privacy-complaint form or email
 STU-63,F19,Events,Events tab,App,Must,P1b,Not Started,"• Shows ""Coming soon"" in P1"
@@ -69,7 +69,7 @@ STU-67,F22,Navigation,About page,Web,Could,P1,Not Started,• Public
 STU-68,F09,Navigation,Link to business sign-up,Web+App,Should,P1,Not Started,• Tracked link (UTM)
 STU-69,F21,Growth,App store rating prompt,App,Could,P1,Not Started,• After 3rd redemption • At most every 90 days
 STU-70,F01,Onboarding,First-run tips,App,Could,P1,Not Started,• 3 tips • Can skip
-STU-71,F35,Deals,Branch page,App+Web,Must,P1,Not Started,• Own web address and QR code
+STU-71,F35,Deals,Branch page,App+Web,Must,P1,In Progress,• Own web address and QR code
 STU-72,F05,Wallet,"""You're here"" card",App,Must,P1,Not Started,• Appears inside the branch area • Swipe from the card
 STU-73,F20,Deals,Follow one branch or all,App,Should,P1,Not Started,• Branch is the default
 STU-74,—,—,Swipe to collect a stamp,—,—,—,Cancelled,Stamps added by staff only (D14)
@@ -81,5 +81,5 @@ STU-79,F02,Status,"""I've started studying""",App+Web,Must,P1,Not Started,• Fo
 STU-80,F05,Wallet,Offer QR,App,Must,P1,Not Started,"• Personal to the student, the offer and the time • Changes every 30 s"
 STU-81,F05,Wallet,ID as proof of student status,App,Should,P1,Not Started,• Live screen or ID QR scan
 STU-82,"F21, F31",Security,Max 2 devices per verified account,App+Backend,Must,P1,In Progress,• Oldest device logged out • Device list in Settings
-STU-83,"F21, F30",Privacy,In-app analytics opt-in control,App,Must,P1,Not Started,• Default Off • Unticked opt-in at sign-up • Settings → Privacy toggle • PostHog only initialises when enabled • Logged in consent_records
+STU-83,"F21, F30",Privacy,In-app analytics opt-in control,App,Must,P1,In Progress,• Default Off • Unticked opt-in at sign-up • Settings → Privacy toggle • PostHog only initialises when enabled • Logged in consent_records
 STU-84,"F04, F06, F16",Deals,Consumer law & affiliate disclosures,App+Web,Must,P1,Not Started,"• Limited-quantity deals show ""Live count — not reserved; first N to redeem in store"" upfront • Online/affiliate offers show inline affiliate commission disclosure"

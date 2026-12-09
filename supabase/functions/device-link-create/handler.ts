@@ -1,6 +1,6 @@
-// `device-link-create` (API Part 2 §9.8; D10; ADR-007). PRQ: BA-02 · F11.
-// Bath Lite Flow 15: staff device linking is IN, **owner only at launch** (linking by a manager
-// is LATER).
+// `device-link-create` (API Part 2 §9.8; D10, D63; ADR-007). PRQ: BA-02, BP-81 · F11.
+// Bath Lite Flow 15: staff device linking is IN, for owners and, since Stage G (D63, managers IN),
+// for managers whose `devices` permission covers the branch.
 //
 // POST `{ branch_id, device_name, refresh_of? }` → 201 `{ nonce, expires_at, qr_payload,
 // branch_id, refresh_until }`, where `qr_payload = "stuco-link:1:{nonce}"`. The nonce is made by
@@ -11,12 +11,15 @@
 // Order:
 //   1. requireUser (401); anonymous sessions (staff devices) → 403 `not_allowed`.
 //   2. Validation (422).
-//   3. Owner check from the tables (service client): the branch must exist and not be deleted,
-//      and the caller must be an accepted, not removed `owner` team member of its business →
-//      otherwise 403 `not_allowed` (no hint whether the branch exists). SQL re-checks with
-//      `private.actor_can_manage_branch(…, 'devices')`, which would also let a manager in; the
-//      Edge check narrows that to owners for Bath Lite. It runs before the rate limit so a
-//      stranger cannot use up a business's quota.
+//   3. Scope check from the tables (service client): the branch must exist and not be deleted,
+//      and the caller must be an accepted, not removed owner of its business, or such a manager
+//      whose `can_manage_devices` switch is on and whose branches (`all_branches`, else
+//      `team_member_branches`) include this one → otherwise 403 `not_allowed` (no hint whether
+//      the branch exists). This mirrors `private.user_managed_branch_ids(…, 'devices')` (0013)
+//      only as a pre-filter: SQL still decides with `private.actor_can_manage_branch(…,
+//      'devices')` at step 6. It runs before the rate limit so neither a stranger nor a manager
+//      outside the devices scope can use up the business's quota (Stage G review, auth #1).
+//      (Stage F narrowed this to owners because managers did not exist yet; lifted under D63.)
 //   4. withIdempotency. A same-key retry of a stored opening or refresh is replayed and never
 //      counted again (CLAUDE.md rule 2); everything below runs inside the action.
 //   5. Rate limit: 10 per hour per business (RATE_LIMITS["device-link-create"]), counted once
@@ -96,11 +99,18 @@ export type DeviceLinkCreateRes = z.output<typeof DeviceLinkCreateRes>;
 const SvcLinkResult = z.object({ nonce: z.string().regex(/^[0-9a-f]{32,128}$/), expires_at: z.string() });
 
 const BranchRows = z.array(z.object({ business_id: z.uuid(), deleted_at: z.string().nullable().optional() }));
-const OwnerRows = z.array(
+
+const MemberRows = z.array(
   z.object({
-    role: z.string(),
+    role: z.enum(["owner", "manager"]),
+    all_branches: z.boolean().nullable().optional(),
+    can_manage_devices: z.boolean().nullable().optional(),
     removed_at: z.string().nullable().optional(),
     accepted_at: z.string().nullable().optional(),
+    team_member_branches: z
+      .array(z.object({ branch_id: z.uuid() }))
+      .nullable()
+      .optional(),
   }),
 );
 
@@ -116,8 +126,12 @@ async function selectRows<S extends z.ZodType>(
   return parsed.data;
 }
 
-/** The branch's business when the caller is an active owner of it; otherwise 403 `not_allowed`. */
-async function ownedBranchBusiness(ctx: RequestContext, userId: string, branchId: string): Promise<string> {
+/**
+ * The branch's business when the caller may link devices there (header step 3: an active owner,
+ * or an active manager with the devices switch whose branches include it); otherwise 403
+ * `not_allowed`. A pre-filter only: SQL decides the scope again.
+ */
+async function memberBranchBusiness(ctx: RequestContext, userId: string, branchId: string): Promise<string> {
   const svc = serviceClient(ctx);
   const branches = await selectRows(
     svc.from("branches").select("business_id, deleted_at").eq("id", branchId).is("deleted_at", null).limit(1),
@@ -126,22 +140,27 @@ async function ownedBranchBusiness(ctx: RequestContext, userId: string, branchId
   );
   const branch = branches.find((b) => (b.deleted_at ?? null) === null);
   if (branch === undefined) throw new ApiError("not_allowed");
-  const owners = await selectRows(
+  const members = await selectRows(
     svc
       .from("team_members")
-      .select("role, removed_at, accepted_at")
+      .select(
+        "role, all_branches, can_manage_devices, removed_at, accepted_at, team_member_branches(branch_id)",
+      )
       .eq("business_id", branch.business_id)
       .eq("user_id", userId)
-      .eq("role", "owner")
       .is("removed_at", null)
-      .limit(1),
-    OwnerRows,
+      .limit(5),
+    MemberRows,
     "team_members",
   );
-  const owner = owners.some(
-    (r) => r.role === "owner" && (r.removed_at ?? null) === null && (r.accepted_at ?? null) !== null,
+  const active = members.filter((m) => (m.removed_at ?? null) === null && (m.accepted_at ?? null) !== null);
+  const allowed = active.some(
+    (m) =>
+      m.role === "owner" ||
+      (m.can_manage_devices === true &&
+        (m.all_branches === true || (m.team_member_branches ?? []).some((b) => b.branch_id === branchId))),
   );
-  if (!owner) throw new ApiError("not_allowed");
+  if (!allowed) throw new ApiError("not_allowed");
   return branch.business_id;
 }
 
@@ -189,7 +208,7 @@ export const handler: Handler = async (ctx) => {
   const body = await parseBody(ctx, DeviceLinkCreateReq);
   ctx.log.entityId = body.branch_id;
 
-  const businessId = await ownedBranchBusiness(ctx, user.id, body.branch_id);
+  const businessId = await memberBranchBusiness(ctx, user.id, body.branch_id);
 
   return withIdempotency(ctx, { userId: user.id }, async () => {
     const nowMs = Date.now();

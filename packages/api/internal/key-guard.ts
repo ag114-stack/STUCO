@@ -3,14 +3,17 @@
 // shipped in any app").
 //
 // Every factory in packages/api runs the key it is given through `assertPublishableKey` before
-// using it. Accepted: a new-style `sb_publishable_…` key, or a legacy JWT whose `role` claim is
-// `anon`. Refused: `sb_secret_…` keys and any JWT carrying another role (the privileged role in
-// particular). Error messages never include the key itself.
+// using it. Accepted, and nothing else (founder decisions 2026-12-08 §3.2; OQ-ARCH-08): a
+// new-style `sb_publishable_…` key, or a legacy JWT whose `role` claim is `anon`. Refused:
+// `sb_secret_…` keys, any JWT carrying another role (the privileged role in particular) or no
+// role, and anything unrecognised. Error messages never include the key itself.
 
 /** Prefix of Supabase secret API keys, which must never reach an app or packages/api. */
 const SECRET_KEY_PREFIX = "sb_secret_";
 /** The only JWT role a legacy client key may carry. */
 const PUBLIC_JWT_ROLE = "anon";
+/** New-style publishable key: the prefix plus 8–200 URL-safe characters. */
+const PUBLISHABLE_KEY = /^sb_publishable_[A-Za-z0-9_-]{8,200}$/;
 
 const B64_VALUES: Readonly<Record<string, number>> = (() => {
   const table: Record<string, number> = {};
@@ -77,10 +80,15 @@ export function assertPublishableKey(key: unknown): asserts key is string {
       "Refusing a Supabase secret key: apps and packages/api accept publishable keys only (CLAUDE.md §3).",
     );
   }
+  if (PUBLISHABLE_KEY.test(key)) return;
   const role = jwtRole(key);
-  if (role !== undefined && role !== PUBLIC_JWT_ROLE) {
+  if (role === PUBLIC_JWT_ROLE) return;
+  if (role !== undefined) {
     throw new Error(
       "Refusing a privileged Supabase JWT key: apps and packages/api accept publishable keys only (CLAUDE.md §3).",
     );
   }
+  throw new Error(
+    "Unrecognised Supabase key: apps and packages/api accept publishable keys only (a new publishable key or a legacy anon JWT) (CLAUDE.md §3).",
+  );
 }

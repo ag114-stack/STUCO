@@ -22,11 +22,27 @@ export const MAX_ARRAY_PROP_ITEMS = 50;
 /** Open enums are lower snake_case tokens (§1 "Enums are lower snake_case strings"). */
 const ENUM_TOKEN = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 
+/**
+ * Who the event is about. `staff_device`: staff mode never sends analytics (D59), so only `S∅`
+ * system counters (which carry no identity) are built for it. `system`: no person; only `S∅`.
+ */
+export const CAPTURE_SUBJECTS = [
+  "student",
+  "business_user",
+  "partner_user",
+  "admin",
+  "staff_device",
+  "system",
+] as const;
+export type CaptureSubject = (typeof CAPTURE_SUBJECTS)[number];
+
 export interface CaptureContext extends ConsentState {
   /** Where the caller runs. `C` events are client-only; `S` and `S∅` are server-only (A2). */
   readonly runtime: "client" | "server";
+  /** Who the event is about (required, D59: staff devices never send). */
+  readonly subject: CaptureSubject;
   /**
-   * The person's `analytics_id` (0018) or `staff_{device_id}`. NEVER a user ID (A1, D59).
+   * The person's `analytics_id` (0018). NEVER a user ID (A1, D59).
    * Required for server `S` events. On the client it is optional: the PostHog SDK supplies the
    * identified or anonymous ID itself.
    */
@@ -56,7 +72,11 @@ export type AnalyticsIssue =
       readonly kind: "unknown_event" | "invalid_prop" | "unknown_prop";
       readonly reason: string;
     }
-  | { readonly key: string; readonly kind: "wrong_runtime" | "missing_distinct_id"; readonly reason: string };
+  | {
+      readonly key: string;
+      readonly kind: "wrong_runtime" | "missing_distinct_id" | "wrong_subject";
+      readonly reason: string;
+    };
 
 export class AnalyticsEventError extends Error {
   readonly event: string;
@@ -95,7 +115,8 @@ function schemaForProp(prop: PropSpec): z.ZodType {
           : z.string().max(64).regex(ENUM_TOKEN);
       break;
     case "string[]":
-      schema = z.array(z.string().max(MAX_STRING_PROP_LENGTH)).max(MAX_ARRAY_PROP_ITEMS);
+      // Free-form lists stay string[] (A11) but every item is a lower snake_case token (D69 P3).
+      schema = z.array(z.string().max(64).regex(ENUM_TOKEN)).max(MAX_ARRAY_PROP_ITEMS);
       break;
     case "uuid[]":
       schema = z.array(z.uuid()).max(MAX_ARRAY_PROP_ITEMS);
@@ -159,6 +180,9 @@ function reject(name: string, ctx: CaptureContext, issues: readonly AnalyticsIss
  * Order of checks:
  * 1. Unknown event name → throws in dev, dropped otherwise (§1: names must be in the catalogue).
  * 2. Dormant P2 event without `allowDormant` → dropped (§3.17).
+ * 2a. Staff-device subject with any event other than an `S∅` counter → dropped, never thrown:
+ *     staff mode simply never sends (D59).
+ * 2b. System subject with an event other than an `S∅` counter → throws in dev, dropped otherwise.
  * 3. Wrong runtime (a `C` event on the server, or an `S`/`S∅` event on the client) → throws in
  *    dev, dropped otherwise (A2: outcome events come from the server only).
  * 4. Consent gate → dropped unless `analyticsOptIn === true` (A8, D57, D59). Personless `S∅`
@@ -180,6 +204,14 @@ export function buildEvent<N extends EventName>(
   }
   if (spec.dormant === true && ctx.allowDormant !== true) return null;
 
+  const personless = spec.src === "S∅";
+  if (!personless && ctx.subject === "staff_device") return null;
+  if (!personless && ctx.subject === "system") {
+    return reject(name, ctx, [
+      { key: name, kind: "wrong_subject", reason: "only S∅ system counters may be sent without a person" },
+    ]);
+  }
+
   const expected = spec.src === null ? null : spec.src === "C" ? "client" : "server";
   if (expected !== null && expected !== ctx.runtime) {
     return reject(name, ctx, [
@@ -187,7 +219,6 @@ export function buildEvent<N extends EventName>(
     ]);
   }
 
-  const personless = spec.src === "S∅";
   if (!personless && !shouldCapture(ctx)) return null;
 
   if (!personless && ctx.runtime === "server" && ctx.distinctId === undefined) {

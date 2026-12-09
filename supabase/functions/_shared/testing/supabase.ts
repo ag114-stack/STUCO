@@ -15,6 +15,8 @@
 //     §20B; `status: null` is a pending claim) and svc_hit_rate_limit (real counting)
 //   - `GET  /rest/v1/{table}`         → rows set with setTable(), filtered by `col=eq.value`
 //     and `limit`; app_config, feature_flags (seeded defaults) and admin_users are pre-filled
+//   - `POST /realtime/v1/api/broadcast` → 202, messages recorded in `broadcasts` (service key
+//     only); setBroadcastFailure(503) or setBroadcastFailure("network") simulates an outage
 // An RPC with no handler answers PostgREST's "function not found" (→ 500 internal_error) and is
 // recorded in `unhandledRpcs`, so a test fails loudly instead of passing on a missing stub.
 // Each call records which key it used (`role`: service / user / anon) and the verified user,
@@ -87,6 +89,14 @@ export function fakeJwt(payload: Record<string, unknown>): string {
   return `${base64url({ alg: "HS256", typ: "JWT" })}.${base64url(payload)}.fakesignature`;
 }
 
+/** A message received by the fake Realtime broadcast endpoint. */
+export interface FakeBroadcast {
+  readonly topic: string;
+  readonly event: string;
+  readonly payload: Record<string, unknown>;
+  readonly private: boolean;
+}
+
 interface StoredIdempotency {
   readonly user: string | null;
   readonly hash: string;
@@ -102,6 +112,11 @@ export class FakeSupabase {
   readonly rateLimitHits = new Map<string, number>();
   /** Stored idempotent responses, keyed `${endpoint}|${key}`. */
   readonly idempotency = new Map<string, StoredIdempotency>();
+  /** Realtime messages accepted by the fake broadcast endpoint, in order. */
+  readonly broadcasts: FakeBroadcast[] = [];
+  /** Requests made to the broadcast endpoint (one per chunk), with the key role used. */
+  readonly broadcastRequests: { readonly role: FakeRole; readonly count: number }[] = [];
+  private broadcastFailure: number | "network" | null = null;
 
   private readonly rpcs = new Map<string, RpcHandler>();
   private readonly tables = new Map<string, Record<string, unknown>[]>();
@@ -202,6 +217,12 @@ export class FakeSupabase {
     return user;
   }
 
+  /** Makes the broadcast endpoint answer `status` (or fail like a network error); null restores it. */
+  setBroadcastFailure(failure: number | "network" | null): this {
+    this.broadcastFailure = failure;
+    return this;
+  }
+
   /** Makes Auth reject a user's token from now on (signed out, deleted). */
   revokeUser(user: TestUser): this {
     this.users.delete(user.jwt);
@@ -269,6 +290,17 @@ export class FakeSupabase {
         user_metadata: {},
         created_at: new Date(0).toISOString(),
       });
+    }
+    if (path === "/realtime/v1/api/broadcast" && req.method === "POST") {
+      const body = (await req.json()) as { messages?: FakeBroadcast[] };
+      const messages = Array.isArray(body.messages) ? body.messages : [];
+      this.broadcastRequests.push({ role, count: messages.length });
+      if (this.broadcastFailure === "network") throw new TypeError("fake: realtime unreachable");
+      if (this.broadcastFailure !== null)
+        return jsonResponse(this.broadcastFailure, { message: "fake failure" });
+      if (role !== "service") return jsonResponse(401, { message: "service key required" });
+      this.broadcasts.push(...messages);
+      return new Response(null, { status: 202 });
     }
     const rpc = /^\/rest\/v1\/rpc\/([a-z0-9_]+)$/.exec(path);
     if (rpc !== null && req.method === "POST") {

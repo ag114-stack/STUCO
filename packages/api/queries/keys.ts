@@ -28,6 +28,11 @@ export const queryKeys = {
     all: ["branch"] as const,
     detail: (branchId: string) => ["branch", branchId] as const,
   },
+  /** `['brand', brandId]`: brand page (`get_brand_page`); `brandId` is the business id. */
+  brand: {
+    all: ["brand"] as const,
+    detail: (brandId: string) => ["brand", brandId] as const,
+  },
   /** `['wallet', userId]`: the signed-in student's wallet. */
   wallet: {
     all: ["wallet"] as const,
@@ -78,8 +83,8 @@ const MINUTE = 60 * SECOND;
 
 /**
  * `staleTime` per data kind, in milliseconds. Source: docs/architecture/mobile.md §4.3 cache
- * rules table. Cases and business offer lists have no documented value, so they use the
- * TanStack Query default (0).
+ * rules table (one row per key; drift-tested) and founder decisions 2026-12-08 §3.2 (cases 30 s,
+ * business offer lists 30 s, brand page 5 min).
  */
 export const STALE_TIME_MS = {
   /** Feed / nearby: 60 s. */
@@ -90,8 +95,14 @@ export const STALE_TIME_MS = {
   wallet: 0,
   /** Punch cards: 0 s, always revalidate. */
   punch: 0,
-  /** Brand / branch pages: 5 min. */
+  /** Branch page: 5 min. */
   branch: 5 * MINUTE,
+  /** Brand page: 5 min. */
+  brand: 5 * MINUTE,
+  /** `['cases', 'mine']`: 30 s. */
+  cases: 30 * SECOND,
+  /** `['biz', id, 'offers', status]`: 30 s. */
+  biz: 30 * SECOND,
   /** Settings: 10 min. */
   settings: 10 * MINUTE,
   /** Flags: 10 min. */

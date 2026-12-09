@@ -29,7 +29,7 @@ select throws_ok(format('select tests.swipe(%L, %L)', tests.id('member'), tests.
                  'P0001', 'tier_locked', 'Member cannot redeem a students-only offer');
 select tests.make_offer('scan_only', p_method => 'offer_scan');
 select throws_ok(format('select tests.swipe(%L, %L)', tests.id('s2'), tests.id('scan_only')),
-                 'P0001', 'swipe_disabled', 'Swipe refused on a scan-only offer (rule R1)');
+                 'P0001', 'swipe_not_allowed', 'Swipe refused on a staff_scan offer (rule R1, D11; 0022)');
 select throws_ok(format('select tests.swipe(%L, %L, %L)', tests.id('s2'), tests.id('offer'), 'branch_other'),
                  'P0001', 'not_at_branch', 'Cannot redeem at a branch the offer is not valid at');
 

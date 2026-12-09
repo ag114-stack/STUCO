@@ -9,7 +9,7 @@
 // token of the user). Its fake here revokes every token of that user (fake-Auth users and
 // reauth tokens alike), so later `getUser` calls with them fail, as they do against GoTrue.
 
-import { assert, assertEquals } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import {
   createTestHarness,
   fakeJwt,
@@ -179,9 +179,10 @@ Deno.test(
     ];
     for (const reauth_token of refused) {
       const res = await t.invoke(options, handler, { body: { reauth_token }, user });
-      assertEquals(res.status, 422);
-      assertEquals(res.error?.code, "validation_failed");
-      assert("reauth_token" in (res.error?.details?.["fields"] as Record<string, string>));
+      assertEquals(res.status, 403);
+      assertEquals(res.error?.code, "reauth_required");
+      assertEquals(res.error?.message, "For your security, please sign in again to continue.");
+      assertEquals(res.error?.details, undefined);
     }
     assertEquals(t.db.rpcCalls("svc_request_account_deletion").length, 0);
     assertEquals(auth.signOuts.length, 0);
@@ -201,7 +202,9 @@ Deno.test("account-delete: a refused re-authentication can be retried with the s
     user,
     idempotencyKey: key,
   });
-  assertEquals(first.status, 422);
+  assertEquals(first.status, 403);
+  assertEquals(first.error?.code, "reauth_required");
+  assertEquals(t.db.idempotency.size, 0);
   const retry = await t.invoke(options, handler, {
     body: { reauth_token: reauth },
     user,

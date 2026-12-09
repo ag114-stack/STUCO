@@ -25,9 +25,14 @@
 //   6. The handler. It returns ok(data) → `{ data, meta: { request_id, server_time, replayed? } }`
 //      (§1.5), or a raw Response (webhooks), or throws. Thrown errors become the §1.5 error
 //      envelope; anything unexpected is 500 `internal_error` with only the request id.
+//      Every timestamp in `data` and in error `details` is sent as UTC `Z` with microseconds
+//      kept (D75; @stuco/core/time normaliseTimestamps). A replayed stored error keeps its
+//      stored status and carries `meta: { request_id, server_time, replayed: true }` next to
+//      `error` (D75; API Part 1 §1.5). A 5xx is reported to Sentry, scrubbed (sentry.ts).
 //   7. Exactly one structured log line (logger.ts, §1.11), whatever happened.
 
 import { API_VERSION_PATTERN, HEADERS, type MessageAudience } from "@stuco/core/constants/index.ts";
+import { normaliseTimestamps } from "@stuco/core/time/index.ts";
 import { enforceClientVersion, enforceMaintenance } from "./app-config.ts";
 import type { ClientApp, ClientInfo, RequestContext } from "./context.ts";
 import { corsHeaders, preflightResponse } from "./cors.ts";
@@ -35,6 +40,7 @@ import { isLocal } from "./env.ts";
 import { ApiError, errorBody, isServerError, toApiError } from "./errors.ts";
 import { CLIENT_PATTERN, logLocalDebug, logRequest } from "./logger.ts";
 import { isOk, type Ok } from "./result.ts";
+import { captureServerError } from "./sentry.ts";
 
 export type HttpMethod = "GET" | "POST";
 
@@ -118,7 +124,7 @@ export function successResponse(ctx: RequestContext, result: Ok, local: boolean)
     server_time: new Date().toISOString(),
     ...(result.replayed ? { replayed: true } : {}),
   };
-  return json(result.status, { data: result.data, meta }, headers);
+  return json(result.status, { data: normaliseTimestamps(result.data), meta }, headers);
 }
 
 /** Error envelope (§1.5). */
@@ -126,6 +132,10 @@ export function errorResponse(ctx: RequestContext, error: ApiError, local: boole
   const { status, body, headers: extra } = errorBody(error, ctx.requestId, ctx.audience);
   const headers = baseHeaders(ctx, local);
   for (const [k, v] of Object.entries(extra)) headers.set(k, v);
+  if (error.options.replayed === true) {
+    const meta = { request_id: ctx.requestId, server_time: new Date().toISOString(), replayed: true };
+    return json(status, { ...body, meta }, headers);
+  }
   return json(status, body, headers);
 }
 
@@ -166,7 +176,10 @@ export function createHandler(options: ServeOptions, handler: Handler): (req: Re
     } catch (thrown) {
       const error = toApiError(thrown);
       errorCode = error.code;
-      if (isServerError(error)) logLocalDebug(ctx, error.options.cause ?? thrown, local);
+      if (isServerError(error)) {
+        logLocalDebug(ctx, error.options.cause ?? thrown, local);
+        captureServerError(ctx, error, error.options.cause ?? thrown);
+      }
       response = errorResponse(ctx, error, local);
     }
     logRequest(ctx, { errorCode }, performance.now());

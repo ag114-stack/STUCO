@@ -1,6 +1,6 @@
 // Tests for `business-close` (API Appendix A5). RPCs, Auth admin and Stripe are stubbed.
 
-import { assert, assertEquals } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import {
   createTestHarness,
   fakeJwt,
@@ -292,7 +292,11 @@ Deno.test(
     t.db.setTable("subscriptions", [
       { business_id: BIZ, status: "active", stripe_subscription_id: "sub_1", stripe_schedule_id: null },
     ]);
-    t.db.setTable("staff_devices", [{ business_id: BIZ, auth_user_id: DEV1 }]);
+    // 0022 RF-S7: a device whose auth user was already deleted keeps its row with a null id.
+    t.db.setTable("staff_devices", [
+      { business_id: BIZ, auth_user_id: DEV1 },
+      { business_id: BIZ, auth_user_id: null },
+    ]);
     // The subscription was already cancelled at Stripe: no second cancel.
     const restore = failing(
       (req) => req.method === "GET" && req.url === `${API}/subscriptions/sub_1`,
@@ -447,8 +451,8 @@ Deno.test("business-close: the owner path needs a fresh re-authentication before
     fakeJwt({ sub: owner.id, amr: [{ method: "otp", timestamp: Math.floor(Date.now() / 1000) }] }), // Auth refuses it
   ]) {
     const res = await t.invoke(options, handler, { body: { ...adminBody, reauth_token }, user: owner });
-    assertEquals([res.status, res.error?.code], [422, "validation_failed"]);
-    assert("reauth_token" in (res.error?.details?.["fields"] as Record<string, string>));
+    assertEquals([res.status, res.error?.code], [403, "reauth_required"]);
+    assertEquals(res.error?.details, undefined);
   }
   assertEquals(t.db.rpcCalls("svc_close_business").length, 0);
   assertEquals(t.net.callsTo("api.stripe.com").length, 0);
@@ -462,7 +466,8 @@ Deno.test(
     using _ = t;
     const key = crypto.randomUUID();
     const refused = await t.invoke(options, handler, { body: adminBody, user: owner, idempotencyKey: key });
-    assertEquals([refused.status, refused.error?.code], [422, "validation_failed"]);
+    assertEquals([refused.status, refused.error?.code], [403, "reauth_required"]);
+    assertEquals(t.db.idempotency.size, 0);
     const res = await t.invoke(options, handler, { body, user: owner, idempotencyKey: key });
     assertEquals(res.status, 200);
     assertEquals(t.db.rpcCalls("svc_close_business").length, 1);

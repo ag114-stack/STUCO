@@ -12,7 +12,7 @@
 //      the per-user limit and the 60 s `verification_pending` rule in SQL are the limits relied on.
 //   4. Body: VerifyUniStartReq (trimmed, lower-cased, ≤ 254 characters, an email).
 //   5. `svc_start_uni_verification` (0021_api_support.sql §17, service role) decides: the best
-//      domain match (`dept.bath.ac.uk` → `bath.ac.uk`), `staff_domain`, `email_in_use`,
+//      domain match (`dept.bath.ac.uk` → `bath.ac.uk`), `staff_domain`, `university_email_in_use`,
 //      `verification_pending` (a pending code under 60 s old), `account_inactive`,
 //      `invalid_email`. It stores only the peppered hash of the code and queues the
 //      `verify.code` email for `notify` inside the same transaction (security correction 4.1).

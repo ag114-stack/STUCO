@@ -1,11 +1,12 @@
 // `scan` (API Part 1 §6.3, rewritten per ADR-016 and the Stage F security corrections 1.1–1.3,
-// 2.1–2.5; Part 1 §1.6, §1.10; BA-07, BA-08, BA-09, BA-10, INF-02; D04, D10; OQ-GAP-21,
-// OQ-GAP-22).
+// 2.1–2.5; Part 1 §1.6, §1.10; BA-07, BA-08, BA-09, BA-10, BA-18, INF-02; D04, D10; OQ-GAP-21,
+// OQ-GAP-22; Stage G 0022 training mode).
 //
 // POST, staff device (anonymous session linked by device-link-claim) or owner/manager phone.
 // Request `ScanReq` { branch_id, input: { kind: "qr", token } | { kind: "backup", code } };
 // response `ScanRes` { session_id, expires_at, token_type, student, options,
-// preselected_offer_id, max_stamps_per_scan } (StudentBadge: first name, tier, university; D04).
+// preselected_offer_id, max_stamps_per_scan, training } (StudentBadge: first name, tier,
+// university; D04).
 //
 // Server steps, in order:
 //   1. requireUser (401). The `scan` rate limit (60 per minute per scanner, keyed by the
@@ -57,6 +58,24 @@
 // `max_stamps_per_scan` is the business default (`businesses.stamps_per_scan_max`; templates may
 // set a lower one, enforced by add_stamps).
 //
+//
+// Training mode (BA-18; Part 2 §7.2 "Training mode"; F11). The fixed test QR
+// (`TRAINING_QR_TOKEN` from @stuco/core/qr, not in the `S1.` format, so it can never parse as a
+// real token) is recognised right after validation, before step 3:
+//   T1. `svc_assert_scanner` is NOT called (its active-branch rule would refuse the pending
+//       branches staff practise on); nothing about any student or device is read or consumed.
+//   T2. Inside the same optional idempotency as step 4: the `scan` rate limit (shared counter),
+//       then `svc_open_training_session(scanner, branch)`, which applies the scanner rules
+//       itself (linked staff device of THIS branch → else 403 `device_not_linked`; owner/manager
+//       of the branch → else 403 `not_allowed`; pending or active branch → else
+//       `not_at_branch`) and opens a session in `private.training_sessions` with a practice
+//       badge ("Sam") and the branch's real staff-scan offers (or one practice offer).
+//   T3. `max_stamps_per_scan` from the branch's business (read after the session opened).
+//   T4. Response: `training: true`, `token_type: "I"`, `preselected_offer_id: null`. The stored
+//       record is the minimal `StoredScan` plus `training: true`; a replay rebuilds it with
+//       `svc_training_session_replay` (same checks as `svc_scan_session_replay`).
+// Nothing a training session does is ever counted (see scan-action).
+//
 // Tokens, backup codes and student details are never logged; the log line carries the session
 // id (or branch id) only.
 
@@ -65,6 +84,7 @@ import {
   decodeDeviceSecret,
   parseBackupCode,
   parseToken,
+  TRAINING_QR_TOKEN,
   verifyBackupSuffix,
   verifyToken,
 } from "@stuco/core/qr/index.ts";
@@ -139,8 +159,20 @@ const StoredScan = z.object({
   expires_at: ScanRes.shape.expires_at,
   token_type: ScanRes.shape.token_type,
   preselected_offer_id: z.uuid().nullable(),
+  training: z.boolean().default(false),
 });
 type StoredScan = z.output<typeof StoredScan>;
+/** What a run returns for storing (`training` defaults to false). */
+type StoredScanIn = z.input<typeof StoredScan>;
+
+/** `svc_open_training_session` / `svc_training_session_replay` (0022, BA-18). */
+const TrainingSession = z.object({
+  session_id: z.uuid(),
+  expires_at: ScanRes.shape.expires_at,
+  training: z.literal(true),
+  student: StudentBadge,
+  options: Options,
+});
 
 /** A verified, consumed code: whose it is and how it was shown. */
 interface VerifiedCode {
@@ -254,7 +286,23 @@ async function maxStampsPerScan(ctx: RequestContext, businessId: string): Promis
   return row.data.stamps_per_scan_max;
 }
 
-function response(value: ScanResult): ScanResult {
+/** `businesses.stamps_per_scan_max` of a branch's business (training sessions have no scanner row). */
+async function branchMaxStamps(ctx: RequestContext, branchId: string): Promise<number> {
+  const { data, error } = await serviceClient(ctx)
+    .from("branches")
+    .select("business:businesses(stamps_per_scan_max)")
+    .eq("id", branchId)
+    .maybeSingle();
+  if (error) throw apiErrorFromPostgrest(error);
+  const row = z
+    .object({ business: z.object({ stamps_per_scan_max: z.number().int() }) })
+    .nullable()
+    .safeParse(data);
+  if (!row.success || row.data === null) throw new ApiError("internal_error", { cause: "branches shape" });
+  return row.data.business.stamps_per_scan_max;
+}
+
+function response(value: z.input<typeof ScanRes>): ScanResult {
   const parsed = ScanRes.safeParse(value);
   if (!parsed.success) throw new ApiError("internal_error", { cause: "scan response shape" });
   return parsed.data;
@@ -288,10 +336,71 @@ async function replayScan(
   return { ...ok(data), replayed: true };
 }
 
+/** Steps T1–T4: the test QR opens a training session (BA-18). */
+async function trainingScan(
+  ctx: RequestContext,
+  user: AuthedUser,
+  branchId: string,
+): Promise<Ok<ScanResult>> {
+  let full: ScanResult | null = null;
+  const build = async (raw: unknown, cause: string): Promise<ScanResult> => {
+    const session = TrainingSession.safeParse(raw);
+    if (!session.success) throw new ApiError("internal_error", { cause });
+    const data = response({
+      session_id: session.data.session_id,
+      expires_at: session.data.expires_at,
+      token_type: "I",
+      student: session.data.student,
+      options: session.data.options,
+      preselected_offer_id: null,
+      max_stamps_per_scan: await branchMaxStamps(ctx, branchId),
+      training: true,
+    });
+    ctx.log.entityId = data.session_id;
+    return data;
+  };
+  const run = async (): Promise<Ok<StoredScanIn>> => {
+    await enforceRateLimit(ctx, "scan", user.id);
+    const raw = await rpc(serviceClient(ctx), "svc_open_training_session", {
+      p_scanner: user.id,
+      p_branch: branchId,
+    });
+    full = await build(raw, "svc_open_training_session shape");
+    return ok({
+      session_id: full.session_id,
+      expires_at: full.expires_at,
+      token_type: full.token_type,
+      preselected_offer_id: null,
+      training: true,
+    });
+  };
+
+  const result =
+    ctx.req.headers.get(HEADERS.idempotencyKey) === null
+      ? await run()
+      : await withIdempotency(ctx, { userId: user.id }, run);
+  if (!result.replayed) {
+    if (full === null) throw new ApiError("internal_error", { cause: "training scan result missing" });
+    return ok(full);
+  }
+  const stored = StoredScan.safeParse(result.data);
+  if (!stored.success || !stored.data.training)
+    throw new ApiError("internal_error", { cause: "stored scan shape" });
+  const raw = await rpc(serviceClient(ctx), "svc_training_session_replay", {
+    p_session: stored.data.session_id,
+    p_scanner: user.id,
+  });
+  return { ...ok(await build(raw, "svc_training_session_replay shape")), replayed: true };
+}
+
 export const handler: Handler = async (ctx) => {
   const user = await requireUser(ctx);
   const body = await parseBody(ctx, ScanReq);
   ctx.log.entityId = body.branch_id;
+
+  if (body.input.kind === "qr" && body.input.token === TRAINING_QR_TOKEN) {
+    return trainingScan(ctx, user, body.branch_id);
+  }
 
   let scanner: ScannerInfo;
   try {
@@ -303,7 +412,7 @@ export const handler: Handler = async (ctx) => {
   }
 
   let full: ScanResult | null = null;
-  const run = async (): Promise<Ok<StoredScan>> => {
+  const run = async (): Promise<Ok<StoredScanIn>> => {
     // Counted after a replay miss, so a same-key retry of a stored scan never costs quota.
     await enforceRateLimit(ctx, "scan", user.id);
     // Read everything the response needs BEFORE the code is consumed, so a failed read can

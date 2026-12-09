@@ -10,8 +10,8 @@
 //        and leaves two-step login to the Edge layer (0017:41-46);
 //      - everyone else (the owner path) must send `reauth_token`, a fresh sign-in under
 //        5 minutes old, checked exactly as account-delete does (_shared/reauth.ts; Appendix A5
-//        "Owner only, with re-authentication"). Missing or stale → 422 `validation_failed` on
-//        `reauth_token`. Closing is irreversible (offers end, punch cards expire with no grace,
+//        "Owner only, with re-authentication"). Missing or stale → 403 `reauth_required`
+//        (D74, ADR-019 §5). Closing is irreversible (offers end, punch cards expire with no grace,
 //        the lifetime discount ends for good, billing is cancelled), so a stolen or long-lived
 //        session alone must not be enough. The token is part of the hashed body, so a retry
 //        with the same key sends the same token; once it is over 5 minutes old the app signs in
@@ -29,7 +29,8 @@
 //      An already closed business is a replay, not `already_closed` (Stage F synthesis: keep
 //      the SQL replay, CLAUDE.md rule 2).
 //   6. Clean-up outside the transaction:
-//      - every revoked staff device is signed out at once with `svc_sign_out_all(auth user)`
+//      - every revoked staff device is signed out at once (`cleanUpStaffDeviceUsers`,
+//        _shared/staff-devices.ts) with `svc_sign_out_all(auth user)`
 //        (0021 §20A, fn_integ #17: every session and refresh token deleted in SQL, so the
 //        device is out even while the Auth API is down), then its anonymous auth user is
 //        deleted (Auth admin API; a user already gone counts as done; deleting one also
@@ -45,7 +46,9 @@
 // the counts are 0 on a replay. `billing_cancelled` is true only when this call actually
 // cancelled at least one Stripe subscription or schedule (one Stripe reports as already ended
 // does not count).
-// Not done here: revalidate-web is deferred to Stage G.
+// Revalidation (Appendix A2, A5; Stage G): straight after the SQL step of a FIRST close (not an
+// SQL replay), the tags from `svc_revalidate_tags('business', id)` (brand, every branch, their
+// cities) are sent with _shared/revalidate.ts. Best effort: it never fails the close.
 // No rate limit is specified (core RATE_LIMITS note).
 
 import { z } from "zod";
@@ -59,11 +62,10 @@ import type { Handler, ServeOptions } from "../_shared/http.ts";
 import { withIdempotency } from "../_shared/idempotency.ts";
 import { ReauthToken, requireFreshReauth } from "../_shared/reauth.ts";
 import { ok } from "../_shared/result.ts";
+import { revalidateTags } from "../_shared/revalidate.ts";
+import { cleanUpStaffDeviceUsers } from "../_shared/staff-devices.ts";
 import { stripeCall, stripeRequestOptions } from "../_shared/stripe.ts";
 import { parseBody } from "../_shared/validate.ts";
-
-/** Field message for a refused re-authentication. */
-const REAUTH_REFUSAL = "Log in again to confirm closing your business.";
 
 export const options = {
   name: "business-close",
@@ -103,7 +105,8 @@ const SubscriptionIds = z.object({
   stripe_subscription_id: z.string().nullable(),
   stripe_schedule_id: z.string().nullable(),
 });
-const DeviceRow = z.object({ auth_user_id: Uuid });
+/** auth_user_id is null once the device's auth user was deleted (0022 RF-S7 keeps the row). */
+const DeviceRow = z.object({ auth_user_id: Uuid.nullable() });
 
 const CLOSING_ADMIN_ROLES = ["super_admin", "support"] as const;
 const STRIPE_ID = /^[A-Za-z0-9_]{1,100}$/;
@@ -147,36 +150,32 @@ async function leftovers(
   if (!subRows.success || !deviceRows.success)
     throw new ApiError("internal_error", { cause: "leftovers shape" });
   return {
-    devices: deviceRows.data.map((d) => d.auth_user_id),
+    devices: deviceRows.data.flatMap((d) => (d.auth_user_id === null ? [] : [d.auth_user_id])),
     subscriptions: subRows.data.flatMap((s) => (s.stripe_subscription_id ? [s.stripe_subscription_id] : [])),
     schedules: subRows.data.flatMap((s) => (s.stripe_schedule_id ? [s.stripe_schedule_id] : [])),
   };
 }
 
-/** `svc_sign_out_all` result (0021 §20A). */
-const SignOutAllResult = z.object({
-  sessions_revoked: z.number().int().min(0),
-  refresh_tokens_revoked: z.number().int().min(0),
-});
-
-/** Ends every session of a staff device's auth user in SQL (no Auth API dependency). */
-async function signOutDevice(ctx: RequestContext, userId: string): Promise<void> {
-  const parsed = SignOutAllResult.safeParse(
-    await rpc(serviceClient(ctx), "svc_sign_out_all", { p_user: userId }),
-  );
-  if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_sign_out_all shape" });
-}
-
-async function deleteDeviceUser(ctx: RequestContext, userId: string): Promise<void> {
-  const { error } = await serviceClient(ctx).auth.admin.deleteUser(userId);
-  if (error === null) return;
-  const status = (error as { status?: unknown }).status;
-  if (status === 404) return; // already deleted
-  throw new ApiError("dependency_unavailable", { cause: "auth_admin_delete" });
-}
-
 const ENDED_SUBSCRIPTION = new Set(["canceled", "incomplete_expired"]);
 const ENDED_SCHEDULE = new Set(["canceled", "completed", "released"]);
+
+/**
+ * Revalidates the closed business's public pages: tags from `svc_revalidate_tags('business', id)`
+ * (0022 §D: `business:{slug}`, every branch, their cities), sent by revalidateTags. Never fails
+ * the close (Appendix A2 "Never fails the caller"; ISR refreshes within 5 minutes anyway).
+ */
+async function revalidateClosedBusiness(ctx: RequestContext, businessId: string): Promise<void> {
+  try {
+    const tags = z
+      .array(z.string())
+      .parse(
+        await rpc(serviceClient(ctx), "svc_revalidate_tags", { p_entity: "business", p_id: businessId }),
+      );
+    await revalidateTags(ctx, tags);
+  } catch {
+    // Best effort, see above.
+  }
+}
 
 /** Cancels a live subscription; false when Stripe says it had already ended. */
 async function cancelSubscription(id: string): Promise<boolean> {
@@ -218,7 +217,7 @@ export const handler: Handler = async (ctx) => {
   if (role !== null && (CLOSING_ADMIN_ROLES as readonly string[]).includes(role)) {
     await requireAdmin(ctx, CLOSING_ADMIN_ROLES);
   } else {
-    await requireFreshReauth(ctx, user.id, body.reauth_token, REAUTH_REFUSAL);
+    await requireFreshReauth(ctx, user.id, body.reauth_token);
   }
 
   return withIdempotency(ctx, { userId: user.id }, async () => {
@@ -231,6 +230,9 @@ export const handler: Handler = async (ctx) => {
     );
     if (!parsed.success) throw new ApiError("internal_error", { cause: "svc_close_business shape" });
     const closed = parsed.data;
+
+    // Public pages (brand, branches, cities) refresh at once on the first close only (Appendix A2).
+    if (!closed.replayed) await revalidateClosedBusiness(ctx, body.business_id);
 
     const firstRunDevices = closed.device_auth_user_ids.filter((id): id is string => id !== null);
     const work = closed.replayed
@@ -248,10 +250,8 @@ export const handler: Handler = async (ctx) => {
     const count = (done: boolean) => {
       if (done) cancelled += 1;
     };
-    for (const id of work.devices) {
-      await signOutDevice(ctx, id).catch((e: unknown) => failures.push(e));
-      await deleteDeviceUser(ctx, id).catch((e: unknown) => failures.push(e));
-    }
+    // Staff devices: SQL sign-out, then the auth user deleted (_shared/staff-devices.ts, R21).
+    failures.push(...(await cleanUpStaffDeviceUsers(ctx, work.devices)));
     for (const id of work.subscriptions) {
       await cancelSubscription(id).then(count, (e: unknown) => failures.push(e));
     }

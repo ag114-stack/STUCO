@@ -1,5 +1,5 @@
 // `invite-accept` (API Part 2 §9.5; Bath Lite Flow 14 "Claim invite"; Stage F decision naming).
-// PRQ: BP-13, BP-25, BP-98.
+// PRQ: BP-13, BP-25, BP-98, ADM-27. Second-AI-review item (invites, team membership).
 //
 // POST `{ token, full_name? }`, signed-in user (verify_jwt: true). Single use; audit logged in SQL.
 //
@@ -13,32 +13,40 @@
 //         the body (0017:460 "p_email must come from the verified login token"). No email, or
 //         an unconfirmed one → 403 `forbidden`: matching an unconfirmed email would let anyone
 //         who signs up with the owner's address claim the business.
-//      b. `public.svc_accept_invite(p_user, p_token, p_full_name, p_email)` (0021 §20A) decides:
+//      b. `public.svc_accept_invite(p_user, p_token, p_full_name, p_email)` (0022, re-created from 0021 §20A) decides:
 //         404 `invite_invalid` (unknown or revoked), 422 `invite_used` (accepted by someone
 //         else), 422 `invite_expired`, 422 `invite_email_mismatch` (§9.5 calls this `forbidden`;
-//         not aliased, ADR-017), 422 `already_claimed`, 422 `already_member`, 422 `invalid_kind`
+//         not aliased, ADR-017), 409 `already_claimed`, 409 `already_member`, 422 `invalid_kind`
 //         (join_brand). Accepting the same invite again as the same user is a SQL replay.
 //      c. The caller's resulting membership is read back from `team_members` (service client)
 //         to answer `{ kind, business_id, role, branch_ids }`; `branch_ids` lists every live
 //         branch when the membership covers all branches.
 //      d. SQL replay (the same user accepted this invite before, with a new Idempotency-Key):
-//         `svc_accept_invite` returns `{ replayed: true, business_id, kind }` (0021 §20A,
+//         `svc_accept_invite` returns `{ replayed: true, business_id, kind, channel, ownership_check }` (0022,
 //         fn_integ #4), the same shape as the first accept, so `kind` always comes from SQL.
 //         No active membership any more (removed since) → 422 `invite_used`: the link was spent
 //         and gives no access now. Not a 500, which would be retried for ever.
-// The WhatsApp exception in §9.5 (accept with a different email, then an admin phone check,
-// ADM-27) is not possible yet: `svc_create_invite` always stores the email and invites do not
-// record the channel, so SQL refuses the mismatch (fn_integ #8, deferred to open-questions §6).
+//      e. WhatsApp claims (D64, ADM-27; Stage G 0022): an invite sent as a WhatsApp link may be
+//         accepted with a different login email, or had none stored. SQL then flags the business
+//         (`ownership_check_required`) and answers `ownership_check: true`; every other kind or
+//         channel still refuses a mismatch (`invite_email_mismatch`). A closed business answers
+//         `invite_invalid`; a manager gets only the invited branches that are still live.
+//   4. Only when SQL accepted the invite now and flagged it: `admin:queue` `queue_changed`
+//      `{ entity: "business", id, reason: "ownership_check" }`, sent after the RPC has committed
+//      (D75), so an admin calls the owner to confirm (ADM-27). Best effort.
+// Response: `{ kind, business_id, role, branch_ids, ownership_check }`.
 // No rate limit is specified (rate-limits.ts header); tokens carry 192 bits.
 
 import { z } from "zod";
 import { TEAM_ROLE_VALUES } from "@stuco/core/domain/enums.ts";
+import { INVITE_KIND_VALUES, InviteAcceptReq, InviteAcceptRes } from "@stuco/core/schemas/business.ts";
 import { requireUser, type AuthedUser } from "../_shared/auth.ts";
 import type { RequestContext } from "../_shared/context.ts";
 import { rpc, serviceClient } from "../_shared/db.ts";
 import { ApiError, apiErrorFromPostgrest } from "../_shared/errors.ts";
 import type { Handler, ServeOptions } from "../_shared/http.ts";
 import { withIdempotency } from "../_shared/idempotency.ts";
+import { broadcast } from "../_shared/realtime.ts";
 import { ok } from "../_shared/result.ts";
 import { parseBody } from "../_shared/validate.ts";
 
@@ -48,26 +56,16 @@ export const options = {
   clientVersion: true,
 } as const satisfies ServeOptions;
 
-const INVITE_KIND_VALUES = ["claim_business", "manager", "owner_handover", "join_brand"] as const;
+export { InviteAcceptReq, InviteAcceptRes } from "@stuco/core/schemas/business.ts";
+type InviteAcceptData = z.output<typeof InviteAcceptRes>;
 
-export const InviteAcceptReq = z.object({
-  token: z.string().regex(/^[0-9a-f]{48}$/, "This invite link isn't valid."),
-  full_name: z.string().trim().min(1).max(80).optional(),
-});
-
-export const InviteAcceptRes = z.object({
-  kind: z.enum(INVITE_KIND_VALUES),
-  business_id: z.uuid(),
-  role: z.enum(TEAM_ROLE_VALUES),
-  branch_ids: z.array(z.uuid()),
-});
-export type InviteAcceptRes = z.output<typeof InviteAcceptRes>;
-
-/** `svc_accept_invite` result (0021 §20A): the replay carries `kind` too (fn_integ #4). */
+/** `svc_accept_invite` result (0022 business-team BT4): the replay carries the same fields. */
 const SvcAcceptResult = z.object({
   replayed: z.boolean(),
   business_id: z.uuid(),
   kind: z.enum(INVITE_KIND_VALUES),
+  channel: z.enum(["email", "whatsapp_link"]),
+  ownership_check: z.boolean(),
 });
 
 const AuthUserShape = z.object({
@@ -114,7 +112,7 @@ const MemberRows = z.array(
 );
 const BranchRows = z.array(z.object({ id: z.uuid(), deleted_at: z.string().nullable().optional() }));
 
-type Membership = { role: InviteAcceptRes["role"]; branch_ids: string[] };
+type Membership = { role: InviteAcceptData["role"]; branch_ids: string[] };
 
 /** The caller's active membership of the business, or null when there is none. */
 async function membership(
@@ -178,7 +176,20 @@ export const handler: Handler = async (ctx) => {
       if (replayed) throw new ApiError("invite_used");
       throw new ApiError("internal_error", { cause: "membership missing after accept" });
     }
-    const result: InviteAcceptRes = { kind: accepted.data.kind, business_id: businessId, ...member };
+    const { ownership_check: ownershipCheck } = accepted.data;
+    if (ownershipCheck && !replayed) {
+      await broadcast(ctx, "admin:queue", "queue_changed", {
+        entity: "business",
+        id: businessId,
+        reason: "ownership_check",
+      });
+    }
+    const result: InviteAcceptData = InviteAcceptRes.parse({
+      kind: accepted.data.kind,
+      business_id: businessId,
+      ...member,
+      ownership_check: ownershipCheck,
+    });
     return ok(result);
   });
 };

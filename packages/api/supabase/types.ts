@@ -265,28 +265,28 @@ isOneToOne: false
                   ]
                 },"business_users": {
                   Row: {
-                    "analytics_id": string,"created_at": string,"email": string,"full_name": string,"phone": string | null,"updated_at": string,"user_id": string
+                    "analytics_id": string,"analytics_opt_in": boolean,"analytics_opt_in_at": string | null,"created_at": string,"email": string,"full_name": string,"phone": string | null,"updated_at": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "analytics_id"?: string,"created_at"?: string,"email": string,"full_name": string,"phone"?: string | null,"updated_at"?: string,"user_id": string
+                    "analytics_id"?: string,"analytics_opt_in"?: boolean,"analytics_opt_in_at"?: string | null,"created_at"?: string,"email": string,"full_name": string,"phone"?: string | null,"updated_at"?: string,"user_id": string
                   }
                   Update: {
-                    "analytics_id"?: string,"created_at"?: string,"email"?: string,"full_name"?: string,"phone"?: string | null,"updated_at"?: string,"user_id"?: string
+                    "analytics_id"?: string,"analytics_opt_in"?: boolean,"analytics_opt_in_at"?: string | null,"created_at"?: string,"email"?: string,"full_name"?: string,"phone"?: string | null,"updated_at"?: string,"user_id"?: string
                   }
                   Relationships: [
                     
                   ]
                 },"businesses": {
                   Row: {
-                    "allow_unconfirmed_location": boolean,"banner_url": string | null,"category_id": string | null,"created_at": string,"created_by": string | null,"default_check_method": Database["public"]['Enums']["check_method"],"deleted_at": string | null,"description": string | null,"display_name": string,"founding_partner": boolean,"founding_partner_discount_pct": number,"google_place_id": string | null,"home_city_id": string | null,"id": string,"instagram": string | null,"legal_name": string | null,"logo_url": string | null,"loyalty_enabled": boolean,"marketing_opt_out": boolean,"marketing_opt_out_at": string | null,"owner_approval_required": boolean,"owner_confirmed": boolean,"phone": string | null,"plan": Database["public"]['Enums']["plan_code"],"plan_exception": boolean,"quality_standing": Database["public"]['Enums']["quality_standing"],"slug": string,"stamp_daily_limit": number | null,"stamp_gap_minutes": number,"stamps_per_scan_max": number,"status": Database["public"]['Enums']["business_status"],"stripe_customer_id": string | null,"submitted_at": string | null,"tags": (string)[],"tiktok": string | null,"trusted": boolean,"type": Database["public"]['Enums']["business_type"],"undo_window_minutes": number,"updated_at": string,"vat_number": string | null,"version": number,"website": string | null
+                    "allow_unconfirmed_location": boolean,"banner_url": string | null,"category_id": string | null,"client_ref": string | null,"created_at": string,"created_by": string | null,"default_check_method": Database["public"]['Enums']["check_method"],"default_redemption_mode": Database["public"]['Enums']["redemption_mode"],"deleted_at": string | null,"description": string | null,"display_name": string,"founding_partner": boolean,"founding_partner_discount_pct": number,"google_place_id": string | null,"home_city_id": string | null,"id": string,"instagram": string | null,"legal_name": string | null,"logo_url": string | null,"loyalty_enabled": boolean,"marketing_opt_out": boolean,"marketing_opt_out_at": string | null,"owner_approval_required": boolean,"owner_confirmed": boolean,"ownership_check_reason": string | null,"ownership_check_required": boolean,"phone": string | null,"plan": Database["public"]['Enums']["plan_code"],"plan_exception": boolean,"quality_standing": Database["public"]['Enums']["quality_standing"],"slug": string,"stamp_daily_limit": number | null,"stamp_gap_minutes": number,"stamps_per_scan_max": number,"status": Database["public"]['Enums']["business_status"],"stripe_customer_id": string | null,"submitted_at": string | null,"tags": (string)[],"tiktok": string | null,"trusted": boolean,"type": Database["public"]['Enums']["business_type"],"undo_window_minutes": number,"updated_at": string,"vat_number": string | null,"version": number,"website": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "allow_unconfirmed_location"?: boolean,"banner_url"?: string | null,"category_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_check_method"?: Database["public"]['Enums']["check_method"],"deleted_at"?: string | null,"description"?: string | null,"display_name": string,"founding_partner"?: boolean,"founding_partner_discount_pct"?: number,"google_place_id"?: string | null,"home_city_id"?: string | null,"id"?: string,"instagram"?: string | null,"legal_name"?: string | null,"logo_url"?: string | null,"loyalty_enabled"?: boolean,"marketing_opt_out"?: boolean,"marketing_opt_out_at"?: string | null,"owner_approval_required"?: boolean,"owner_confirmed"?: boolean,"phone"?: string | null,"plan"?: Database["public"]['Enums']["plan_code"],"plan_exception"?: boolean,"quality_standing"?: Database["public"]['Enums']["quality_standing"],"slug": string,"stamp_daily_limit"?: number | null,"stamp_gap_minutes"?: number,"stamps_per_scan_max"?: number,"status"?: Database["public"]['Enums']["business_status"],"stripe_customer_id"?: string | null,"submitted_at"?: string | null,"tags"?: (string)[],"tiktok"?: string | null,"trusted"?: boolean,"type"?: Database["public"]['Enums']["business_type"],"undo_window_minutes"?: number,"updated_at"?: string,"vat_number"?: string | null,"version"?: number,"website"?: string | null
+                    "allow_unconfirmed_location"?: boolean,"banner_url"?: string | null,"category_id"?: string | null,"client_ref"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_check_method"?: Database["public"]['Enums']["check_method"],"default_redemption_mode"?: Database["public"]['Enums']["redemption_mode"],"deleted_at"?: string | null,"description"?: string | null,"display_name": string,"founding_partner"?: boolean,"founding_partner_discount_pct"?: number,"google_place_id"?: string | null,"home_city_id"?: string | null,"id"?: string,"instagram"?: string | null,"legal_name"?: string | null,"logo_url"?: string | null,"loyalty_enabled"?: boolean,"marketing_opt_out"?: boolean,"marketing_opt_out_at"?: string | null,"owner_approval_required"?: boolean,"owner_confirmed"?: boolean,"ownership_check_reason"?: string | null,"ownership_check_required"?: boolean,"phone"?: string | null,"plan"?: Database["public"]['Enums']["plan_code"],"plan_exception"?: boolean,"quality_standing"?: Database["public"]['Enums']["quality_standing"],"slug": string,"stamp_daily_limit"?: number | null,"stamp_gap_minutes"?: number,"stamps_per_scan_max"?: number,"status"?: Database["public"]['Enums']["business_status"],"stripe_customer_id"?: string | null,"submitted_at"?: string | null,"tags"?: (string)[],"tiktok"?: string | null,"trusted"?: boolean,"type"?: Database["public"]['Enums']["business_type"],"undo_window_minutes"?: number,"updated_at"?: string,"vat_number"?: string | null,"version"?: number,"website"?: string | null
                   }
                   Update: {
-                    "allow_unconfirmed_location"?: boolean,"banner_url"?: string | null,"category_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_check_method"?: Database["public"]['Enums']["check_method"],"deleted_at"?: string | null,"description"?: string | null,"display_name"?: string,"founding_partner"?: boolean,"founding_partner_discount_pct"?: number,"google_place_id"?: string | null,"home_city_id"?: string | null,"id"?: string,"instagram"?: string | null,"legal_name"?: string | null,"logo_url"?: string | null,"loyalty_enabled"?: boolean,"marketing_opt_out"?: boolean,"marketing_opt_out_at"?: string | null,"owner_approval_required"?: boolean,"owner_confirmed"?: boolean,"phone"?: string | null,"plan"?: Database["public"]['Enums']["plan_code"],"plan_exception"?: boolean,"quality_standing"?: Database["public"]['Enums']["quality_standing"],"slug"?: string,"stamp_daily_limit"?: number | null,"stamp_gap_minutes"?: number,"stamps_per_scan_max"?: number,"status"?: Database["public"]['Enums']["business_status"],"stripe_customer_id"?: string | null,"submitted_at"?: string | null,"tags"?: (string)[],"tiktok"?: string | null,"trusted"?: boolean,"type"?: Database["public"]['Enums']["business_type"],"undo_window_minutes"?: number,"updated_at"?: string,"vat_number"?: string | null,"version"?: number,"website"?: string | null
+                    "allow_unconfirmed_location"?: boolean,"banner_url"?: string | null,"category_id"?: string | null,"client_ref"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_check_method"?: Database["public"]['Enums']["check_method"],"default_redemption_mode"?: Database["public"]['Enums']["redemption_mode"],"deleted_at"?: string | null,"description"?: string | null,"display_name"?: string,"founding_partner"?: boolean,"founding_partner_discount_pct"?: number,"google_place_id"?: string | null,"home_city_id"?: string | null,"id"?: string,"instagram"?: string | null,"legal_name"?: string | null,"logo_url"?: string | null,"loyalty_enabled"?: boolean,"marketing_opt_out"?: boolean,"marketing_opt_out_at"?: string | null,"owner_approval_required"?: boolean,"owner_confirmed"?: boolean,"ownership_check_reason"?: string | null,"ownership_check_required"?: boolean,"phone"?: string | null,"plan"?: Database["public"]['Enums']["plan_code"],"plan_exception"?: boolean,"quality_standing"?: Database["public"]['Enums']["quality_standing"],"slug"?: string,"stamp_daily_limit"?: number | null,"stamp_gap_minutes"?: number,"stamps_per_scan_max"?: number,"status"?: Database["public"]['Enums']["business_status"],"stripe_customer_id"?: string | null,"submitted_at"?: string | null,"tags"?: (string)[],"tiktok"?: string | null,"trusted"?: boolean,"type"?: Database["public"]['Enums']["business_type"],"undo_window_minutes"?: number,"updated_at"?: string,"vat_number"?: string | null,"version"?: number,"website"?: string | null
                   }
                   Relationships: [
                     {
@@ -709,6 +709,50 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"fp_refund_eligibility": {
+                  Row: {
+                    "business_id": string,"city_id": string,"cleared_at": string | null,"flagged_at": string,"launch_at": string,"published_launch_at_purchase": string,"subscription_id": string,"updated_at": string,"window_closes_at": string,"window_opens_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "business_id": string,"city_id": string,"cleared_at"?: string | null,"flagged_at"?: string,"launch_at": string,"published_launch_at_purchase": string,"subscription_id": string,"updated_at"?: string,"window_closes_at": string,"window_opens_at": string
+                  }
+                  Update: {
+                    "business_id"?: string,"city_id"?: string,"cleared_at"?: string | null,"flagged_at"?: string,"launch_at"?: string,"published_launch_at_purchase"?: string,"subscription_id"?: string,"updated_at"?: string,"window_closes_at"?: string,"window_opens_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "fp_refund_eligibility_business_id_fkey"
+      columns: ["business_id"]
+isOneToOne: false
+      referencedRelation: "businesses"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "fp_refund_eligibility_business_id_fkey"
+      columns: ["business_id"]
+isOneToOne: false
+      referencedRelation: "v_public_businesses"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "fp_refund_eligibility_city_id_fkey"
+      columns: ["city_id"]
+isOneToOne: false
+      referencedRelation: "cities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "fp_refund_eligibility_city_id_fkey"
+      columns: ["city_id"]
+isOneToOne: false
+      referencedRelation: "v_public_cities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "fp_refund_eligibility_subscription_id_fkey"
+      columns: ["subscription_id"]
+isOneToOne: true
+      referencedRelation: "subscriptions"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"internal_notes": {
                   Row: {
                     "author_id": string | null,"body": string,"created_at": string,"entity": string,"entity_id": string,"id": string
@@ -817,16 +861,36 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
-                },"leads": {
+                },"lead_suggestions": {
                   Row: {
-                    "business_id": string | null,"business_name": string,"city_id": string | null,"created_at": string,"google_place_id": string | null,"id": string,"notes": string | null,"owner_admin_id": string | null,"partner_id": string | null,"reason": string | null,"source": string,"stage": Database["public"]['Enums']["lead_stage"],"suggested_by": string | null,"updated_at": string
+                    "created_at": string,"id": string,"lead_id": string,"reason": string | null,"source": string,"user_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "business_id"?: string | null,"business_name": string,"city_id"?: string | null,"created_at"?: string,"google_place_id"?: string | null,"id"?: string,"notes"?: string | null,"owner_admin_id"?: string | null,"partner_id"?: string | null,"reason"?: string | null,"source": string,"stage"?: Database["public"]['Enums']["lead_stage"],"suggested_by"?: string | null,"updated_at"?: string
+                    "created_at"?: string,"id"?: string,"lead_id": string,"reason"?: string | null,"source": string,"user_id"?: string | null
                   }
                   Update: {
-                    "business_id"?: string | null,"business_name"?: string,"city_id"?: string | null,"created_at"?: string,"google_place_id"?: string | null,"id"?: string,"notes"?: string | null,"owner_admin_id"?: string | null,"partner_id"?: string | null,"reason"?: string | null,"source"?: string,"stage"?: Database["public"]['Enums']["lead_stage"],"suggested_by"?: string | null,"updated_at"?: string
+                    "created_at"?: string,"id"?: string,"lead_id"?: string,"reason"?: string | null,"source"?: string,"user_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "lead_suggestions_lead_id_fkey"
+      columns: ["lead_id"]
+isOneToOne: false
+      referencedRelation: "leads"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"leads": {
+                  Row: {
+                    "business_id": string | null,"business_name": string,"city_id": string | null,"created_at": string,"google_place_id": string | null,"id": string,"notes": string | null,"owner_admin_id": string | null,"partner_id": string | null,"reason": string | null,"source": string,"stage": Database["public"]['Enums']["lead_stage"],"suggested_by": string | null,"suggestion_count": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "business_id"?: string | null,"business_name": string,"city_id"?: string | null,"created_at"?: string,"google_place_id"?: string | null,"id"?: string,"notes"?: string | null,"owner_admin_id"?: string | null,"partner_id"?: string | null,"reason"?: string | null,"source": string,"stage"?: Database["public"]['Enums']["lead_stage"],"suggested_by"?: string | null,"suggestion_count"?: number,"updated_at"?: string
+                  }
+                  Update: {
+                    "business_id"?: string | null,"business_name"?: string,"city_id"?: string | null,"created_at"?: string,"google_place_id"?: string | null,"id"?: string,"notes"?: string | null,"owner_admin_id"?: string | null,"partner_id"?: string | null,"reason"?: string | null,"source"?: string,"stage"?: Database["public"]['Enums']["lead_stage"],"suggested_by"?: string | null,"suggestion_count"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1037,14 +1101,14 @@ isOneToOne: false
                   ]
                 },"offers": {
                   Row: {
-                    "age_18_plus": boolean,"allow_swipe": boolean,"approved_at": string | null,"approved_by": string | null,"audience": Database["public"]['Enums']["audience"],"business_id": string,"category_id": string | null,"change_request_note": string | null,"check_method": Database["public"]['Enums']["check_method"],"client_ref": string | null,"cooldown_minutes": number,"created_at": string,"created_by": string | null,"daily_limit": number | null,"deleted_at": string | null,"description": string,"edited_by_stuco": boolean,"editors_pick": boolean,"ends_at": string | null,"featured_weight": number,"frequency": Database["public"]['Enums']["use_frequency"],"id": string,"image_url": string | null,"is_online": boolean | null,"last_edited_by": string | null,"paused_by": string | null,"pending_changes": Json | null,"pending_submitted_at": string | null,"quantity_mode": Database["public"]['Enums']["quantity_mode"],"redeemed_count": number,"rejection_reason": string | null,"reveal_only_at_branch": boolean,"search_tsv": unknown,"starts_at": string,"status": Database["public"]['Enums']["content_status"],"submitted_at": string | null,"template_key": string | null,"terms": string,"till_code": string | null,"title": string,"total_limit": number | null,"total_quantity": number | null,"updated_at": string,"url": string | null,"valid_slots": NonNullable<Json>,"version": number
+                    "age_18_plus": boolean,"allow_swipe": boolean,"approved_at": string | null,"approved_by": string | null,"audience": Database["public"]['Enums']["audience"],"business_id": string,"category_id": string | null,"change_request_note": string | null,"check_method": Database["public"]['Enums']["check_method"],"client_ref": string | null,"cooldown_minutes": number,"created_at": string,"created_by": string | null,"daily_limit": number | null,"deleted_at": string | null,"description": string,"edited_by_stuco": boolean,"editors_pick": boolean,"ends_at": string | null,"featured_weight": number,"frequency": Database["public"]['Enums']["use_frequency"],"id": string,"image_url": string | null,"is_online": boolean | null,"last_edited_by": string | null,"paused_by": string | null,"pending_changes": Json | null,"pending_submitted_at": string | null,"quantity_mode": Database["public"]['Enums']["quantity_mode"],"redeemed_count": number,"redemption_mode": Database["public"]['Enums']["redemption_mode"],"rejection_reason": string | null,"reveal_only_at_branch": boolean,"search_tsv": unknown,"starts_at": string,"status": Database["public"]['Enums']["content_status"],"submitted_at": string | null,"template_key": string | null,"terms": string,"till_code": string | null,"title": string,"total_limit": number | null,"total_quantity": number | null,"updated_at": string,"url": string | null,"valid_slots": NonNullable<Json>,"version": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "age_18_plus"?: boolean,"allow_swipe"?: boolean,"approved_at"?: string | null,"approved_by"?: string | null,"audience"?: Database["public"]['Enums']["audience"],"business_id": string,"category_id"?: string | null,"change_request_note"?: string | null,"check_method": Database["public"]['Enums']["check_method"],"client_ref"?: string | null,"cooldown_minutes"?: number,"created_at"?: string,"created_by"?: string | null,"daily_limit"?: number | null,"deleted_at"?: string | null,"description": string,"edited_by_stuco"?: boolean,"editors_pick"?: boolean,"ends_at"?: string | null,"featured_weight"?: number,"frequency"?: Database["public"]['Enums']["use_frequency"],"id"?: string,"image_url"?: string | null,"is_online"?: never,"last_edited_by"?: string | null,"paused_by"?: string | null,"pending_changes"?: Json | null,"pending_submitted_at"?: string | null,"quantity_mode"?: Database["public"]['Enums']["quantity_mode"],"redeemed_count"?: number,"rejection_reason"?: string | null,"reveal_only_at_branch"?: boolean,"search_tsv"?: never,"starts_at"?: string,"status"?: Database["public"]['Enums']["content_status"],"submitted_at"?: string | null,"template_key"?: string | null,"terms": string,"till_code"?: string | null,"title": string,"total_limit"?: number | null,"total_quantity"?: number | null,"updated_at"?: string,"url"?: string | null,"valid_slots"?: NonNullable<Json>,"version"?: number
+                    "age_18_plus"?: boolean,"allow_swipe"?: boolean,"approved_at"?: string | null,"approved_by"?: string | null,"audience"?: Database["public"]['Enums']["audience"],"business_id": string,"category_id"?: string | null,"change_request_note"?: string | null,"check_method"?: Database["public"]['Enums']["check_method"],"client_ref"?: string | null,"cooldown_minutes"?: number,"created_at"?: string,"created_by"?: string | null,"daily_limit"?: number | null,"deleted_at"?: string | null,"description": string,"edited_by_stuco"?: boolean,"editors_pick"?: boolean,"ends_at"?: string | null,"featured_weight"?: number,"frequency"?: Database["public"]['Enums']["use_frequency"],"id"?: string,"image_url"?: string | null,"is_online"?: never,"last_edited_by"?: string | null,"paused_by"?: string | null,"pending_changes"?: Json | null,"pending_submitted_at"?: string | null,"quantity_mode"?: Database["public"]['Enums']["quantity_mode"],"redeemed_count"?: number,"redemption_mode"?: Database["public"]['Enums']["redemption_mode"],"rejection_reason"?: string | null,"reveal_only_at_branch"?: boolean,"search_tsv"?: never,"starts_at"?: string,"status"?: Database["public"]['Enums']["content_status"],"submitted_at"?: string | null,"template_key"?: string | null,"terms": string,"till_code"?: string | null,"title": string,"total_limit"?: number | null,"total_quantity"?: number | null,"updated_at"?: string,"url"?: string | null,"valid_slots"?: NonNullable<Json>,"version"?: number
                   }
                   Update: {
-                    "age_18_plus"?: boolean,"allow_swipe"?: boolean,"approved_at"?: string | null,"approved_by"?: string | null,"audience"?: Database["public"]['Enums']["audience"],"business_id"?: string,"category_id"?: string | null,"change_request_note"?: string | null,"check_method"?: Database["public"]['Enums']["check_method"],"client_ref"?: string | null,"cooldown_minutes"?: number,"created_at"?: string,"created_by"?: string | null,"daily_limit"?: number | null,"deleted_at"?: string | null,"description"?: string,"edited_by_stuco"?: boolean,"editors_pick"?: boolean,"ends_at"?: string | null,"featured_weight"?: number,"frequency"?: Database["public"]['Enums']["use_frequency"],"id"?: string,"image_url"?: string | null,"is_online"?: never,"last_edited_by"?: string | null,"paused_by"?: string | null,"pending_changes"?: Json | null,"pending_submitted_at"?: string | null,"quantity_mode"?: Database["public"]['Enums']["quantity_mode"],"redeemed_count"?: number,"rejection_reason"?: string | null,"reveal_only_at_branch"?: boolean,"search_tsv"?: never,"starts_at"?: string,"status"?: Database["public"]['Enums']["content_status"],"submitted_at"?: string | null,"template_key"?: string | null,"terms"?: string,"till_code"?: string | null,"title"?: string,"total_limit"?: number | null,"total_quantity"?: number | null,"updated_at"?: string,"url"?: string | null,"valid_slots"?: NonNullable<Json>,"version"?: number
+                    "age_18_plus"?: boolean,"allow_swipe"?: boolean,"approved_at"?: string | null,"approved_by"?: string | null,"audience"?: Database["public"]['Enums']["audience"],"business_id"?: string,"category_id"?: string | null,"change_request_note"?: string | null,"check_method"?: Database["public"]['Enums']["check_method"],"client_ref"?: string | null,"cooldown_minutes"?: number,"created_at"?: string,"created_by"?: string | null,"daily_limit"?: number | null,"deleted_at"?: string | null,"description"?: string,"edited_by_stuco"?: boolean,"editors_pick"?: boolean,"ends_at"?: string | null,"featured_weight"?: number,"frequency"?: Database["public"]['Enums']["use_frequency"],"id"?: string,"image_url"?: string | null,"is_online"?: never,"last_edited_by"?: string | null,"paused_by"?: string | null,"pending_changes"?: Json | null,"pending_submitted_at"?: string | null,"quantity_mode"?: Database["public"]['Enums']["quantity_mode"],"redeemed_count"?: number,"redemption_mode"?: Database["public"]['Enums']["redemption_mode"],"rejection_reason"?: string | null,"reveal_only_at_branch"?: boolean,"search_tsv"?: never,"starts_at"?: string,"status"?: Database["public"]['Enums']["content_status"],"submitted_at"?: string | null,"template_key"?: string | null,"terms"?: string,"till_code"?: string | null,"title"?: string,"total_limit"?: number | null,"total_quantity"?: number | null,"updated_at"?: string,"url"?: string | null,"valid_slots"?: NonNullable<Json>,"version"?: number
                   }
                   Relationships: [
                     {
@@ -1165,14 +1229,14 @@ isOneToOne: false
                   ]
                 },"partner_users": {
                   Row: {
-                    "analytics_id": string,"created_at": string,"partner_id": string,"role": string,"user_id": string
+                    "analytics_id": string,"analytics_opt_in": boolean,"analytics_opt_in_at": string | null,"created_at": string,"partner_id": string,"role": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "analytics_id"?: string,"created_at"?: string,"partner_id": string,"role"?: string,"user_id": string
+                    "analytics_id"?: string,"analytics_opt_in"?: boolean,"analytics_opt_in_at"?: string | null,"created_at"?: string,"partner_id": string,"role"?: string,"user_id": string
                   }
                   Update: {
-                    "analytics_id"?: string,"created_at"?: string,"partner_id"?: string,"role"?: string,"user_id"?: string
+                    "analytics_id"?: string,"analytics_opt_in"?: boolean,"analytics_opt_in_at"?: string | null,"created_at"?: string,"partner_id"?: string,"role"?: string,"user_id"?: string
                   }
                   Relationships: [
                     {
@@ -1301,14 +1365,14 @@ isOneToOne: false
                   ]
                 },"punch_card_templates": {
                   Row: {
-                    "all_branches": boolean,"audience": Database["public"]['Enums']["audience"],"business_id": string,"created_at": string,"created_by": string | null,"deleted_at": string | null,"edited_by_stuco": boolean,"id": string,"last_edited_by": string | null,"reward_text": string,"stamp_daily_limit": number | null,"stamp_expiry_days": number | null,"stamp_gap_minutes": number | null,"stamps_per_scan_max": number | null,"stamps_required": number,"status": Database["public"]['Enums']["content_status"],"title": string,"updated_at": string,"version": number
+                    "all_branches": boolean,"audience": Database["public"]['Enums']["audience"],"business_id": string,"created_at": string,"created_by": string | null,"deleted_at": string | null,"edited_by_stuco": boolean,"id": string,"last_edited_by": string | null,"paused_by": string | null,"reward_text": string,"stamp_daily_limit": number | null,"stamp_expiry_days": number | null,"stamp_gap_minutes": number | null,"stamps_per_scan_max": number | null,"stamps_required": number,"status": Database["public"]['Enums']["content_status"],"title": string,"updated_at": string,"version": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "all_branches"?: boolean,"audience"?: Database["public"]['Enums']["audience"],"business_id": string,"created_at"?: string,"created_by"?: string | null,"deleted_at"?: string | null,"edited_by_stuco"?: boolean,"id"?: string,"last_edited_by"?: string | null,"reward_text": string,"stamp_daily_limit"?: number | null,"stamp_expiry_days"?: number | null,"stamp_gap_minutes"?: number | null,"stamps_per_scan_max"?: number | null,"stamps_required": number,"status"?: Database["public"]['Enums']["content_status"],"title": string,"updated_at"?: string,"version"?: number
+                    "all_branches"?: boolean,"audience"?: Database["public"]['Enums']["audience"],"business_id": string,"created_at"?: string,"created_by"?: string | null,"deleted_at"?: string | null,"edited_by_stuco"?: boolean,"id"?: string,"last_edited_by"?: string | null,"paused_by"?: string | null,"reward_text": string,"stamp_daily_limit"?: number | null,"stamp_expiry_days"?: number | null,"stamp_gap_minutes"?: number | null,"stamps_per_scan_max"?: number | null,"stamps_required": number,"status"?: Database["public"]['Enums']["content_status"],"title": string,"updated_at"?: string,"version"?: number
                   }
                   Update: {
-                    "all_branches"?: boolean,"audience"?: Database["public"]['Enums']["audience"],"business_id"?: string,"created_at"?: string,"created_by"?: string | null,"deleted_at"?: string | null,"edited_by_stuco"?: boolean,"id"?: string,"last_edited_by"?: string | null,"reward_text"?: string,"stamp_daily_limit"?: number | null,"stamp_expiry_days"?: number | null,"stamp_gap_minutes"?: number | null,"stamps_per_scan_max"?: number | null,"stamps_required"?: number,"status"?: Database["public"]['Enums']["content_status"],"title"?: string,"updated_at"?: string,"version"?: number
+                    "all_branches"?: boolean,"audience"?: Database["public"]['Enums']["audience"],"business_id"?: string,"created_at"?: string,"created_by"?: string | null,"deleted_at"?: string | null,"edited_by_stuco"?: boolean,"id"?: string,"last_edited_by"?: string | null,"paused_by"?: string | null,"reward_text"?: string,"stamp_daily_limit"?: number | null,"stamp_expiry_days"?: number | null,"stamp_gap_minutes"?: number | null,"stamps_per_scan_max"?: number | null,"stamps_required"?: number,"status"?: Database["public"]['Enums']["content_status"],"title"?: string,"updated_at"?: string,"version"?: number
                   }
                   Relationships: [
                     {
@@ -1631,14 +1695,14 @@ isOneToOne: false
                   ]
                 },"staff_devices": {
                   Row: {
-                    "auth_user_id": string,"branch_id": string,"business_id": string,"id": string,"last_seen_at": string | null,"linked_at": string,"linked_by": string | null,"name": string,"revoked_at": string | null,"revoked_by": string | null
+                    "auth_user_id": string | null,"branch_id": string,"business_id": string,"id": string,"last_seen_at": string | null,"linked_at": string,"linked_by": string | null,"name": string,"revoked_at": string | null,"revoked_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "auth_user_id": string,"branch_id": string,"business_id": string,"id"?: string,"last_seen_at"?: string | null,"linked_at"?: string,"linked_by"?: string | null,"name"?: string,"revoked_at"?: string | null,"revoked_by"?: string | null
+                    "auth_user_id"?: string | null,"branch_id": string,"business_id": string,"id"?: string,"last_seen_at"?: string | null,"linked_at"?: string,"linked_by"?: string | null,"name"?: string,"revoked_at"?: string | null,"revoked_by"?: string | null
                   }
                   Update: {
-                    "auth_user_id"?: string,"branch_id"?: string,"business_id"?: string,"id"?: string,"last_seen_at"?: string | null,"linked_at"?: string,"linked_by"?: string | null,"name"?: string,"revoked_at"?: string | null,"revoked_by"?: string | null
+                    "auth_user_id"?: string | null,"branch_id"?: string,"business_id"?: string,"id"?: string,"last_seen_at"?: string | null,"linked_at"?: string,"linked_by"?: string | null,"name"?: string,"revoked_at"?: string | null,"revoked_by"?: string | null
                   }
                   Relationships: [
                     {
@@ -2018,6 +2082,20 @@ isOneToOne: false
                         Relationships: [
                     
                   ]
+                },"v_admin_fraud_flags": {
+                  Row: {
+                    "at": string,"details": Json | null,"entity": string,"entity_id": string | null,"id": number,"kind": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                           "at"?: string | null,"details"?: never,"entity"?: string | null,"entity_id"?: string | null,"id"?: number | null,"kind"?: never
+                         }
+                        Update: {
+                           "at"?: string | null,"details"?: never,"entity"?: string | null,"entity_id"?: string | null,"id"?: number | null,"kind"?: never
+                         }
+                        Relationships: [
+                    
+                  ]
                 },"v_public_affiliate_offers": {
                   Row: {
                     "audience": Database["public"]['Enums']["audience"],"brand_name": string,"category_id": string | null,"description": string | null,"ends_at": string | null,"featured_weight": number,"has_code": boolean | null,"id": string,"image_url": string | null,"starts_at": string,"terms": string | null,"title": string
@@ -2200,7 +2278,7 @@ isOneToOne: false
                   ]
                 },"v_public_offers": {
                   Row: {
-                    "age_18_plus": boolean,"allow_swipe": boolean,"audience": Database["public"]['Enums']["audience"],"business_id": string,"category_id": string | null,"check_method": Database["public"]['Enums']["check_method"],"cooldown_minutes": number,"description": string,"editors_pick": boolean,"ends_at": string | null,"featured_weight": number,"frequency": Database["public"]['Enums']["use_frequency"],"id": string,"image_url": string | null,"is_online": boolean | null,"left_shared": number | null,"quantity_mode": Database["public"]['Enums']["quantity_mode"],"reveal_only_at_branch": boolean,"starts_at": string,"status": Database["public"]['Enums']["content_status"],"terms": string,"title": string,"total_quantity": number | null,"valid_slots": NonNullable<Json>
+                    "age_18_plus": boolean,"allow_swipe": boolean,"audience": Database["public"]['Enums']["audience"],"business_id": string,"category_id": string | null,"check_method": Database["public"]['Enums']["check_method"],"cooldown_minutes": number,"description": string,"editors_pick": boolean,"ends_at": string | null,"featured_weight": number,"frequency": Database["public"]['Enums']["use_frequency"],"id": string,"image_url": string | null,"is_online": boolean | null,"left_shared": number | null,"quantity_mode": Database["public"]['Enums']["quantity_mode"],"redemption_mode": Database["public"]['Enums']["redemption_mode"],"reveal_only_at_branch": boolean,"starts_at": string,"status": Database["public"]['Enums']["content_status"],"terms": string,"title": string,"total_quantity": number | null,"valid_slots": NonNullable<Json>
                   }
                   ComputedFields: never
                   Relationships: [
@@ -2242,6 +2320,9 @@ isOneToOne: false
 "admin_edit_content":
 { Args: { "p_change_size"?: string,"p_changes": Json,"p_entity": string,"p_expected_version": number,"p_id": string,"p_reason": string }; Returns: Json
                            },
+"admin_mark_owner_verified":
+{ Args: { "p_business": string,"p_method": string,"p_reason": string }; Returns: Json
+                           },
 "admin_mark_payout_paid":
 { Args: { "p_payout": string,"p_reference": string }; Returns: Json
                            },
@@ -2260,8 +2341,17 @@ isOneToOne: false
 "admin_revoke_strike":
 { Args: { "p_reason": string,"p_strike": string }; Returns: Json
                            },
+"admin_send_waitlist_launch_alert":
+{ Args: { "p_city": string,"p_reason": string }; Returns: Json
+                           },
 "admin_set_admin":
 { Args: { "p_active"?: boolean,"p_role": Database["public"]['Enums']["admin_role"],"p_user": string }; Returns: Json
+                           },
+"admin_set_city_launch_date":
+{ Args: { "p_city": string,"p_launch_at": string,"p_reason": string }; Returns: Json
+                           },
+"admin_settle_branch_billing":
+{ Args: { "p_branch": string,"p_outcome": string,"p_reason": string }; Returns: Json
                            },
 "business_stats":
 { Args: { "p_branch"?: string,"p_business": string,"p_from": string,"p_to": string }; Returns: Json
@@ -2276,13 +2366,31 @@ isOneToOne: false
 { Args: { "p_city"?: string,"p_filters"?: Json,"p_lat"?: number,"p_limit"?: number,"p_lng"?: number,"p_radius_m"?: number }; Returns: Json
                            },
 "correct_stamps":
-{ Args: { "p_actor": string,"p_branch"?: string,"p_delta": number,"p_reason": string,"p_template": string,"p_user": string }; Returns: Json
+{ Args: { "p_action_id"?: string,"p_actor": string,"p_branch"?: string,"p_delta": number,"p_reason": string,"p_template": string,"p_user": string }; Returns: Json
                            },
 "create_report":
 { Args: { "p_branch"?: string,"p_business"?: string,"p_comment"?: string,"p_context"?: Json,"p_offer"?: string,"p_photo_path"?: string,"p_reason": Database["public"]['Enums']["case_reason"],"p_redemption"?: string,"p_reporter": string }; Returns: Json
                            },
+"duplicate_offer":
+{ Args: { "p_branch_ids"?: (string)[],"p_client_ref"?: string,"p_offer_id": string }; Returns: Json
+                           },
+"get_branch_page":
+{ Args: { "p_branch_slug": string,"p_brand_slug": string }; Returns: Json
+                           },
+"get_brand_page":
+{ Args: { "p_brand_slug": string }; Returns: Json
+                           },
+"get_business_cases":
+{ Args: { "p_business_id": string,"p_case_id"?: string,"p_cursor"?: string,"p_limit"?: number,"p_status"?: string }; Returns: Json
+                           },
+"get_business_decisions":
+{ Args: { "p_business_id": string }; Returns: Json
+                           },
 "get_client_settings":
 { Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"get_device_today":
+{ Args: { "p_branch"?: string }; Returns: Json
                            },
 "get_go_live_checklist":
 { Args: { "p_business": string }; Returns: Json
@@ -2293,11 +2401,20 @@ isOneToOne: false
 "get_my_history":
 { Args: { "p_before"?: string,"p_limit"?: number }; Returns: Json
                            },
+"get_my_reports":
+{ Args: { "p_cursor"?: string,"p_limit"?: number }; Returns: Json
+                           },
 "get_my_wallet":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"get_offer_detail":
+{ Args: { "p_branch_id"?: string,"p_offer_id": string }; Returns: Json
+                           },
 "get_offer_state":
 { Args: { "p_branch"?: string,"p_offer": string }; Returns: Json
+                           },
+"get_partner_payout_details":
+{ Args: { "p_partner": string }; Returns: Json
                            },
 "map_branches":
 { Args: { "p_east": number,"p_filters"?: Json,"p_north": number,"p_south": number,"p_west": number,"p_zoom"?: number }; Returns: Json
@@ -2328,6 +2445,9 @@ isOneToOne: false
 "search_offers":
 { Args: { "p_city"?: string,"p_lat"?: number,"p_limit"?: number,"p_lng"?: number,"p_offset"?: number,"p_q": string,"p_radius_m"?: number }; Returns: Json
                            },
+"set_analytics_consent":
+{ Args: { "p_granted": boolean,"p_source"?: string,"p_surface": string,"p_version": string }; Returns: Json
+                           },
 "set_business_marketing_opt_out":
 { Args: { "p_business": string,"p_opt_out": boolean }; Returns: Json
                            },
@@ -2339,6 +2459,9 @@ isOneToOne: false
                            },
 "set_offer_paused":
 { Args: { "p_offer": string,"p_paused": boolean }; Returns: Json
+                           },
+"set_template_paused":
+{ Args: { "p_paused": boolean,"p_template": string }; Returns: Json
                            },
 "submit_live_edit":
 { Args: { "p_changes": Json,"p_expected_version": number,"p_offer": string }; Returns: Json
@@ -2353,16 +2476,31 @@ isOneToOne: false
 { Args: { "p_email": string,"p_full_name": string,"p_token": string,"p_user": string }; Returns: Json
                            },
 "svc_add_branch":
-{ Args: { "p_actor": string,"p_branch": Json,"p_business": string,"p_client_ref"?: string }; Returns: Json
+{ Args: { "p_actor": string,"p_as_admin"?: boolean,"p_branch": Json,"p_business": string,"p_client_ref"?: string }; Returns: Json
                            },
 "svc_add_email_suppression":
 { Args: { "p_email": string,"p_reason": string }; Returns: boolean
                            },
+"svc_admin_create_business":
+{ Args: { "p_actor": string,"p_branches": Json,"p_business": Json,"p_claim": Json,"p_client_ref": string,"p_offers": Json,"p_pre_approve": boolean,"p_reason": string }; Returns: Json
+                           },
+"svc_admin_import_businesses":
+{ Args: { "p_actor": string,"p_dry_run": boolean,"p_file_hash": string,"p_rows": Json,"p_send_claims"?: boolean }; Returns: Json
+                           },
+"svc_admin_start_data_export":
+{ Args: { "p_actor": string,"p_reason": string,"p_user": string }; Returns: Json
+                           },
 "svc_affiliate_click":
 { Args: { "p_offer": string,"p_platform": string,"p_user": string }; Returns: Json
                            },
+"svc_analytics_identity":
+{ Args: { "p_partner"?: string,"p_surface": string,"p_user": string }; Returns: Json
+                           },
 "svc_apply_founding_partner":
 { Args: { "p_amount_subtotal_minor": number,"p_reservation": string,"p_stripe_schedule"?: string,"p_stripe_session": string }; Returns: Json
+                           },
+"svc_apply_resend_event":
+{ Args: { "p_emails": (string)[],"p_permanent"?: boolean,"p_type": string }; Returns: Json
                            },
 "svc_assert_scanner":
 { Args: { "p_branch": string,"p_scanner": string,"p_staff_device": string }; Returns: Json
@@ -2373,10 +2511,16 @@ isOneToOne: false
 "svc_attach_location_sample":
 { Args: { "p_outcome"?: string,"p_redemption"?: string,"p_sample": number,"p_user": string }; Returns: boolean
                            },
+"svc_attach_referral":
+{ Args: { "p_partner_code": string,"p_user": string }; Returns: Json
+                           },
 "svc_backup_devices":
 { Args: { "p_member_code": string }; Returns: {
               "device_id": string,"user_id": string
             }[]
+                           },
+"svc_begin_schedule_shift":
+{ Args: { "p_generation": number,"p_id": number }; Returns: Json
                            },
 "svc_branch_billing_quote":
 { Args: { "p_branch": string }; Returns: Json
@@ -2394,7 +2538,7 @@ isOneToOne: false
 { Args: { "p_user": string }; Returns: Json
                            },
 "svc_check_message":
-{ Args: { "p_business"?: string,"p_type": string,"p_user": string }; Returns: Json
+{ Args: { "p_business"?: string,"p_type": string,"p_user": string,"p_waitlist"?: string }; Returns: Json
                            },
 "svc_claim_device_link":
 { Args: { "p_device_auth": string,"p_nonce": string }; Returns: Json
@@ -2407,6 +2551,9 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"svc_claim_resend_event":
+{ Args: { "p_event_id": string,"p_type": string }; Returns: string
+                           },
 "svc_claim_stripe_event":
 { Args: { "p_event_id": string,"p_type": string }; Returns: string
                            },
@@ -2425,11 +2572,14 @@ isOneToOne: false
 "svc_consume_qr_token":
 { Args: { "p_device": string,"p_nonce": string,"p_win": number }; Returns: boolean
                            },
+"svc_correct_stamps":
+{ Args: { "p_action_id": string,"p_actor": string,"p_branch": string,"p_delta": number,"p_member_code": string,"p_reason": string,"p_session": string,"p_template": string }; Returns: Json
+                           },
 "svc_create_device_link":
 { Args: { "p_actor": string,"p_branch": string,"p_name": string }; Returns: Json
                            },
 "svc_create_invite":
-{ Args: { "p_actor": string,"p_branch_ids"?: (string)[],"p_business": string,"p_days"?: number,"p_email": string,"p_kind": string }; Returns: Json
+{ Args: { "p_actor": string,"p_branch_ids"?: (string)[],"p_business": string,"p_channel"?: string,"p_days"?: number,"p_email": string,"p_kind": string }; Returns: Json
                            },
 "svc_decide_appeal":
 { Args: { "p_actor": string,"p_appeal": string,"p_outcome": string,"p_written_reply": string }; Returns: Json
@@ -2451,8 +2601,17 @@ isOneToOne: false
 "svc_export_user_data":
 { Args: { "p_user": string }; Returns: Json
                            },
+"svc_finish_data_export":
+{ Args: { "p_actor": string,"p_export": string,"p_ok": boolean,"p_reason"?: string }; Returns: Json
+                           },
 "svc_finish_message":
 { Args: { "p_blank_payload"?: boolean,"p_defer_until"?: string,"p_error"?: string,"p_id": number,"p_status": string }; Returns: undefined
+                           },
+"svc_finish_resend_event":
+{ Args: { "p_error"?: string,"p_id": string }; Returns: undefined
+                           },
+"svc_finish_schedule_shift":
+{ Args: { "p_error_code"?: string,"p_generation"?: number,"p_id": number,"p_outcome": string }; Returns: string
                            },
 "svc_finish_stripe_event":
 { Args: { "p_error"?: string,"p_id": string }; Returns: undefined
@@ -2500,8 +2659,17 @@ isOneToOne: false
 "svc_mark_guarantee_extended":
 { Args: { "p_business": string,"p_new_period_end": string }; Returns: undefined
                            },
+"svc_media_access":
+{ Args: { "p_actor": string,"p_entity": string,"p_target": string }; Returns: Json
+                           },
+"svc_online_offer_click":
+{ Args: { "p_idem": string,"p_offer": string,"p_user": string }; Returns: Json
+                           },
 "svc_open_scan_session":
 { Args: { "p_branch": string,"p_offer"?: string,"p_scanner": string,"p_student": string,"p_token_type": string }; Returns: Json
+                           },
+"svc_open_training_session":
+{ Args: { "p_branch": string,"p_scanner": string }; Returns: Json
                            },
 "svc_partner_apply":
 { Args: { "p_age_18_confirmed"?: boolean,"p_city": string,"p_code": string,"p_email": string,"p_name": string,"p_reach"?: string,"p_social"?: Json,"p_terms_version"?: string,"p_type": Database["public"]['Enums']["partner_type"],"p_university": string,"p_user": string }; Returns: Json
@@ -2509,6 +2677,11 @@ isOneToOne: false
 "svc_pending_analytics_deletions":
 { Args: { "p_limit"?: number }; Returns: {
               "analytics_id": string,"attempts": number,"requested_at": string,"subject_kind": string
+            }[]
+                           },
+"svc_pending_schedule_shifts":
+{ Args: { "p_city"?: string,"p_limit"?: number }; Returns: {
+              "attempts": number,"business_id": string,"generation": number,"id": number,"stripe_schedule_id": string,"subscription_id": string,"target_start_at": string
             }[]
                            },
 "svc_pending_storage_deletions":
@@ -2520,7 +2693,10 @@ isOneToOne: false
 { Args: { "p_user": string }; Returns: Json
                            },
 "svc_profile_bootstrap":
-{ Args: { "p_dob": string,"p_email": string,"p_first_name": string,"p_home_city"?: string,"p_installation_hash"?: string,"p_last_name": string,"p_marketing"?: boolean,"p_partner_code"?: string,"p_source"?: string,"p_student_intent": boolean,"p_terms_version": string,"p_user": string }; Returns: Json
+{ Args: { "p_dob": string,"p_email": string,"p_first_name": string,"p_home_city"?: string,"p_installation_hash"?: string,"p_last_name": string,"p_marketing"?: boolean,"p_partner_code"?: string,"p_privacy_version"?: string,"p_source"?: string,"p_student_intent": boolean,"p_terms_version": string,"p_user": string }; Returns: Json
+                           },
+"svc_queue_branch_billing_manual":
+{ Args: { "p_branch": string }; Returns: Json
                            },
 "svc_queue_retention_storage":
 { Args: { "p_limit"?: number }; Returns: number
@@ -2537,8 +2713,14 @@ isOneToOne: false
 "svc_record_stripe_event":
 { Args: { "p_id": string,"p_type": string }; Returns: boolean
                            },
+"svc_recover_owner":
+{ Args: { "p_actor": string,"p_business": string,"p_checks": (string)[],"p_evidence": Json,"p_new_email": string,"p_reason": string,"p_request_key": string,"p_user": string }; Returns: Json
+                           },
 "svc_register_device":
 { Args: { "p_app_version"?: string,"p_installation_id": string,"p_label"?: string,"p_platform": string,"p_user": string }; Returns: Json
+                           },
+"svc_remove_team_member":
+{ Args: { "p_actor": string,"p_reason"?: string,"p_team_member": string }; Returns: Json
                            },
 "svc_request_account_deletion":
 { Args: { "p_user": string }; Returns: Json
@@ -2549,8 +2731,14 @@ isOneToOne: false
 "svc_reserve_fp_place":
 { Args: { "p_actor": string,"p_business": string }; Returns: Json
                            },
+"svc_revalidate_tags":
+{ Args: { "p_entity": string,"p_id": string }; Returns: (string)[]
+                           },
 "svc_revoke_device":
-{ Args: { "p_actor": string,"p_device": string }; Returns: Json
+{ Args: { "p_actor": string,"p_as_admin"?: boolean,"p_device": string }; Returns: Json
+                           },
+"svc_revoke_student_device":
+{ Args: { "p_device": string,"p_user": string }; Returns: Json
                            },
 "svc_scan_redeem":
 { Args: { "p_idem": string,"p_offer": string,"p_scanner": string,"p_session": string }; Returns: Json
@@ -2567,6 +2755,9 @@ isOneToOne: false
 "svc_set_branch_billing":
 { Args: { "p_branch": string,"p_extra_locations"?: number,"p_outcome"?: string,"p_pending": boolean }; Returns: Json
                            },
+"svc_set_branch_status":
+{ Args: { "p_active": boolean,"p_actor": string,"p_as_admin"?: boolean,"p_branch": string,"p_reason"?: string }; Returns: Json
+                           },
 "svc_set_business_vat":
 { Args: { "p_stripe_customer": string,"p_vat_number": string }; Returns: Json
                            },
@@ -2577,9 +2768,12 @@ isOneToOne: false
 { Args: { "p_actor"?: string,"p_business": string,"p_enabled": boolean,"p_request"?: string }; Returns: Json
                            },
 "svc_set_partner_payout_details":
-{ Args: { "p_details": Json,"p_method": string,"p_partner": string,"p_user": string }; Returns: undefined
+{ Args: { "p_details": Json,"p_method": string,"p_partner": string,"p_user": string }; Returns: Json
                            },
 "svc_sign_out_all":
+{ Args: { "p_user": string }; Returns: Json
+                           },
+"svc_staff_user_cleanup_check":
 { Args: { "p_user": string }; Returns: Json
                            },
 "svc_start_uni_verification":
@@ -2591,14 +2785,32 @@ isOneToOne: false
 "svc_submit_privacy_complaint":
 { Args: { "p_body": string,"p_email": string,"p_subject": string,"p_user": string }; Returns: Json
                            },
+"svc_suggest_business":
+{ Args: { "p_business_name": string,"p_city_id": string,"p_google_place_id": string,"p_reason": string,"p_source": string,"p_user": string }; Returns: Json
+                           },
 "svc_sync_fp_schedule":
 { Args: { "p_business": string,"p_status": string,"p_stripe_schedule": string }; Returns: Json
                            },
 "svc_sync_subscription":
 { Args: { "p_business": string,"p_cancel_at_period_end": boolean,"p_discount_pct": number,"p_extra_locations": number,"p_loyalty": boolean,"p_period_end": string,"p_period_start": string,"p_plan": Database["public"]['Enums']["plan_code"],"p_schedule"?: string,"p_status": Database["public"]['Enums']["subscription_status"],"p_stripe_subscription": string }; Returns: Json
                            },
+"svc_training_action":
+{ Args: { "p_action": Json,"p_scanner": string,"p_session": string }; Returns: Json
+                           },
+"svc_training_session_replay":
+{ Args: { "p_scanner": string,"p_session": string }; Returns: Json
+                           },
+"svc_undo":
+{ Args: { "p_action_id": string,"p_actor": string }; Returns: Json
+                           },
 "svc_upsert_invoice":
 { Args: { "p_amount_due": number,"p_amount_paid": number,"p_brand_deal"?: string,"p_business": string,"p_currency": string,"p_hosted_url": string,"p_issued_at": string,"p_kind": string,"p_number": string,"p_paid_at": string,"p_pdf_url": string,"p_period_end": string,"p_period_start": string,"p_status": string,"p_stripe_invoice": string,"p_stripe_subscription": string,"p_tax": number }; Returns: Json
+                           },
+"svc_waitlist_alert_withdraw":
+{ Args: { "p_source": string,"p_user": string,"p_waitlist": string }; Returns: Json
+                           },
+"svc_waitlist_join":
+{ Args: { "p_alert_opt_in": boolean,"p_city_id": string,"p_city_name": string,"p_consent_version": string,"p_email": string,"p_source": string,"p_user": string }; Returns: Json
                            },
 "touch_activity":
 { Args: Record<PropertyKey, never>; Returns: undefined
@@ -2611,7 +2823,7 @@ isOneToOne: false
                            }
           }
           Enums: {
-            "account_status": "active"|"suspended"|"banned"|"pending_deletion","admin_role": "super_admin"|"moderator"|"support"|"sales"|"finance","audience": "students_only"|"everyone","branch_status": "pending"|"active"|"deactivated"|"moved","business_status": "pending"|"approved"|"rejected"|"suspended","business_type": "independent"|"chain","campus_status": "active"|"onboarding"|"inactive","case_outcome": "business_fixed"|"info_corrected"|"not_upheld"|"duplicate","case_priority": "high"|"normal","case_reason": "store_refused"|"not_as_described"|"closed_or_moved"|"wrong_info"|"inappropriate"|"staff_behaviour"|"other","case_status": "received"|"investigating"|"waiting_business"|"waiting_student"|"resolved"|"closed","change_source": "business"|"admin"|"system","check_method": "swipe"|"offer_scan"|"till_code"|"online_link"|"online_code"|"unique_code","city_status": "pre_launch"|"live"|"paused","content_status": "draft"|"awaiting_owner"|"pending_review"|"changes_requested"|"rejected"|"scheduled"|"live"|"sold_out"|"paused"|"ended"|"archived","earning_status": "pending"|"held"|"available"|"paid"|"rejected"|"expired_converted","event_badge": "popup"|"meetup"|"social","lead_stage": "new"|"contacted"|"interested"|"signed"|"live"|"lost","notification_channel": "push"|"inbox"|"email","partner_status": "applied"|"active"|"paused"|"suspended"|"rejected","partner_type": "society"|"ambassador"|"individual"|"brand","payout_status": "due"|"paid"|"failed","plan_code": "free"|"founding_partner"|"pro","punch_card_status": "active"|"reward_ready"|"completed"|"expired"|"frozen","quality_standing": "good"|"at_risk"|"restricted","quantity_mode": "shared"|"per_branch","redemption_method": "swipe"|"offer_scan"|"id_scan"|"till_code_reveal"|"online_click"|"online_code_reveal"|"unique_code_reveal","subscription_status": "active"|"past_due"|"cancelled"|"free","team_role": "owner"|"manager","use_frequency": "first_visit"|"daily"|"weekly"|"unlimited","user_tier": "member"|"verified_student"|"alumni","verification_method": "uni_email"|"student_id","verification_status": "pending"|"verified"|"rejected"|"expired"
+            "account_status": "active"|"suspended"|"banned"|"pending_deletion","admin_role": "super_admin"|"moderator"|"support"|"sales"|"finance","audience": "students_only"|"everyone","branch_status": "pending"|"active"|"deactivated"|"moved","business_status": "pending"|"approved"|"rejected"|"suspended","business_type": "independent"|"chain","campus_status": "active"|"onboarding"|"inactive","case_outcome": "business_fixed"|"info_corrected"|"not_upheld"|"duplicate","case_priority": "high"|"normal","case_reason": "store_refused"|"not_as_described"|"closed_or_moved"|"wrong_info"|"inappropriate"|"staff_behaviour"|"other","case_status": "received"|"investigating"|"waiting_business"|"waiting_student"|"resolved"|"closed","change_source": "business"|"admin"|"system","check_method": "swipe"|"offer_scan"|"till_code"|"online_link"|"online_code"|"unique_code","city_status": "pre_launch"|"live"|"paused","content_status": "draft"|"awaiting_owner"|"pending_review"|"changes_requested"|"rejected"|"scheduled"|"live"|"sold_out"|"paused"|"ended"|"archived","earning_status": "pending"|"held"|"available"|"paid"|"rejected"|"expired_converted","event_badge": "popup"|"meetup"|"social","lead_stage": "new"|"contacted"|"interested"|"signed"|"live"|"lost","notification_channel": "push"|"inbox"|"email","partner_status": "applied"|"active"|"paused"|"suspended"|"rejected","partner_type": "society"|"ambassador"|"individual"|"brand","payout_status": "due"|"paid"|"failed","plan_code": "free"|"founding_partner"|"pro","punch_card_status": "active"|"reward_ready"|"completed"|"expired"|"frozen","quality_standing": "good"|"at_risk"|"restricted","quantity_mode": "shared"|"per_branch","redemption_method": "swipe"|"offer_scan"|"id_scan"|"till_code_reveal"|"online_click"|"online_code_reveal"|"unique_code_reveal","redemption_mode": "swipe"|"staff_scan"|"both"|"code","subscription_status": "active"|"past_due"|"cancelled"|"free","team_role": "owner"|"manager","use_frequency": "first_visit"|"daily"|"weekly"|"unlimited","user_tier": "member"|"verified_student"|"alumni","verification_method": "uni_email"|"student_id","verification_status": "pending"|"verified"|"rejected"|"expired"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -2731,7 +2943,7 @@ export const Constants = {
           }
         },"public": {
           Enums: {
-            "account_status": ["active", "suspended", "banned", "pending_deletion"],"admin_role": ["super_admin", "moderator", "support", "sales", "finance"],"audience": ["students_only", "everyone"],"branch_status": ["pending", "active", "deactivated", "moved"],"business_status": ["pending", "approved", "rejected", "suspended"],"business_type": ["independent", "chain"],"campus_status": ["active", "onboarding", "inactive"],"case_outcome": ["business_fixed", "info_corrected", "not_upheld", "duplicate"],"case_priority": ["high", "normal"],"case_reason": ["store_refused", "not_as_described", "closed_or_moved", "wrong_info", "inappropriate", "staff_behaviour", "other"],"case_status": ["received", "investigating", "waiting_business", "waiting_student", "resolved", "closed"],"change_source": ["business", "admin", "system"],"check_method": ["swipe", "offer_scan", "till_code", "online_link", "online_code", "unique_code"],"city_status": ["pre_launch", "live", "paused"],"content_status": ["draft", "awaiting_owner", "pending_review", "changes_requested", "rejected", "scheduled", "live", "sold_out", "paused", "ended", "archived"],"earning_status": ["pending", "held", "available", "paid", "rejected", "expired_converted"],"event_badge": ["popup", "meetup", "social"],"lead_stage": ["new", "contacted", "interested", "signed", "live", "lost"],"notification_channel": ["push", "inbox", "email"],"partner_status": ["applied", "active", "paused", "suspended", "rejected"],"partner_type": ["society", "ambassador", "individual", "brand"],"payout_status": ["due", "paid", "failed"],"plan_code": ["free", "founding_partner", "pro"],"punch_card_status": ["active", "reward_ready", "completed", "expired", "frozen"],"quality_standing": ["good", "at_risk", "restricted"],"quantity_mode": ["shared", "per_branch"],"redemption_method": ["swipe", "offer_scan", "id_scan", "till_code_reveal", "online_click", "online_code_reveal", "unique_code_reveal"],"subscription_status": ["active", "past_due", "cancelled", "free"],"team_role": ["owner", "manager"],"use_frequency": ["first_visit", "daily", "weekly", "unlimited"],"user_tier": ["member", "verified_student", "alumni"],"verification_method": ["uni_email", "student_id"],"verification_status": ["pending", "verified", "rejected", "expired"]
+            "account_status": ["active", "suspended", "banned", "pending_deletion"],"admin_role": ["super_admin", "moderator", "support", "sales", "finance"],"audience": ["students_only", "everyone"],"branch_status": ["pending", "active", "deactivated", "moved"],"business_status": ["pending", "approved", "rejected", "suspended"],"business_type": ["independent", "chain"],"campus_status": ["active", "onboarding", "inactive"],"case_outcome": ["business_fixed", "info_corrected", "not_upheld", "duplicate"],"case_priority": ["high", "normal"],"case_reason": ["store_refused", "not_as_described", "closed_or_moved", "wrong_info", "inappropriate", "staff_behaviour", "other"],"case_status": ["received", "investigating", "waiting_business", "waiting_student", "resolved", "closed"],"change_source": ["business", "admin", "system"],"check_method": ["swipe", "offer_scan", "till_code", "online_link", "online_code", "unique_code"],"city_status": ["pre_launch", "live", "paused"],"content_status": ["draft", "awaiting_owner", "pending_review", "changes_requested", "rejected", "scheduled", "live", "sold_out", "paused", "ended", "archived"],"earning_status": ["pending", "held", "available", "paid", "rejected", "expired_converted"],"event_badge": ["popup", "meetup", "social"],"lead_stage": ["new", "contacted", "interested", "signed", "live", "lost"],"notification_channel": ["push", "inbox", "email"],"partner_status": ["applied", "active", "paused", "suspended", "rejected"],"partner_type": ["society", "ambassador", "individual", "brand"],"payout_status": ["due", "paid", "failed"],"plan_code": ["free", "founding_partner", "pro"],"punch_card_status": ["active", "reward_ready", "completed", "expired", "frozen"],"quality_standing": ["good", "at_risk", "restricted"],"quantity_mode": ["shared", "per_branch"],"redemption_method": ["swipe", "offer_scan", "id_scan", "till_code_reveal", "online_click", "online_code_reveal", "unique_code_reveal"],"redemption_mode": ["swipe", "staff_scan", "both", "code"],"subscription_status": ["active", "past_due", "cancelled", "free"],"team_role": ["owner", "manager"],"use_frequency": ["first_visit", "daily", "weekly", "unlimited"],"user_tier": ["member", "verified_student", "alumni"],"verification_method": ["uni_email", "student_id"],"verification_status": ["pending", "verified", "rejected", "expired"]
           }
         }
 } as const

@@ -257,3 +257,84 @@ export function expoAccessToken(): string | null {
   }
   return value;
 }
+
+// ---------- Stage G additions (integration design §4.5; append-only, merge owner cron-infra) ----------
+//
+// Every variable below is optional at boot: nothing reads it until a function needs it. A
+// function that needs a missing or malformed value fails closed (ConfigError → 500, or the
+// feature reports itself unavailable), and observability helpers simply switch off.
+
+/**
+ * Sentry DSN for `_shared/sentry.ts` (founder decisions §6; INF-28). Optional: null when unset
+ * or malformed, and every capture is then a no-op. The DSN's public key is not a secret, but it
+ * is still never logged.
+ */
+export function sentryDsn(): string | null {
+  const value = read("SENTRY_DSN");
+  return value !== undefined && /^https:\/\/[^@\s/]+@[^/\s]+\/\d+$/.test(value) ? value : null;
+}
+
+/**
+ * Shared secret between Edge Functions and the web app's revalidation route (Appendix A2
+ * `revalidate-web`, header `x-revalidate-secret`). Shorter than 32 characters is refused.
+ */
+export function revalidateSecret(): string {
+  const value = required("REVALIDATE_SECRET");
+  if (value.length < 32) throw new ConfigError("REVALIDATE_SECRET", "is shorter than 32 characters");
+  return value;
+}
+
+/** PostHog EU ingestion host for consent-gated server-side capture (D57). */
+export const POSTHOG_EU_INGEST_HOST = "https://eu.i.posthog.com";
+
+/**
+ * PostHog project API key (`phc_…`) for consent-gated server capture (`_shared/analytics.ts`,
+ * D57/D59). Optional: null when unset or malformed, and server capture is then off.
+ */
+export function posthogProjectApiKey(): string | null {
+  const value = read("POSTHOG_PROJECT_API_KEY");
+  return value !== undefined && /^phc_[0-9A-Za-z_-]{16,}$/.test(value) ? value : null;
+}
+
+/**
+ * Google Places API key for `places-proxy` only (Part 2 §9.2). Optional: null when unset or
+ * malformed, and `places-proxy` answers 503 `places_unavailable` (the app falls back to manual
+ * entry).
+ */
+export function googlePlacesKey(): string | null {
+  const value = read("GOOGLE_PLACES_API_KEY");
+  return value !== undefined && /^[0-9A-Za-z_-]{20,128}$/.test(value) ? value : null;
+}
+
+export interface CloudinaryConfig {
+  readonly cloudName: string;
+  readonly apiKey: string;
+  /** Signs uploads locally; never sent anywhere or logged. */
+  readonly apiSecret: string;
+}
+
+/**
+ * Cloudinary credentials for `media-sign` (signed uploads). Null when any of the three is unset
+ * or malformed, so the function fails closed.
+ */
+export function cloudinaryConfig(): CloudinaryConfig | null {
+  const cloudName = read("CLOUDINARY_CLOUD_NAME");
+  const apiKey = read("CLOUDINARY_API_KEY");
+  const apiSecret = read("CLOUDINARY_API_SECRET");
+  if (cloudName === undefined || !/^[0-9A-Za-z_-]{1,64}$/.test(cloudName)) return null;
+  if (apiKey === undefined || !/^[0-9]{6,24}$/.test(apiKey)) return null;
+  if (apiSecret === undefined || !/^[0-9A-Za-z_-]{16,128}$/.test(apiSecret)) return null;
+  return { cloudName, apiKey, apiSecret };
+}
+
+/**
+ * Svix signing secret of the Resend webhook endpoint (`whsec_` + base64), for `resend-webhook`
+ * only. Missing or malformed → ConfigError (500, so Resend retries once it is configured).
+ */
+export function resendWebhookSecret(): string {
+  const value = required("RESEND_WEBHOOK_SECRET");
+  if (!/^whsec_[0-9A-Za-z+/]{16,}={0,2}$/.test(value)) {
+    throw new ConfigError("RESEND_WEBHOOK_SECRET", "is not a Svix webhook secret");
+  }
+  return value;
+}

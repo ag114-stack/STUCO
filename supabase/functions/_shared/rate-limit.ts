@@ -3,9 +3,16 @@
 // of limits lives in @stuco/core/constants (RATE_LIMITS); this module only applies it.
 //
 // Over the limit → 429 `rate_limited` with a `Retry-After` header and `error.retry_after`, both
-// in seconds until the current window ends (§1.10).
+// in seconds until the current window ends (§1.10). A rule with `overLimitMessage` sends that
+// copy as `error.message` instead of the catalogue copy, so the limit never blocks silently
+// (D76; e.g. privacy complaints point to the privacy email address).
 
-import { RATE_LIMITS, rateLimitKey, type RateLimitId } from "@stuco/core/constants/index.ts";
+import {
+  RATE_LIMITS,
+  rateLimitKey,
+  type RateLimitId,
+  type RateLimitRule,
+} from "@stuco/core/constants/index.ts";
 import type { RequestContext } from "./context.ts";
 import { rpc, serviceClient } from "./db.ts";
 import { ApiError } from "./errors.ts";
@@ -40,7 +47,7 @@ export async function enforceRateLimit(
   subject: string,
 ): Promise<void> {
   if (!OPAQUE_SUBJECT.test(subject)) throw new ApiError("internal_error", { cause: "rate limit subject" });
-  const rule = RATE_LIMITS[id];
+  const rule: RateLimitRule = RATE_LIMITS[id];
   const allowed = await rpc(serviceClient(ctx), "svc_hit_rate_limit", {
     p_key: rateLimitKey(id, subject),
     p_max: rule.max,
@@ -48,5 +55,8 @@ export async function enforceRateLimit(
   });
   if (allowed === true) return;
   if (allowed !== false) throw new ApiError("internal_error", { cause: "svc_hit_rate_limit shape" });
-  throw new ApiError("rate_limited", { retryAfter: secondsUntilWindowEnd(rule.windowS) });
+  throw new ApiError("rate_limited", {
+    retryAfter: secondsUntilWindowEnd(rule.windowS),
+    ...(rule.overLimitMessage === undefined ? {} : { message: rule.overLimitMessage }),
+  });
 }

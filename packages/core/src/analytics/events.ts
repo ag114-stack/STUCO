@@ -1,39 +1,102 @@
 // The typed analytics event catalogue: single source of truth for every PostHog event name and
-// its properties. Source: docs/architecture/analytics-events.md (the "dictionary") §3.1–3.17.
-// Each entry's `section` is the dictionary section it is transcribed from.
+// its properties. Source: docs/architecture/analytics-events.md (the "dictionary") §3.1–3.17,
+// with the founder decisions of 2026-12-08 applied (§2.8, D69; dictionary §9a P1–P9). Each
+// entry's `section` is the dictionary section it is transcribed from.
 //
 // New events need a PR that updates the dictionary and this file (dictionary §1). The drift test
 // in packages/core/test/analytics/catalogue-drift.test.ts parses the dictionary and fails if the
-// two disagree.
+// two disagree, and checks the generated event count in the dictionary header
+// (formatEventCountSentence; `pnpm --filter @stuco/core docs:event-count` rewrites it).
 //
-// Transcription rules (applied mechanically; every judgement call is listed in the Stage E
-// open questions rather than resolved here):
-//  1. A row with two names ("`a` / `b`") is two events. Both get the row's properties. Where the
-//     Src cell is also split ("C / S") the sources are assigned in the same order.
+// Transcription rules (applied mechanically):
+//  1. One row, one event: paired rows were split (D69 P2).
 //  2. Properties are required unless the doc types them `|null`; nullable props are optional.
 //  3. Types: `str`→string, `int`→int, `num`→number, `bool`→boolean, `uuid`→uuid,
 //     `str[]`→string[], `uuid[]`→uuid[], `enum`→enum.
-//  4. `enum=a|b|c` is a closed enum. A bare `enum`, or `enum=x` with a single value (the doc's
-//     `name:type=example` form), is an OPEN enum: any lower snake_case token (dictionary §1
-//     "Enums are lower snake_case strings"), typed `string`. The single value is kept as
-//     `example`. Exception: `distance_band` uses the §3.3 / §10 distance band list.
+//  4. `enum=a|b|c` is a closed enum. Lists that mirror a DB enum are built from domain/enums.ts
+//     (D69 P3), so a DB enum change surfaces in the drift test. A bare `enum`, or `enum=x` with a
+//     single value (the doc's `name:type=example` form), is an OPEN enum: any lower snake_case
+//     token, typed `string`. The single value is kept as `example`. Exception: `distance_band`
+//     uses the §3.3 / §10 distance band list.
 //  5. Shorthand cells such as "`offer_id`, `business_id`, `branch_id:uuid`": an untyped prop
 //     named in the §2 global table takes the global type (`via: "global"`); any other untyped
 //     prop takes the base type of the next typed prop (`via: "group"`), never its values or
 //     `|null`.
-//  6. Parenthetical notes in a Properties cell (e.g. "error codes in DB 4a: `too_far`…") are
-//     commentary, not properties.
+//  6. Parenthetical notes in a Properties cell are commentary, not properties.
 //  7. PostHog built-ins (`$screen`, `$pageview`, §3.16) are not custom events: they are listed in
 //     POSTHOG_BUILT_IN_EVENTS instead.
 //  8. §3.17 P2 events are `dormant: true`. The doc gives their prop names but no types; types
 //     come from the §1 naming rules and the same-named typed prop elsewhere (`via: "naming_rule"`).
-//
-// Count: the dictionary header says "148 events (139 original + 9 Stage C)". The §3.1–3.16
-// tables actually contain 182 names: 2 PostHog built-ins + 180 custom events (9 of them *new*),
-// plus 10 dormant P2 names in §3.17, so this catalogue has 190 entries. The header figure appears
-// to count two-name rows once and predate later additions; recorded as an open question.
+//  9. Values that are outcomes of an API call use the API error codes (D69 P1).
+//  10. `S∅` system counters carry no identifier (no uuid prop, no `_id` key; A9, D69 P8).
 
+import type { ErrorCode } from "../constants/errors.ts";
+import {
+  AUDIENCE_VALUES,
+  CASE_OUTCOME_VALUES,
+  CASE_PRIORITY_VALUES,
+  CASE_REASON_VALUES,
+  CHECK_METHOD_VALUES,
+  PARTNER_TYPE_VALUES,
+  PLAN_CODE_VALUES,
+  QUANTITY_MODE_VALUES,
+  REDEMPTION_METHOD_VALUES,
+  REDEMPTION_MODE_VALUES,
+  TEAM_ROLE_VALUES,
+  USE_FREQUENCY_VALUES,
+  USER_TIER_VALUES,
+  VERIFICATION_METHOD_VALUES,
+} from "../domain/enums.ts";
+import { GEO_RESULT_VALUES } from "../domain/checks.ts";
 import type { EventSpec, PropsOf } from "./spec.ts";
+
+/**
+ * `redemption_failed.reason`: the API error codes `redeem_offer` and the redeem Edge Functions
+ * can return (D69 P1; API Part 1 §2.4–§2.5).
+ */
+export const REDEMPTION_FAILURE_REASONS = [
+  "not_found",
+  "not_live",
+  "not_started",
+  "ended",
+  "tier_locked",
+  "age_restricted",
+  "outside_valid_times",
+  "already_used",
+  "cooldown",
+  "sold_out",
+  "sold_out_branch",
+  "daily_limit",
+  "daily_limit_branch",
+  "too_far",
+  "location_unconfirmed",
+  "location_stale",
+  "swipe_not_allowed",
+  "method_not_allowed",
+  "method_not_supported",
+  "branch_required",
+  "not_at_branch",
+  "account_inactive",
+  "device_revoked",
+  "business_inactive",
+] as const satisfies readonly ErrorCode[];
+
+/** Feed rows returned by `compute_feed` (0014_rpc_discovery_workflow.sql:276-330). */
+export const FEED_ROWS = [
+  "going_fast",
+  "starting_soon",
+  "first_visits",
+  "top_picks",
+  "open_now",
+  "ending_soon",
+  "favourites",
+] as const;
+
+/** `affiliate_offers.network` CHECK (0010_growth_events.sql:58). */
+export const AFFILIATE_NETWORKS = ["awin", "rakuten", "impact", "cj", "other"] as const;
+
+/** Sign-in methods (Supabase Auth providers used by STUCO). */
+const AUTH_METHODS = ["apple", "google", "email"] as const;
 
 /** Distance bands. Source: analytics-events.md §3.3 "Distance bands" note and §10 `DistanceBand`. */
 export const DISTANCE_BANDS = ["0_15m", "15_50m", "50_200m", "200m_1km", "1_5km", "5km_plus"] as const;
@@ -68,12 +131,30 @@ function nullable<const P extends object>(prop: P): P & { readonly nullable: tru
   return { ...prop, nullable: true };
 }
 
+const AUDIENCE = enumOf(...AUDIENCE_VALUES);
+const CHECK_METHOD = enumOf(...CHECK_METHOD_VALUES);
+const REDEMPTION_MODE = enumOf(...REDEMPTION_MODE_VALUES);
+const FREQUENCY = enumOf(...USE_FREQUENCY_VALUES);
+const REDEMPTION_METHOD = enumOf(...REDEMPTION_METHOD_VALUES);
+const GEO_RESULT = enumOf(...GEO_RESULT_VALUES);
+const PLAN = enumOf(...PLAN_CODE_VALUES);
+const PARTNER_TYPE = enumOf(...PARTNER_TYPE_VALUES);
+const TIER = enumOf(...USER_TIER_VALUES);
+const TEAM_ROLE = enumOf(...TEAM_ROLE_VALUES);
+const AUTH_METHOD = enumOf(...AUTH_METHODS);
+const FEED_ROW = enumOf(...FEED_ROWS);
+const NETWORK = enumOf(...AFFILIATE_NETWORKS);
+const ACTOR = enumOf("business", "stuco", "system");
+const CODE_SOURCE = enumOf("link", "typed", "pasted", "install_referrer");
+const PAGE_ENTRY = enumOf("map", "deal", "link", "search", "qr_sticker");
+const SAVE_SURFACE = enumOf("feed", "map", "search", "branch_page", "deal");
+
 export const ANALYTICS_EVENTS = {
   // §3.1
   signup_started: {
     src: "C",
     section: "3.1",
-    props: { method: enumOf("apple", "google", "email"), has_ref_link: BOOL },
+    props: { method: AUTH_METHOD, has_ref_link: BOOL },
   },
   signup_code_requested: { src: "C", section: "3.1", props: { is_resend: BOOL } },
   signup_code_verified: { src: "C", section: "3.1", props: { attempts: INT } },
@@ -88,30 +169,33 @@ export const ANALYTICS_EVENTS = {
   signup_completed: {
     src: "S",
     section: "3.1",
-    props: { method: OPEN_ENUM, student_intent: BOOL, has_partner_code: BOOL, duration_s: INT },
+    props: { method: AUTH_METHOD, student_intent: BOOL, has_partner_code: BOOL, duration_s: INT },
   },
   signup_blocked: {
     src: "S",
     section: "3.1",
-    props: { reason: enumOf("under_age", "device_signup_limit", "email_in_use") },
+    props: { reason: enumOf("under_minimum_age", "install_signup_limit", "login_email_in_use") },
   },
   partner_code_applied: {
     src: "S",
     section: "3.1",
     props: {
-      code_source: enumOf("link", "typed", "pasted", "install_referrer"),
+      code_source: CODE_SOURCE,
       partner_id: UUID,
-      partner_type: { type: "enum", example: "society" },
+      partner_type: PARTNER_TYPE,
     },
   },
   partner_code_rejected: {
     src: "C",
     section: "3.1",
-    props: { code_source: OPEN_ENUM, reason: enumOf("invalid", "already_recorded") },
+    props: {
+      code_source: CODE_SOURCE,
+      reason: enumOf("partner_code_invalid", "referral_already_recorded", "referral_window_closed"),
+    },
   },
-  login_completed: { src: "C", section: "3.1", props: { method: OPEN_ENUM } },
-  identity_linked: { src: "S", section: "3.1", props: { provider: enumOf("apple", "google", "email") } },
-  identity_unlinked: { src: "S", section: "3.1", props: { provider: enumOf("apple", "google", "email") } },
+  login_completed: { src: "C", section: "3.1", props: { method: AUTH_METHOD } },
+  identity_linked: { src: "S", section: "3.1", props: { provider: AUTH_METHOD } },
+  identity_unlinked: { src: "S", section: "3.1", props: { provider: AUTH_METHOD } },
   onboarding_tip_viewed: { src: "C", section: "3.1", props: { tip_index: INT, skipped: BOOL } },
   device_registered: { src: "S", section: "3.1", props: { is_new_device: BOOL, revoked_count: INT } },
   device_signed_out: { src: "S", section: "3.1", props: { reason: enumOf("user", "device_limit") } },
@@ -137,7 +221,7 @@ export const ANALYTICS_EVENTS = {
     section: "3.2",
     props: {
       university_id: UUID,
-      method: { type: "enum", example: "uni_email" },
+      method: enumOf(...VERIFICATION_METHOD_VALUES),
       days_since_signup: INT,
       is_renewal: BOOL,
     },
@@ -145,14 +229,23 @@ export const ANALYTICS_EVENTS = {
   verification_failed: {
     src: "S",
     section: "3.2",
-    props: { reason: enumOf("wrong_code", "expired", "too_many_attempts", "email_in_use", "unknown_domain") },
+    props: {
+      reason: enumOf(
+        "wrong_code",
+        "code_expired",
+        "too_many_attempts",
+        "university_email_in_use",
+        "unknown_domain",
+        "staff_domain",
+      ),
+    },
   },
   domain_requested: { src: "S", section: "3.2", props: { domain: STR } },
   started_studying_tapped: { src: "C", section: "3.2", props: {} },
   tier_changed: {
     src: "S",
     section: "3.2",
-    props: { from: OPEN_ENUM, to: OPEN_ENUM, reason: enumOf("verified", "expired", "reverified", "admin") },
+    props: { from: TIER, to: TIER, reason: enumOf("verified", "expired", "reverified", "admin") },
   },
   verification_reminder_sent: { src: "S", section: "3.2", props: { days_left: INT } },
   alumni_chosen: { src: "C", section: "3.2", props: {} },
@@ -175,13 +268,13 @@ export const ANALYTICS_EVENTS = {
       from_cache: BOOL,
     },
   },
-  feed_row_scrolled: { src: "C", section: "3.3", props: { row: OPEN_ENUM, max_index: INT } },
+  feed_row_scrolled: { src: "C", section: "3.3", props: { row: FEED_ROW, max_index: INT } },
   offer_card_tapped: {
     src: "C",
     section: "3.3",
     props: {
       offer_id: UUID,
-      row: nullable(OPEN_ENUM),
+      row: nullable(FEED_ROW),
       position: INT,
       surface: enumOf("feed", "map", "search", "branch_page"),
     },
@@ -202,17 +295,18 @@ export const ANALYTICS_EVENTS = {
     props: { query_length: INT, results_count: INT, has_location: BOOL, matched_category_id: nullable(UUID) },
   },
   search_result_tapped: { src: "C", section: "3.3", props: { offer_id: UUID, position: INT } },
-  search_no_results: { src: "C", section: "3.3", props: { query_length: INT } },
+  search_returned_empty: { src: "C", section: "3.3", props: { query_length: INT } },
   offer_viewed: {
     src: "C",
     section: "3.3",
     props: {
       offer_id: { ...UUID, via: "group" },
       business_id: { ...UUID, via: "global" },
-      branch_id: UUID,
-      audience: OPEN_ENUM,
-      check_method: OPEN_ENUM,
-      frequency: OPEN_ENUM,
+      branch_id: nullable(UUID),
+      audience: AUDIENCE,
+      check_method: CHECK_METHOD,
+      redemption_mode: REDEMPTION_MODE,
+      frequency: FREQUENCY,
       is_limited: BOOL,
       state: enumOf("redeemable", "locked", "scheduled", "cooldown", "used", "sold_out", "outside_times"),
       distance_band: { type: "enum", values: DISTANCE_BANDS, via: "distance_bands", example: "15_50m" },
@@ -222,11 +316,7 @@ export const ANALYTICS_EVENTS = {
   brand_page_viewed: {
     src: "C",
     section: "3.3",
-    props: {
-      business_id: { ...UUID, via: "global" },
-      branch_id: UUID,
-      entry: enumOf("map", "deal", "link", "search", "qr_sticker"),
-    },
+    props: { business_id: UUID, entry: PAGE_ENTRY },
   },
   branch_page_viewed: {
     src: "C",
@@ -234,7 +324,7 @@ export const ANALYTICS_EVENTS = {
     props: {
       business_id: { ...UUID, via: "global" },
       branch_id: UUID,
-      entry: enumOf("map", "deal", "link", "search", "qr_sticker"),
+      entry: PAGE_ENTRY,
     },
   },
   waitlist_shown: { src: "C", section: "3.3", props: { city_slug: STR } },
@@ -251,7 +341,11 @@ export const ANALYTICS_EVENTS = {
     section: "3.4",
     props: { is_offline: BOOL, clock_offset_band: enumOf("lt_30s", "30_90s", "gt_90s") },
   },
-  redeem_tapped: { src: "C", section: "3.4", props: { offer_id: UUID, check_method: OPEN_ENUM } },
+  redeem_tapped: {
+    src: "C",
+    section: "3.4",
+    props: { offer_id: UUID, check_method: CHECK_METHOD, redemption_mode: REDEMPTION_MODE },
+  },
   offer_qr_shown: { src: "C", section: "3.4", props: { offer_id: UUID } },
   redemption_confirmed: {
     src: "S",
@@ -260,18 +354,11 @@ export const ANALYTICS_EVENTS = {
       offer_id: { ...UUID, via: "group" },
       business_id: { ...UUID, via: "global" },
       branch_id: nullable(UUID),
-      method: enumOf(
-        "swipe",
-        "offer_scan",
-        "id_scan",
-        "till_code_reveal",
-        "online_click",
-        "online_code_reveal",
-      ),
-      geo_result: enumOf("confirmed", "unconfirmed", "not_applicable"),
+      method: REDEMPTION_METHOD,
+      geo_result: GEO_RESULT,
       distance_band: { type: "enum", values: DISTANCE_BANDS, via: "distance_bands" },
-      audience: OPEN_ENUM,
-      frequency: OPEN_ENUM,
+      audience: AUDIENCE,
+      frequency: FREQUENCY,
       is_first_visit: BOOL,
       is_first_ever: BOOL,
       is_limited: BOOL,
@@ -281,7 +368,12 @@ export const ANALYTICS_EVENTS = {
   redemption_failed: {
     src: "S",
     section: "3.4",
-    props: { offer_id: UUID, method: OPEN_ENUM, reason: OPEN_ENUM, geo_result: OPEN_ENUM },
+    props: {
+      offer_id: UUID,
+      method: REDEMPTION_METHOD,
+      reason: enumOf(...REDEMPTION_FAILURE_REASONS),
+      geo_result: GEO_RESULT,
+    },
   },
   code_revealed: {
     src: "S",
@@ -291,15 +383,23 @@ export const ANALYTICS_EVENTS = {
   confirmation_screen_closed: {
     src: "C",
     section: "3.4",
-    props: { method: OPEN_ENUM, geo_result: OPEN_ENUM, seconds_on_screen: INT },
+    props: { method: REDEMPTION_METHOD, geo_result: GEO_RESULT, seconds_on_screen: INT },
   },
   redemption_undone: {
     src: "S",
     section: "3.4",
-    props: { method: OPEN_ENUM, seconds_since: INT, actor_role: OPEN_ENUM },
+    props: {
+      method: REDEMPTION_METHOD,
+      seconds_since: INT,
+      actor_role: enumOf("staff_device", ...TEAM_ROLE_VALUES),
+    },
   },
   store_refused_explainer_shown: { src: "C", section: "3.4", props: { offer_id: UUID } },
-  clock_skew_warning_shown: { src: "C", section: "3.4", props: { offset_band: OPEN_ENUM } },
+  clock_skew_warning_shown: {
+    src: "C",
+    section: "3.4",
+    props: { clock_offset_band: enumOf("lt_30s", "30_90s", "gt_90s") },
+  },
 
   // §3.5
   scheduled_offer_viewed: {
@@ -314,13 +414,7 @@ export const ANALYTICS_EVENTS = {
   offer_sold_out: {
     src: "S∅",
     section: "3.5",
-    props: {
-      offer_id: { ...UUID, via: "group" },
-      branch_id: nullable(UUID),
-      scope: enumOf("shared", "branch"),
-      quantity: INT,
-      minutes_to_sell_out: INT,
-    },
+    props: { scope: enumOf(...QUANTITY_MODE_VALUES), quantity: INT, minutes_to_sell_out: INT },
   },
   sold_out_alternative_tapped: {
     src: "C",
@@ -339,7 +433,7 @@ export const ANALYTICS_EVENTS = {
       count: INT,
       card_progress: INT,
       stamps_required: INT,
-      actor_role: enumOf("staff_device", "owner", "manager"),
+      actor_role: enumOf("staff_device", ...TEAM_ROLE_VALUES),
       is_card_filled: BOOL,
     },
   },
@@ -347,7 +441,7 @@ export const ANALYTICS_EVENTS = {
   stamp_corrected: {
     src: "S",
     section: "3.6",
-    props: { delta: INT, actor_role: OPEN_ENUM, has_reason: BOOL },
+    props: { delta: INT, actor_role: TEAM_ROLE, has_reason: BOOL },
   },
   punch_card_completed: {
     src: "S",
@@ -372,8 +466,8 @@ export const ANALYTICS_EVENTS = {
     src: "S",
     section: "3.7",
     props: {
-      reason: OPEN_ENUM,
-      priority: enumOf("high", "normal"),
+      reason: enumOf(...CASE_REASON_VALUES),
+      priority: enumOf(...CASE_PRIORITY_VALUES),
       attached_to_existing: BOOL,
       has_photo: BOOL,
       has_comment: BOOL,
@@ -382,14 +476,19 @@ export const ANALYTICS_EVENTS = {
   case_business_replied: {
     src: "S",
     section: "3.7",
-    props: { hours_to_reply: NUM, marked_fixed: BOOL, actor_role: OPEN_ENUM },
+    props: { hours_to_reply: NUM, marked_fixed: BOOL, actor_role: TEAM_ROLE },
   },
   case_student_replied: { src: "S", section: "3.7", props: {} },
-  case_escalated: { src: "S∅", section: "3.7", props: { case_priority: OPEN_ENUM } },
+  case_escalated: { src: "S∅", section: "3.7", props: { case_priority: enumOf(...CASE_PRIORITY_VALUES) } },
   case_resolved: {
     src: "S",
     section: "3.7",
-    props: { outcome: OPEN_ENUM, upheld: BOOL, hours_to_resolve: NUM, given_back_count: INT },
+    props: {
+      outcome: enumOf(...CASE_OUTCOME_VALUES),
+      upheld: BOOL,
+      hours_to_resolve: NUM,
+      given_back_count: INT,
+    },
   },
   strike_issued: {
     src: "S",
@@ -411,7 +510,7 @@ export const ANALYTICS_EVENTS = {
     section: "3.7",
     isNew: true,
     props: {
-      appellant_type: OPEN_ENUM,
+      appellant_type: enumOf("business", "partner"),
       outcome: enumOf("upheld", "overturned"),
       working_days_to_reply: INT,
       within_sla: BOOL,
@@ -419,8 +518,8 @@ export const ANALYTICS_EVENTS = {
   },
 
   // §3.8
-  offer_saved: { src: "C", section: "3.8", props: { offer_id: UUID, surface: OPEN_ENUM } },
-  offer_unsaved: { src: "C", section: "3.8", props: { offer_id: UUID, surface: OPEN_ENUM } },
+  offer_saved: { src: "C", section: "3.8", props: { offer_id: UUID, surface: SAVE_SURFACE } },
+  offer_unsaved: { src: "C", section: "3.8", props: { offer_id: UUID, surface: SAVE_SURFACE } },
   business_followed: {
     src: "C",
     section: "3.8",
@@ -436,14 +535,18 @@ export const ANALYTICS_EVENTS = {
     section: "3.8",
     props: { object: enumOf("offer", "branch", "event"), object_id: UUID },
   },
-  share_link_opened: { src: "C", section: "3.8", props: { object: OPEN_ENUM, is_app_installed: BOOL } },
+  share_link_opened: {
+    src: "C",
+    section: "3.8",
+    props: { object: enumOf("offer", "branch", "event"), is_app_installed: BOOL },
+  },
   history_viewed: { src: "C", section: "3.8", props: { items_count: INT } },
   redemption_feedback_given: {
     src: "C",
     section: "3.8",
     props: { offer_id: UUID, rating: enumOf("up", "down") },
   },
-  app_rating_prompt_shown: { src: "C", section: "3.8", props: { response: enumOf("rated", "dismissed") } },
+  app_rating_prompt_shown: { src: "C", section: "3.8", props: {} },
   app_rating_prompt_responded: {
     src: "C",
     section: "3.8",
@@ -463,7 +566,12 @@ export const ANALYTICS_EVENTS = {
   support_contact_submitted: {
     src: "C",
     section: "3.8",
-    props: { channel: enumOf("form", "whatsapp"), topic: OPEN_ENUM, audience: OPEN_ENUM },
+    // `topic` stays open until the founder lists support topics (OQ-GAP-97).
+    props: {
+      channel: enumOf("form", "whatsapp"),
+      topic: OPEN_ENUM,
+      audience: enumOf("student", "business", "partner"),
+    },
   },
 
   // §3.9
@@ -480,12 +588,12 @@ export const ANALYTICS_EVENTS = {
   online_offer_viewed: {
     src: "C",
     section: "3.10",
-    props: { affiliate_offer_id: UUID, brand_name: STR, network: { type: "enum", example: "awin" } },
+    props: { affiliate_offer_id: UUID, brand_name: STR, network: NETWORK },
   },
   affiliate_link_clicked: {
     src: "S",
     section: "3.10",
-    props: { affiliate_offer_id: UUID, network: OPEN_ENUM, audience: OPEN_ENUM },
+    props: { affiliate_offer_id: UUID, network: NETWORK, audience: AUDIENCE },
   },
   online_code_revealed: { src: "S", section: "3.10", props: { affiliate_offer_id: UUID } },
 
@@ -514,26 +622,26 @@ export const ANALYTICS_EVENTS = {
   business_check_method_chosen: {
     src: "C",
     section: "3.11",
-    props: { method: enumOf("swipe", "offer_scan", "till_code") },
+    props: { redemption_mode: REDEMPTION_MODE },
   },
   business_signup_submitted: {
     src: "S",
     section: "3.11",
     props: {
       is_acting_owner: BOOL,
-      plan_chosen: OPEN_ENUM,
+      plan_chosen: PLAN,
       has_first_offer: BOOL,
       branch_count: INT,
       duration_s: INT,
     },
   },
-  business_approved: { src: "S", section: "3.11", props: { actor: STR, hours_in_queue: NUM } },
+  business_approved: { src: "S", section: "3.11", props: { actor: ACTOR, hours_in_queue: NUM } },
   business_went_live: {
     src: "S",
     section: "3.11",
     props: { hours_signup_to_live: NUM, path: enumOf("self_serve", "claimed", "admin_created") },
   },
-  business_first_redemption: { src: "S", section: "3.11", props: { days_live_to_first: INT } },
+  business_first_redemption_recorded: { src: "S", section: "3.11", props: { days_live_to_first: INT } },
   go_live_checklist_item_completed: {
     src: "C",
     section: "3.11",
@@ -544,11 +652,11 @@ export const ANALYTICS_EVENTS = {
   },
   claim_invite_opened: { src: "C", section: "3.11", props: { days_since_invite: INT } },
   claim_completed: { src: "S", section: "3.11", props: { days_since_invite: INT } },
-  join_brand_requested: { src: "S", section: "3.11", props: { approved: BOOL, hours_to_decide: NUM } },
+  join_brand_requested: { src: "S", section: "3.11", props: {} },
   join_brand_decided: { src: "S", section: "3.11", props: { approved: BOOL, hours_to_decide: NUM } },
-  owner_invite_sent: { src: "S", section: "3.11", props: { days_acting: INT } },
+  owner_invite_sent: { src: "S", section: "3.11", props: {} },
   owner_handover_completed: { src: "S", section: "3.11", props: { days_acting: INT } },
-  branch_added: { src: "S", section: "3.11", props: { branch_count: INT, plan: OPEN_ENUM } },
+  branch_added: { src: "S", section: "3.11", props: { branch_count: INT, plan: PLAN } },
   manager_invited: {
     src: "S",
     section: "3.11",
@@ -569,7 +677,7 @@ export const ANALYTICS_EVENTS = {
   business_stats_viewed: {
     src: "C",
     section: "3.11",
-    props: { range: enumOf("today", "week", "month", "custom"), surface: enumOf("app", "portal") },
+    props: { range: enumOf("today", "week", "month", "custom"), surface: enumOf("business_app", "portal") },
   },
   issues_inbox_viewed: { src: "C", section: "3.11", props: { open_count: INT } },
   business_marketing_opt_out_set: { src: "S", section: "3.11", isNew: true, props: { value: BOOL } },
@@ -577,7 +685,7 @@ export const ANALYTICS_EVENTS = {
     src: "S",
     section: "3.11",
     isNew: true,
-    props: { cards_expired: INT, offers_ended: INT, plan: OPEN_ENUM },
+    props: { cards_expired: INT, offers_ended: INT, plan: PLAN },
   },
 
   // §3.12
@@ -599,13 +707,14 @@ export const ANALYTICS_EVENTS = {
     section: "3.12",
     props: {
       template_key: nullable(STR),
-      audience: { ...OPEN_ENUM, via: "group" },
-      check_method: { ...OPEN_ENUM, via: "group" },
-      frequency: OPEN_ENUM,
+      audience: AUDIENCE,
+      check_method: CHECK_METHOD,
+      redemption_mode: REDEMPTION_MODE,
+      frequency: FREQUENCY,
       is_limited: BOOL,
-      quantity_mode: OPEN_ENUM,
+      quantity_mode: enumOf(...QUANTITY_MODE_VALUES),
       has_schedule: BOOL,
-      actor_role: OPEN_ENUM,
+      actor_role: TEAM_ROLE,
       seconds_to_create: INT,
       next_status: enumOf("pending_review", "awaiting_owner"),
     },
@@ -631,30 +740,42 @@ export const ANALYTICS_EVENTS = {
     section: "3.12",
     props: { fields_applied: STR_LIST, fields_pending: STR_LIST },
   },
-  offer_paused: { src: "S", section: "3.12", props: { actor: enumOf("business", "stuco", "system") } },
-  offer_resumed: { src: "S", section: "3.12", props: { actor: enumOf("business", "stuco", "system") } },
+  offer_paused: { src: "S", section: "3.12", props: { actor: ACTOR } },
+  offer_resumed: { src: "S", section: "3.12", props: { actor: ACTOR } },
   offer_copied_to_branches: { src: "C", section: "3.12", props: { branch_count: INT } },
   plan_limit_hit: {
     src: "S",
     section: "3.12",
-    props: { limit: enumOf("offers", "locations", "devices"), plan: { type: "enum", example: "free" } },
+    props: { limit: enumOf("offers", "locations", "devices"), plan: PLAN },
   },
   punch_card_template_submitted: {
     src: "S",
     section: "3.12",
-    props: { stamps_required: INT, audience: OPEN_ENUM },
+    props: { stamps_required: INT, audience: AUDIENCE },
   },
 
   // §3.13
   staff_device_link_created: { src: "S", section: "3.13", props: { branch_id: UUID } },
   staff_device_linked: { src: "S", section: "3.13", props: { seconds_to_claim: INT } },
-  staff_device_revoked: { src: "S", section: "3.13", props: { actor: enumOf("owner", "manager", "stuco") } },
+  staff_device_revoked: {
+    src: "S",
+    section: "3.13",
+    props: { actor: ACTOR, actor_role: nullable(TEAM_ROLE) },
+  },
   scan_performed: {
     src: "S",
     section: "3.13",
     props: {
       token_type: enumOf("offer_qr", "id_qr", "backup_code"),
-      result: enumOf("ok", "expired", "invalid", "replay", "device_not_linked", "account_inactive"),
+      result: enumOf(
+        "ok",
+        "qr_expired",
+        "qr_invalid",
+        "qr_replayed",
+        "device_revoked",
+        "device_not_linked",
+        "account_inactive",
+      ),
       latency_ms: INT,
     },
   },
@@ -683,7 +804,7 @@ export const ANALYTICS_EVENTS = {
   fp_checkout_blocked: {
     src: "S",
     section: "3.14",
-    props: { reason: enumOf("fp_sold_out", "city_required", "city_not_open", "already_founding_partner") },
+    props: { reason: enumOf("fp_sold_out", "city_required", "city_not_open", "fp_already") },
   },
   founding_partner_activated: {
     src: "S",
@@ -702,7 +823,7 @@ export const ANALYTICS_EVENTS = {
     src: "S",
     section: "3.14",
     props: {
-      plan: { type: "enum", example: "pro" },
+      plan: PLAN,
       has_loyalty: BOOL,
       discount_pct: INT,
       amount_minor: INT,
@@ -719,7 +840,7 @@ export const ANALYTICS_EVENTS = {
     section: "3.14",
     props: { city_slug: { ...STR, via: "global" }, met: BOOL, verified: INT, target: INT },
   },
-  billing_mid_term_change: {
+  billing_mid_term_changed: {
     src: "S",
     section: "3.14",
     isNew: true,
@@ -748,15 +869,19 @@ export const ANALYTICS_EVENTS = {
   partner_application_submitted: {
     src: "S",
     section: "3.15",
-    props: { partner_type: OPEN_ENUM, has_university: BOOL },
+    props: { partner_type: PARTNER_TYPE, has_university: BOOL },
   },
   partner_application_blocked: {
     src: "S∅",
     section: "3.15",
     isNew: true,
-    props: { reason: enumOf("age_confirmation_required", "code_taken") },
+    props: { reason: enumOf("age_confirmation_required", "partner_code_taken") },
   },
-  partner_approved: { src: "S", section: "3.15", props: { partner_type: OPEN_ENUM, days_to_approve: INT } },
+  partner_approved: {
+    src: "S",
+    section: "3.15",
+    props: { partner_type: PARTNER_TYPE, days_to_approve: INT },
+  },
   partner_dashboard_viewed: { src: "C", section: "3.15", props: {} },
   partner_kit_downloaded: { src: "C", section: "3.15", props: { asset: enumOf("poster", "story", "post") } },
 
@@ -832,4 +957,28 @@ export function isEventName(name: string): name is EventName {
 /** Look up an event's spec without narrowing the catalogue type. */
 export function getEventSpec(name: string): EventSpec | undefined {
   return isEventName(name) ? (ANALYTICS_EVENTS[name] as EventSpec) : undefined;
+}
+
+export interface AnalyticsEventCounts {
+  /** Live custom events in §3.1–3.16. */
+  readonly custom: number;
+  /** PostHog built-ins (§3.16). */
+  readonly builtIn: number;
+  /** Dormant P2 events (§3.17). */
+  readonly dormant: number;
+}
+
+/** Event counts computed from the catalogue; the dictionary header is generated from them (D69). */
+export const ANALYTICS_EVENT_COUNTS: AnalyticsEventCounts = Object.freeze({
+  custom: Object.values(ANALYTICS_EVENTS as Record<string, EventSpec>).filter((spec) => spec.dormant !== true)
+    .length,
+  builtIn: Object.keys(POSTHOG_BUILT_IN_EVENTS).length,
+  dormant: Object.values(ANALYTICS_EVENTS as Record<string, EventSpec>).filter(
+    (spec) => spec.dormant === true,
+  ).length,
+});
+
+/** The sentence written between the `generated:event-count` markers of analytics-events.md. */
+export function formatEventCountSentence(counts: AnalyticsEventCounts): string {
+  return `**${counts.custom} custom events in §3.1–3.16 plus ${counts.builtIn} PostHog built-ins, and ${counts.dormant} dormant P2 events in §3.17**`;
 }

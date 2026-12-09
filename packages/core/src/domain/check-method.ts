@@ -6,7 +6,8 @@ import type { CheckMethod } from "./enums.ts";
  * Source: docs/product/glossary.md ("Check method": **A** swipe and look at the screen ·
  * **B** scan with the STUCO Business app · **C** type the business's own till code) and D11
  * in docs/decisions/product-decisions.md. Online methods (`online_link`, `online_code`) and
- * `unique_code` (P2) have no letter.
+ * `unique_code` (P2) have no letter. Letters keep this check-method meaning (ADR-019); the
+ * product-level modes (swipe A, staff_scan B, both A+B, code C) are in redemption-mode.ts.
  */
 export const CHECK_METHOD_LETTERS = {
   A: "swipe",
